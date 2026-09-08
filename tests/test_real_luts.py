@@ -1,0 +1,239 @@
+"""
+Checks against the characterized GF180MCU databases.
+
+These are skipped when data/*.npz is absent, which is the normal case:
+the files are ~340 MB each and are not tracked. Regenerate them with
+
+    python scripts/characterize_nfet.py
+    python scripts/characterize_pfet.py
+
+Every expected value below was measured from the real databases.
+"""
+
+import numpy as np
+import pytest
+
+from conftest import REAL_LUTS, real_luts_available
+
+from moslut import MOSLUT
+from moslut.blocks import ota_5t
+from moslut.compare import complementary_width_ratio
+from moslut.design import DesignKit, diode_bias
+
+
+pytestmark = [
+    pytest.mark.slow,
+    pytest.mark.skipif(
+        not real_luts_available(),
+        reason="data/*.npz not present",
+    ),
+]
+
+
+@pytest.fixture(scope="module")
+def real_kit():
+    return DesignKit(
+        nmos=MOSLUT.load(REAL_LUTS["nfet"]),
+        pmos=MOSLUT.load(REAL_LUTS["pfet"]),
+        VDD=3.3,
+        name="gf180mcu 3.3 V, TT, 27 C",
+    )
+
+
+# ----------------------------------------------------------------------
+# Data integrity
+# ----------------------------------------------------------------------
+
+@pytest.mark.parametrize("device", ["nfet", "pfet"])
+def test_stored_quantities_are_positive_magnitudes(device):
+    """
+    Both devices store magnitudes, which is what lets one API serve
+    them. The PFET deck sweeps VSG/VSD/VBS with the source at the top
+    rail, so its axes are negated during characterization.
+    """
+
+    lut = MOSLUT.load(REAL_LUTS[device])
+
+    for quantity in ("id", "gm", "gds", "gmb", "vth", "vov"):
+        values = lut.get(quantity)
+
+        assert np.all(values >= 0.0), (
+            f"{device} {quantity} has negative entries"
+        )
+
+
+@pytest.mark.parametrize("device", ["nfet", "pfet"])
+def test_capacitance_rows_conserve_charge(device):
+    lut = MOSLUT.load(REAL_LUTS[device])
+
+    for row in ("g", "d", "s", "b"):
+        total = sum(
+            lut.get(f"c{row}{column}")
+            for column in ("g", "d", "s", "b")
+        )
+
+        # Measured worst case is about 2e-29 F.
+        assert np.max(np.abs(total)) < 1e-27
+
+
+@pytest.mark.parametrize("device", ["nfet", "pfet"])
+def test_axes_match_the_characterization_deck(device):
+    lut = MOSLUT.load(REAL_LUTS[device])
+
+    assert lut.L.shape == (25,)
+    assert lut.VSB.shape == (7,)
+    assert lut.VDS.shape == (33,)
+    assert lut.VGS.shape == (331,)
+
+    assert lut.W == pytest.approx(2.8e-6)
+    assert lut.technology == "gf180mcu"
+
+    # A geometric ladder at 1.1x per step.
+    ratios = lut.L[1:] / lut.L[:-1]
+
+    assert np.allclose(ratios, 1.1)
+
+
+# ----------------------------------------------------------------------
+# gm/ID behaviour
+# ----------------------------------------------------------------------
+
+@pytest.mark.parametrize("device", ["nfet", "pfet"])
+def test_gmid_decreases_monotonically_with_gate_voltage(device):
+    lut = MOSLUT.load(REAL_LUTS[device])
+
+    curve = lut.get("gm_id")[12, 0, 11, :]
+
+    finite = curve[np.isfinite(curve)]
+
+    assert np.all(np.diff(finite) < 0.0)
+
+
+def test_reachable_gmid_matches_the_measured_range(real_kit):
+    low_n, high_n = real_kit.nmos.gmid_range(L=1e-6, VDS=1.2)
+    low_p, high_p = real_kit.pmos.gmid_range(L=1e-6, VDS=1.2)
+
+    assert high_n == pytest.approx(27.9, rel=0.02)
+    assert high_p == pytest.approx(27.1, rel=0.05)
+
+    assert low_n < 1.0
+    assert low_p < 1.0
+
+
+def test_validity_mask_narrows_the_reachable_range(real_kit):
+    lut = real_kit.nmos
+
+    wide = lut.gmid_range(L=1e-6, VDS=1.2)
+    narrow = lut.gmid_range(L=1e-6, VDS=1.2, use_valid=True)
+
+    assert narrow[0] > wide[0]
+    assert narrow[1] < wide[1]
+
+    # Just over half the grid survives the default criteria.
+    assert 0.5 < lut.valid.mean() < 0.62
+
+
+# ----------------------------------------------------------------------
+# Design layer
+# ----------------------------------------------------------------------
+
+def test_pmos_diode_drop(real_kit):
+    assert diode_bias(
+        real_kit.pmos,
+        gm_id=10.0,
+        L=1e-6,
+    ) == pytest.approx(0.9402, abs=1e-3)
+
+
+def test_pmos_must_be_wider_for_the_same_current(real_kit):
+    assert complementary_width_ratio(
+        real_kit,
+        gm_id=10.0,
+        L=1e-6,
+        VDS=1.2,
+    ) == pytest.approx(4.236, rel=0.01)
+
+
+def test_reference_ota_matches_its_measured_operating_point(real_kit):
+    """
+    The worked example in examples/ota_5t.py, pinned so a change in
+    the device layer that moves these numbers is caught.
+    """
+
+    ota = ota_5t(
+        real_kit,
+        input_device="n",
+        ID_tail=20e-6,
+        CL=2e-12,
+        gm_id_in=15.0,
+        L_in=1.0e-6,
+        gm_id_load=10.0,
+        L_load=1.0e-6,
+        gm_id_tail=10.0,
+        L_tail=2.0e-6,
+        V_tail=0.30,
+    )
+
+    expected = {
+        "V_drop_load": 0.9402,
+        "V_out_dc": 2.3598,
+        "V_bias_tail": 0.8177,
+        "Gm": 150.0e-6,
+        "Rout": 1.6027e6,
+        "Av": 240.40,
+        "GBW": 11.856e6,
+        "SR": 9.9325e6,
+        "PM_est": 86.66,
+        "power": 66.0e-6,
+        "W_in": 15.03e-6,
+        "W_load": 19.84e-6,
+        "W_tail": 20.29e-6,
+    }
+
+    for key, value in expected.items():
+        assert ota[key] == pytest.approx(value, rel=2e-3), key
+
+    # The ratio form and the absolute form are the same algebra.
+    assert ota["Av"] == pytest.approx(
+        ota["Gm"] * ota["Rout"],
+        rel=1e-9,
+    )
+
+
+def test_ota_is_sizeable_for_both_input_polarities(real_kit):
+    common = dict(
+        ID_tail=20e-6,
+        CL=2e-12,
+        gm_id_in=15.0,
+        L_in=1.0e-6,
+        gm_id_load=10.0,
+        L_load=1.0e-6,
+        gm_id_tail=10.0,
+        L_tail=2.0e-6,
+        V_tail=0.30,
+    )
+
+    n_input = ota_5t(real_kit, input_device="n", **common)
+    p_input = ota_5t(real_kit, input_device="p", **common)
+
+    # Each output node sits one diode drop in from its load's rail.
+    # The two are NOT mirror images about the supply midpoint: the
+    # NMOS and PMOS diode drops differ (measured 0.833 V and 0.940 V
+    # at gm/ID = 10, L = 1 um), so the complementary stages are not
+    # symmetric.
+    assert n_input["V_out_dc"] == pytest.approx(
+        real_kit.VDD - n_input["V_drop_load"],
+        rel=1e-9,
+    )
+
+    assert p_input["V_out_dc"] == pytest.approx(
+        real_kit.VSS + p_input["V_drop_load"],
+        rel=1e-9,
+    )
+
+    assert n_input["V_drop_load"] > p_input["V_drop_load"]
+
+    for ota in (n_input, p_input):
+        assert ota["Av"] > 1.0
+        assert ota["GBW"] > 0.0
+        assert 0.0 < ota["V_out_min"] < ota["V_out_max"] < real_kit.VDD

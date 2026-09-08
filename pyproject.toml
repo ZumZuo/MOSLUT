@@ -1,0 +1,31 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "moslut"
+version = "0.1.0"
+description = "gm/ID lookup-table toolkit for analog IC design with GF180MCU MOS devices"
+readme = "README.md"
+requires-python = ">=3.9"
+
+dependencies = [
+    "numpy>=1.22",
+    "scipy>=1.8",
+    "matplotlib>=3.5",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
+[project.scripts]
+moslut-characterize = "moslut.characterize:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["moslut"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "slow: requires the real data/*.npz LUTs, which are not in the repository",
+]

@@ -1,0 +1,583 @@
+"""
+Turn ngspice ASCII RAW sweeps into a canonical LUT .npz.
+
+One parameterized builder serves both device types. The NFET and PFET
+characterization decks are mirror images of each other -- the PFET
+sweeps VSG/VSD/VBS with the source at the top rail -- so the only
+difference in processing is the sign applied to the gate and drain node
+voltages when recovering the sweep axes, and the sign expected on the
+body node. Everything downstream is identical, which is why both
+databases end up storing positive magnitudes.
+
+The deck is expected to sweep VSB in the outer loop and L in the inner
+loop, appending one DC plot per combination:
+
+    plot 0 -> VSB[0], L[0]
+    plot 1 -> VSB[0], L[1]
+    ...
+
+Memory note: moslut.ngspice_raw.read_ascii_raw() reads the whole file,
+and a full characterization RAW is over a gigabyte. Build one device at
+a time.
+"""
+
+import argparse
+from pathlib import Path
+
+import numpy as np
+
+from .ngspice_raw import read_ascii_raw
+
+
+# Canonical axis order for every stored array.
+AXIS_ORDER = ("L", "VSB", "VDS", "VGS")
+
+# LUT array name -> ngspice vector name.
+DEVICE_VECTORS = {
+    "ID": "i(@m.xm1.m0[id])",
+    "VTH": "v(@m.xm1.m0[vth])",
+    "VOV": "v(@m.xm1.m0[vgsteff])",
+}
+
+# LUT array name -> ngspice instance parameter.
+INSTANCE_PARAMETERS = {
+    "GM": "gm",
+    "GDS": "gds",
+    "GMB": "gmbs",
+
+    "CGG": "cgg", "CGD": "cgd", "CGS": "cgs", "CGB": "cgb",
+    "CDG": "cdg", "CDD": "cdd", "CDS": "cds", "CDB": "cdb",
+    "CSG": "csg", "CSD": "csd", "CSS": "css", "CSB": "csb",
+    "CBG": "cbg", "CBD": "cbd", "CBS": "cbs", "CBB": "cbb",
+
+    "QG": "qg", "QD": "qd", "QS": "qs", "QB": "qb",
+}
+
+CAPACITANCE_ROWS = {
+    "Gate": ("CGG", "CGD", "CGS", "CGB"),
+    "Drain": ("CDG", "CDD", "CDS", "CDB"),
+    "Source": ("CSG", "CSD", "CSS", "CSB"),
+    "Bulk": ("CBG", "CBD", "CBS", "CBB"),
+}
+
+DEFAULT_VSB_VALUES = np.array(
+    [0.0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.2]
+)
+
+
+# ----------------------------------------------------------------------
+# Axes
+# ----------------------------------------------------------------------
+
+def make_geometric_axis(start, stop, multiplier):
+    """Generate start, start*multiplier, ... <= stop."""
+
+    if multiplier <= 1.0:
+        raise ValueError(
+            f"multiplier={multiplier:g} must exceed 1."
+        )
+
+    values = []
+    value = start
+
+    while value <= stop:
+        values.append(value)
+        value *= multiplier
+
+    return np.asarray(values, dtype=float)
+
+
+def _sweep_sign(device_type):
+    """
+    Sign that converts node voltages into source-referenced magnitudes.
+
+    The PFET deck drives the gate and drain below the grounded source,
+    so its node voltages are negative and must be flipped.
+    """
+
+    if device_type == "pfet":
+        return -1.0
+
+    if device_type == "nfet":
+        return 1.0
+
+    raise ValueError(
+        f"device_type must be 'nfet' or 'pfet', "
+        f"got '{device_type}'."
+    )
+
+
+# ----------------------------------------------------------------------
+# Per-plot validation
+# ----------------------------------------------------------------------
+
+def validate_plot_grid(
+    vectors,
+    *,
+    plot_index,
+    VGS,
+    VDS,
+    VSB,
+    sign,
+    device_type,
+):
+    """
+    Check that one plot carries the bias and grid it should.
+
+    Raises ValueError naming the plot on any mismatch, which is what
+    catches a deck edited without updating the axes here.
+    """
+
+    gate_label = "VSG" if device_type == "pfet" else "VGS"
+    drain_label = "VSD" if device_type == "pfet" else "VDS"
+    body_label = "VBS" if device_type == "pfet" else "VSB"
+
+    # The NFET deck drives the body negative for positive VSB; the
+    # PFET deck drives it positive for positive VBS.
+    expected_vb = -sign * VSB
+    actual_vb = vectors["v(b)"]
+
+    if not np.allclose(actual_vb, expected_vb, atol=1e-9):
+        raise ValueError(
+            f"Body-bias mismatch in plot {plot_index}: expected "
+            f"VB={expected_vb:.3f} V for {body_label}={VSB:.3f} V, "
+            f"but got VB={actual_vb[0]:.3f} V."
+        )
+
+    plot_vgs = np.unique(sign * vectors["v(g)"])
+    plot_vds = np.unique(sign * vectors["v(d)"])
+
+    if not np.allclose(plot_vgs, VGS):
+        raise ValueError(
+            f"{gate_label} grid differs in plot {plot_index}: "
+            f"{len(plot_vgs)} values spanning "
+            f"{plot_vgs[0]:.3f} to {plot_vgs[-1]:.3f} V, expected "
+            f"{len(VGS)} spanning {VGS[0]:.3f} to {VGS[-1]:.3f} V."
+        )
+
+    if not np.allclose(plot_vds, VDS):
+        raise ValueError(
+            f"{drain_label} grid differs in plot {plot_index}: "
+            f"{len(plot_vds)} values spanning "
+            f"{plot_vds[0]:.3f} to {plot_vds[-1]:.3f} V, expected "
+            f"{len(VDS)} spanning {VDS[0]:.3f} to {VDS[-1]:.3f} V."
+        )
+
+    expected_points = len(VDS) * len(VGS)
+
+    if len(vectors["v(g)"]) != expected_points:
+        raise ValueError(
+            f"Plot {plot_index} contains "
+            f"{len(vectors['v(g)'])} points; expected "
+            f"{expected_points} = {len(VDS)} x {len(VGS)}."
+        )
+
+
+def check_capacitance_rows(
+    arrays,
+    *,
+    tolerance=1e-12,
+    absolute_floor=1e-21,
+):
+    """
+    Charge conservation: every capacitance-matrix row must sum to zero.
+
+    Returns a dict of row name -> {"absolute", "relative", "ok"}. The
+    relative figure ignores terms below 1e-18 F, which are numerical
+    noise rather than capacitance.
+
+    A row is flagged only when it fails BOTH tests. Relative residuals
+    a few orders above float64 epsilon show up wherever the four terms
+    nearly cancel, and on the real GF180 data the source row reaches
+    2.6e-12 relative at an absolute residual of 1.5e-29 F -- twelve
+    orders below a femtofarad, so it is round-off rather than a
+    modelling or import error. Requiring the absolute residual to be
+    meaningful as well keeps the check sensitive to genuine corruption
+    without crying wolf.
+    """
+
+    report = {}
+
+    for name, keys in CAPACITANCE_ROWS.items():
+        terms = [arrays[key] for key in keys]
+
+        row_sum = sum(terms)
+
+        scale = np.maximum.reduce(
+            [np.abs(term) for term in terms]
+        )
+
+        meaningful = scale > 1e-18
+
+        if np.any(meaningful):
+            relative = float(
+                np.max(
+                    np.abs(row_sum[meaningful])
+                    / scale[meaningful]
+                )
+            )
+        else:
+            relative = 0.0
+
+        absolute = float(np.max(np.abs(row_sum)))
+
+        report[name] = {
+            "absolute": absolute,
+            "relative": relative,
+            "ok": relative <= tolerance
+            or absolute <= absolute_floor,
+        }
+
+    return report
+
+
+# ----------------------------------------------------------------------
+# Builder
+# ----------------------------------------------------------------------
+
+def build_lut(
+    *,
+    raw_file,
+    output_file,
+    device_type,
+    model,
+    W_char=2.8e-6,
+    L_min=280e-9,
+    L_max=2.8e-6,
+    L_multiplier=1.1,
+    VSB_values=None,
+    technology="gf180mcu",
+    verbose=True,
+):
+    """
+    Read an ngspice ASCII RAW sweep and write a canonical LUT .npz.
+
+    Parameters
+    ----------
+    raw_file, output_file : path-like
+
+    device_type : {"nfet", "pfet"}
+        Selects the sign convention used to recover the sweep axes.
+
+    model : str
+        PDK model name, stored as metadata.
+
+    W_char : float
+        Device width used in the characterization deck, in m.
+
+    L_min, L_max, L_multiplier : float
+        The geometric length ladder the deck swept.
+
+    VSB_values : array-like, optional
+        Body-bias points, in the same order the deck swept them.
+
+    Returns
+    -------
+    dict
+        "axes", "arrays", "capacitance_report", "output_file".
+    """
+
+    sign = _sweep_sign(device_type)
+
+    if VSB_values is None:
+        VSB_values = DEFAULT_VSB_VALUES
+
+    raw_file = Path(raw_file)
+    output_file = Path(output_file)
+
+    def log(message=""):
+        if verbose:
+            print(message)
+
+    log(f"Reading {raw_file}")
+
+    plots = read_ascii_raw(raw_file)
+
+    log(f"Loaded {len(plots)} ngspice plots.")
+
+    # ------------------------------------------------------------------
+    # Axes
+    # ------------------------------------------------------------------
+
+    L = make_geometric_axis(L_min, L_max, L_multiplier)
+    VSB = np.asarray(VSB_values, dtype=float)
+
+    first = plots[0]["vectors"]
+
+    VGS = np.unique(sign * first["v(g)"])
+    VDS = np.unique(sign * first["v(d)"])
+
+    n_l = len(L)
+    n_vsb = len(VSB)
+    n_vds = len(VDS)
+    n_vgs = len(VGS)
+
+    log()
+    log("Characterization grid")
+    log("---------------------")
+    log(f"L   : {n_l:4d}   {L[0] * 1e6:.4f} -> {L[-1] * 1e6:.4f} um")
+    log(f"VSB : {n_vsb:4d}   {VSB[0]:.3f} -> {VSB[-1]:.3f} V")
+    log(f"VDS : {n_vds:4d}   {VDS[0]:.3f} -> {VDS[-1]:.3f} V")
+    log(f"VGS : {n_vgs:4d}   {VGS[0]:.3f} -> {VGS[-1]:.3f} V")
+
+    expected_plots = n_l * n_vsb
+
+    if len(plots) != expected_plots:
+        raise ValueError(
+            f"Expected {expected_plots} plots from {n_l} L values x "
+            f"{n_vsb} VSB values, but the RAW file contains "
+            f"{len(plots)} plots."
+        )
+
+    # ------------------------------------------------------------------
+    # Fill, VSB outer and L inner, matching the deck's loop order
+    # ------------------------------------------------------------------
+
+    shape = (n_l, n_vsb, n_vds, n_vgs)
+
+    arrays = {
+        name: np.empty(shape)
+        for name in (
+            list(DEVICE_VECTORS)
+            + list(INSTANCE_PARAMETERS)
+        )
+    }
+
+    for vsb_idx in range(n_vsb):
+        for l_idx in range(n_l):
+
+            plot_index = vsb_idx * n_l + l_idx
+
+            vectors = plots[plot_index]["vectors"]
+
+            validate_plot_grid(
+                vectors,
+                plot_index=plot_index,
+                VGS=VGS,
+                VDS=VDS,
+                VSB=VSB[vsb_idx],
+                sign=sign,
+                device_type=device_type,
+            )
+
+            def load(vector_name):
+                return vectors[vector_name].reshape(n_vds, n_vgs)
+
+            for name, vector_name in DEVICE_VECTORS.items():
+                arrays[name][l_idx, vsb_idx] = load(vector_name)
+
+            for name, parameter in INSTANCE_PARAMETERS.items():
+                arrays[name][l_idx, vsb_idx] = load(
+                    f"@m.xm1.m0[{parameter}]"
+                )
+
+    log()
+    log(f"LUT arrays: {len(arrays)} quantities of shape {shape}")
+
+    # ------------------------------------------------------------------
+    # Integrity
+    # ------------------------------------------------------------------
+
+    report = check_capacitance_rows(arrays)
+
+    log()
+    log("Capacitance-matrix charge conservation")
+    log("--------------------------------------")
+
+    for name, entry in report.items():
+        log(
+            f"{name:6s}: absolute={entry['absolute']:.3e} F, "
+            f"relative={entry['relative']:.3e}"
+            f"{'' if entry['ok'] else '   <-- CHECK'}"
+        )
+
+    # ------------------------------------------------------------------
+    # Save
+    # ------------------------------------------------------------------
+
+    output_file.parent.mkdir(parents=True, exist_ok=True)
+
+    np.savez_compressed(
+        output_file,
+        device_type=device_type,
+        technology=technology,
+        model=model,
+        L=L,
+        VSB=VSB,
+        VDS=VDS,
+        VGS=VGS,
+        W=W_char,
+        **arrays,
+    )
+
+    log()
+    log(f"Saved LUT: {output_file}")
+
+    return {
+        "axes": {
+            "L": L,
+            "VSB": VSB,
+            "VDS": VDS,
+            "VGS": VGS,
+        },
+        "arrays": arrays,
+        "capacitance_report": report,
+        "output_file": output_file,
+    }
+
+
+# ----------------------------------------------------------------------
+# Validation plot
+# ----------------------------------------------------------------------
+
+def plot_validation(built, *, target_vds=1.2, vsb_idx=0, n_curves=5):
+    """
+    Intrinsic gain against gm/ID, straight from the freshly built
+    arrays. A sanity check on the import, not a design plot.
+    """
+
+    import matplotlib.pyplot as plt
+
+    arrays = built["arrays"]
+    axes = built["axes"]
+
+    with np.errstate(divide="ignore", invalid="ignore"):
+        gm_id = arrays["GM"] / np.abs(arrays["ID"])
+        gm_gds = arrays["GM"] / arrays["GDS"]
+
+    vds_idx = int(
+        np.argmin(np.abs(axes["VDS"] - target_vds))
+    )
+
+    length_indices = np.unique(
+        np.linspace(
+            0,
+            len(axes["L"]) - 1,
+            n_curves,
+        ).astype(int)
+    )
+
+    fig, ax = plt.subplots()
+
+    for l_idx in length_indices:
+        ax.plot(
+            gm_id[l_idx, vsb_idx, vds_idx, :],
+            gm_gds[l_idx, vsb_idx, vds_idx, :],
+            label=f"L = {axes['L'][l_idx] * 1e6:.3f} um",
+        )
+
+    ax.set_xlabel("$g_m/I_D$ [1/V]")
+    ax.set_ylabel("$g_m/g_{ds}$")
+    ax.set_xlim(5, 25)
+    ax.grid(True)
+    ax.legend()
+
+    ax.set_title(
+        f"$V_{{DS}}$ = {axes['VDS'][vds_idx]:.2f} V, "
+        f"$V_{{SB}}$ = {axes['VSB'][vsb_idx]:.2f} V"
+    )
+
+    return fig, ax
+
+
+# ----------------------------------------------------------------------
+# CLI
+# ----------------------------------------------------------------------
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description=(
+            "Build a MOS LUT .npz from an ngspice ASCII RAW sweep."
+        ),
+    )
+
+    parser.add_argument(
+        "device_type",
+        choices=("nfet", "pfet"),
+    )
+
+    parser.add_argument(
+        "--raw",
+        required=True,
+        help="input ngspice ASCII RAW file",
+    )
+
+    parser.add_argument(
+        "--out",
+        required=True,
+        help="output .npz path",
+    )
+
+    parser.add_argument(
+        "--model",
+        default=None,
+        help="PDK model name (default: <device_type>_03v3)",
+    )
+
+    parser.add_argument(
+        "--technology",
+        default="gf180mcu",
+    )
+
+    parser.add_argument(
+        "--width",
+        type=float,
+        default=2.8e-6,
+        help="characterization width in m (default: 2.8e-6)",
+    )
+
+    parser.add_argument(
+        "--l-min",
+        type=float,
+        default=280e-9,
+    )
+
+    parser.add_argument(
+        "--l-max",
+        type=float,
+        default=2.8e-6,
+    )
+
+    parser.add_argument(
+        "--l-multiplier",
+        type=float,
+        default=1.1,
+    )
+
+    parser.add_argument(
+        "--plot",
+        action="store_true",
+        help="show the gm/gds vs gm/ID validation plot when done",
+    )
+
+    parser.add_argument(
+        "--quiet",
+        action="store_true",
+    )
+
+    args = parser.parse_args(argv)
+
+    built = build_lut(
+        raw_file=args.raw,
+        output_file=args.out,
+        device_type=args.device_type,
+        model=args.model or f"{args.device_type}_03v3",
+        technology=args.technology,
+        W_char=args.width,
+        L_min=args.l_min,
+        L_max=args.l_max,
+        L_multiplier=args.l_multiplier,
+        verbose=not args.quiet,
+    )
+
+    if args.plot:
+        import matplotlib.pyplot as plt
+
+        plot_validation(built)
+        plt.show()
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

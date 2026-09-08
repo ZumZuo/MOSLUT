@@ -1,0 +1,366 @@
+"""
+A tiny analytic LUT, so the library can be tested without the real
+databases.
+
+The real data/*.npz files are ~340 MB each and are not tracked, so no
+test may depend on them. Instead this builds a ~40 kB .npz on the same
+axes and with the same 26 quantities, filled from a closed-form
+EKV-style law whose gm/ID is analytically known, strictly monotonically
+decreasing in VGS, and bounded above by 1/(n*phi_t) -- the same
+qualitative behaviour the characterized GF180 devices show.
+
+Because the law is closed form, tests can assert exact values rather
+than plausible ones.
+"""
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+
+# ----------------------------------------------------------------------
+# Model constants
+# ----------------------------------------------------------------------
+
+PHI_T = 0.02585  # V, thermal voltage at 300 K
+N_SLOPE = 1.3  # subthreshold slope factor
+VTH0 = 0.65  # V
+GAMMA_BODY = 0.45  # V^0.5
+PHI_F2 = 0.8  # V, 2*phi_f
+MU_COX = 200e-6  # A/V^2
+LAMBDA = 0.08  # V^-1 at L_NORM
+L_NORM = 1e-6  # m
+COX_AREA = 4.5e-3  # F/m^2
+
+W_CHAR = 2.0e-6  # deliberately not the real 2.8 um
+
+# gm/ID ceiling implied by the law, ~29.75 1/V.
+GMID_CEILING = 1.0 / (N_SLOPE * PHI_T)
+
+
+def vth_of(VSB):
+    """Threshold with body effect."""
+
+    return VTH0 + GAMMA_BODY * (
+        np.sqrt(VSB + PHI_F2) - np.sqrt(PHI_F2)
+    )
+
+
+def _inversion(VGS, VSB):
+    """
+    The EKV interpolation variable and its logistic derivative.
+
+    q = ln(1 + exp(x)) with x = (VGS - VTH) / (2 n phi_t).
+    """
+
+    x = (VGS - vth_of(VSB)) / (2.0 * N_SLOPE * PHI_T)
+
+    # log1p(exp(x)) without overflow for large x.
+    q = np.logaddexp(0.0, x)
+
+    dq = 1.0 / (1.0 + np.exp(-x))
+
+    return q, dq
+
+
+def analytic_id(*, W, L, VGS, VDS, VSB):
+    """Drain current in A."""
+
+    q, _ = _inversion(VGS, VSB)
+
+    i0 = (
+        2.0
+        * N_SLOPE
+        * MU_COX
+        * PHI_T ** 2
+        * (W / L)
+    )
+
+    return i0 * q ** 2 * (1.0 + LAMBDA * VDS * L_NORM / L)
+
+
+def analytic_gm(*, W, L, VGS, VDS, VSB):
+    """Transconductance in S, differentiated analytically."""
+
+    q, dq = _inversion(VGS, VSB)
+
+    current = analytic_id(
+        W=W,
+        L=L,
+        VGS=VGS,
+        VDS=VDS,
+        VSB=VSB,
+    )
+
+    return current * dq / (q * N_SLOPE * PHI_T)
+
+
+def analytic_gm_id(*, VGS, VSB):
+    """
+    gm/ID in 1/V.
+
+    Independent of L and VDS by construction, which makes the
+    cross-corner interpolation contract easy to assert.
+    """
+
+    q, dq = _inversion(VGS, VSB)
+
+    return dq / (q * N_SLOPE * PHI_T)
+
+
+def analytic_gds(*, W, L, VGS, VDS, VSB):
+    """Output conductance in S."""
+
+    current = analytic_id(
+        W=W,
+        L=L,
+        VGS=VGS,
+        VDS=VDS,
+        VSB=VSB,
+    )
+
+    slope = LAMBDA * L_NORM / L
+
+    return current * slope / (1.0 + slope * VDS)
+
+
+def _body_factor(VSB):
+    return GAMMA_BODY / (2.0 * np.sqrt(VSB + PHI_F2))
+
+
+# ----------------------------------------------------------------------
+# LUT construction
+# ----------------------------------------------------------------------
+
+def build_arrays(*, L, VSB, VDS, VGS, W=W_CHAR):
+    """
+    Every quantity MOSLUT expects, on the (L, VSB, VDS, VGS) grid.
+    """
+
+    grid_l = L[:, None, None, None]
+    grid_vsb = VSB[None, :, None, None]
+    grid_vds = VDS[None, None, :, None]
+    grid_vgs = VGS[None, None, None, :]
+
+    shape = (
+        len(L),
+        len(VSB),
+        len(VDS),
+        len(VGS),
+    )
+
+    grid_l = np.broadcast_to(grid_l, shape)
+    grid_vsb = np.broadcast_to(grid_vsb, shape)
+    grid_vds = np.broadcast_to(grid_vds, shape)
+    grid_vgs = np.broadcast_to(grid_vgs, shape)
+
+    current = analytic_id(
+        W=W,
+        L=grid_l,
+        VGS=grid_vgs,
+        VDS=grid_vds,
+        VSB=grid_vsb,
+    )
+
+    gm = analytic_gm(
+        W=W,
+        L=grid_l,
+        VGS=grid_vgs,
+        VDS=grid_vds,
+        VSB=grid_vsb,
+    )
+
+    gds = analytic_gds(
+        W=W,
+        L=grid_l,
+        VGS=grid_vgs,
+        VDS=grid_vds,
+        VSB=grid_vsb,
+    )
+
+    gmb = gm * _body_factor(grid_vsb)
+
+    q, _ = _inversion(grid_vgs, grid_vsb)
+
+    # vgsteff: the EKV effective overdrive, always positive.
+    vov = 2.0 * N_SLOPE * PHI_T * q
+
+    arrays = {
+        "ID": current,
+        "GM": gm,
+        "GDS": gds,
+        "GMB": gmb,
+        "VTH": np.broadcast_to(
+            vth_of(grid_vsb),
+            shape,
+        ),
+        "VOV": vov,
+    }
+
+    # ------------------------------------------------------------------
+    # Capacitance matrix, built so every row sums to zero exactly.
+    # ------------------------------------------------------------------
+
+    area = W * grid_l
+    c_total = COX_AREA * area
+
+    # Smooth inversion-dependent weights in (0, 1).
+    inv = q / (1.0 + q)
+    dep = 1.0 - inv
+
+    off_diagonal = {
+        "g": {
+            "d": 0.05 * c_total * inv,
+            "s": 0.60 * c_total * inv,
+            "b": 0.30 * c_total * dep,
+        },
+        "d": {
+            "g": 0.20 * c_total * inv,
+            "s": 0.15 * c_total * inv,
+            "b": 0.08 * c_total * dep,
+        },
+        "s": {
+            "g": 0.55 * c_total * inv,
+            "d": 0.12 * c_total * inv,
+            "b": 0.10 * c_total * dep,
+        },
+        "b": {
+            "g": 0.25 * c_total * dep,
+            "d": 0.06 * c_total * dep,
+            "s": 0.09 * c_total * dep,
+        },
+    }
+
+    for row, entries in off_diagonal.items():
+        diagonal = np.zeros(shape)
+
+        for column, value in entries.items():
+            # Off-diagonals keep their true negative sign, as the
+            # characterized data does.
+            arrays[f"C{row}{column}".upper()] = -value
+
+            diagonal = diagonal + value
+
+        arrays[f"C{row}{row}".upper()] = diagonal
+
+    # ------------------------------------------------------------------
+    # Terminal charges, summing to zero.
+    # ------------------------------------------------------------------
+
+    qg = c_total * vov
+
+    qd = -0.20 * qg
+    qs = -0.45 * qg
+    qb = -(qg + qd + qs)
+
+    arrays["QG"] = qg
+    arrays["QD"] = qd
+    arrays["QS"] = qs
+    arrays["QB"] = qb
+
+    return arrays
+
+
+def write_lut(
+    path,
+    *,
+    device_type="nfet",
+    model="synthetic_nfet",
+    technology="synthetic",
+    W=W_CHAR,
+    n_l=4,
+    n_vsb=3,
+    n_vds=5,
+    n_vgs=41,
+):
+    """Write a synthetic LUT .npz and return its path."""
+
+    L = 0.3e-6 * 1.8 ** np.arange(n_l)
+    VSB = np.linspace(0.0, 1.0, n_vsb)
+    VDS = np.linspace(0.2, 3.0, n_vds)
+    VGS = np.linspace(0.0, 3.3, n_vgs)
+
+    arrays = build_arrays(
+        L=L,
+        VSB=VSB,
+        VDS=VDS,
+        VGS=VGS,
+        W=W,
+    )
+
+    np.savez_compressed(
+        path,
+        device_type=device_type,
+        technology=technology,
+        model=model,
+        L=L,
+        VSB=VSB,
+        VDS=VDS,
+        VGS=VGS,
+        W=W,
+        **arrays,
+    )
+
+    return path
+
+
+# ----------------------------------------------------------------------
+# Fixtures
+# ----------------------------------------------------------------------
+
+@pytest.fixture(scope="session")
+def synthetic_nfet_path(tmp_path_factory):
+    directory = tmp_path_factory.mktemp("moslut")
+
+    return write_lut(directory / "synthetic_nfet.npz")
+
+
+@pytest.fixture(scope="session")
+def synthetic_pfet_path(tmp_path_factory):
+    directory = tmp_path_factory.mktemp("moslut")
+
+    return write_lut(
+        directory / "synthetic_pfet.npz",
+        device_type="pfet",
+        model="synthetic_pfet",
+    )
+
+
+@pytest.fixture
+def lut(synthetic_nfet_path):
+    from moslut import MOSLUT
+
+    return MOSLUT.load(synthetic_nfet_path)
+
+
+@pytest.fixture
+def kit(synthetic_nfet_path, synthetic_pfet_path):
+    from moslut import MOSLUT
+    from moslut.design import DesignKit
+
+    return DesignKit(
+        nmos=MOSLUT.load(synthetic_nfet_path),
+        pmos=MOSLUT.load(synthetic_pfet_path),
+        VDD=3.3,
+        name="synthetic",
+    )
+
+
+# ----------------------------------------------------------------------
+# Real-LUT access, for tests marked slow
+# ----------------------------------------------------------------------
+
+DATA_DIR = Path(__file__).resolve().parents[1] / "data"
+
+REAL_LUTS = {
+    "nfet": DATA_DIR / "gf180_nfet_3v3_v0.npz",
+    "pfet": DATA_DIR / "gf180_pfet_3v3_v0.npz",
+}
+
+
+def real_luts_available():
+    return all(
+        path.exists()
+        for path in REAL_LUTS.values()
+    )

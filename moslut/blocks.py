@@ -1,0 +1,1658 @@
+"""
+Closed-form analysis of analog building blocks.
+
+Every function here takes a DesignKit, sizes its devices through
+MOSLUT.size(), and returns the result dict described in
+moslut.design.new_result().
+
+Gain expressions are written in LUT-native ratio form -- gm_id,
+gds_id, gm_gds, gmb_gm, vstar -- rather than by multiplying and
+dividing absolute currents. That form is the gm/ID methodology itself
+and is better conditioned, since the current cancels analytically
+instead of numerically.
+
+Polarity is handled entirely by DesignKit.rail(): both LUTs store
+positive magnitudes, so every block supports device="p" without a
+separate code path.
+
+Shared approximations
+---------------------
+Read moslut.design.DesignKit for the capacitance caveat. In short: the
+characterized LUT holds only intrinsic charge-based capacitance, so
+overlap and junction terms are absent and every bandwidth number here
+is optimistic unless kit.cgdo_* or the C_*_extra arguments supply them.
+Each result records the approximations that applied in
+result["assumptions"].
+"""
+
+import numpy as np
+
+from .design import (
+    assume,
+    cap,
+    check_saturation,
+    diode_bias,
+    new_result,
+    sigma_id_rel,
+    sigma_vth,
+    thermal_noise_density,
+    warn,
+)
+
+
+TWO_PI = 2.0 * np.pi
+
+
+# ----------------------------------------------------------------------
+# Shared helpers
+# ----------------------------------------------------------------------
+
+def _gmb(device):
+    """Body transconductance of a sized device, in S."""
+
+    return device["gmb_gm"] * device["gm"]
+
+
+def _overlap(kit, which, W):
+    """Gate-drain overlap capacitance for a width, in F."""
+
+    return kit.constants(which)["cgdo"] * W
+
+
+def _node(kit, which, magnitude):
+    """Absolute node voltage from a source-referenced magnitude."""
+
+    reference, sign = kit.rail(which)
+
+    return reference + sign * magnitude
+
+
+def _opposite_rail(kit, which):
+    """The rail a load ties to for a given input device type."""
+
+    if kit._normalize(which) == "n":
+        return kit.VDD
+
+    return kit.VSS
+
+
+def _sorted_limits(first, second):
+    """
+    Order two output-node limits as (minimum, maximum).
+
+    Which of the two is the lower one depends on polarity: an n-type
+    stack is limited from below by its own headroom and from above by
+    its load, and a p-type stack the other way round. Sorting by value
+    keeps V_out_min genuinely the minimum for both.
+    """
+
+    return min(first, second), max(first, second)
+
+
+def _compliance_limits(kit, which, magnitude):
+    """
+    Output range for a stack needing `magnitude` volts of headroom
+    above its own rail, with the opposite rail unconstrained.
+    """
+
+    reference, sign = kit.rail(which)
+
+    return _sorted_limits(
+        reference + sign * magnitude,
+        _opposite_rail(kit, which),
+    )
+
+
+def _note_missing_overlap(result, kit, which):
+    """Record that Miller and junction loading are absent."""
+
+    if kit.constants(which)["cgdo"] == 0.0:
+        warn(
+            result,
+            "kit.cgdo is zero, so gate-drain overlap is absent from "
+            "the LUT and the Miller term vanishes; C_in and every "
+            "bandwidth here are optimistic",
+        )
+
+    assume(
+        result,
+        "intrinsic LUT capacitance only: no junction or overlap "
+        "capacitance unless supplied via kit.cgdo_* or C_*_extra",
+    )
+
+
+def _single_pole_note(result):
+    assume(
+        result,
+        "single dominant pole: f_3db = 1/(2*pi*Rout*C_out) and "
+        "GBW = Gm/(2*pi*C_out)",
+    )
+
+
+def _placeholder_mismatch_note(result):
+    assume(
+        result,
+        "Pelgrom constants are order-of-magnitude placeholders, not "
+        "extracted from the PDK mismatch models; every sigma is "
+        "qualitative",
+    )
+
+
+# ----------------------------------------------------------------------
+# Current mirror
+# ----------------------------------------------------------------------
+
+def current_mirror(
+    kit,
+    *,
+    device="n",
+    ID_in,
+    gm_id,
+    L,
+    ratio=1.0,
+    VDS_out=None,
+    VSB=0.0,
+    unit_devices=True,
+    use_valid=False,
+):
+    """
+    Size a current mirror and report its systematic ratio error.
+
+    The input device is diode-connected, so its VDS is not free: it is
+    solved with design.diode_bias(). The output device is deliberately
+    NOT re-sized -- it shares the input's VGS by construction -- so its
+    current is read from the LUT at the actual output bias. That is the
+    point of this block: it exposes the systematic error caused by
+    VDS_out differing from the diode drop, which no single size() call
+    can show.
+
+    Parameters
+    ----------
+    ID_in : float
+        Input branch current in A.
+
+    ratio : float
+        Desired output-to-input current ratio, W_out/W_in.
+
+    VDS_out : float, optional
+        Output-device drain-source magnitude. Defaults to the diode
+        drop, the perfectly matched case with zero systematic error.
+    """
+
+    lut = kit.device(device)
+
+    result = new_result("current_mirror")
+
+    if ID_in <= 0:
+        raise ValueError(
+            f"ID_in={ID_in:g} A must be positive."
+        )
+
+    if ratio <= 0:
+        raise ValueError(
+            f"ratio={ratio:g} must be positive."
+        )
+
+    v_diode = diode_bias(
+        lut,
+        gm_id=gm_id,
+        L=L,
+        VSB=VSB,
+        use_valid=use_valid,
+    )
+
+    m_in = lut.size(
+        ID=ID_in,
+        gm_id=gm_id,
+        L=L,
+        VDS=v_diode,
+        VSB=VSB,
+        use_valid=use_valid,
+    )
+
+    if VDS_out is None:
+        VDS_out = v_diode
+
+    if VDS_out < lut.VDS[0] or VDS_out > lut.VDS[-1]:
+        raise ValueError(
+            f"VDS_out={VDS_out:g} V is outside the characterized "
+            f"range [{lut.VDS[0]:g}, {lut.VDS[-1]:g}] V."
+        )
+
+    W_out = ratio * m_in["W"]
+
+    bias = dict(
+        L=L,
+        VDS=VDS_out,
+        VGS=m_in["VGS"],
+        VSB=VSB,
+    )
+
+    ID_out = lut.lookup("id_w", **bias) * W_out
+    gm_out = lut.lookup("gm_w", **bias) * W_out
+    gds_out = lut.lookup("gds_w", **bias) * W_out
+
+    m_out = {
+        **m_in,
+        "W": W_out,
+        "VDS": VDS_out,
+        "ID": ID_out,
+        "gm": gm_out,
+        "gds": gds_out,
+        "ro": 1.0 / gds_out,
+    }
+
+    result["devices"] = {"M1": m_in, "M2": m_out}
+
+    ID_out_ideal = ratio * ID_in
+
+    m_multiplier = None
+
+    if unit_devices:
+        nearest = round(ratio)
+
+        if abs(ratio - nearest) < 1e-9:
+            m_multiplier = int(nearest)
+        else:
+            warn(
+                result,
+                f"ratio {ratio:g} is not an integer, so the mirror "
+                f"cannot be built from identical unit devices; "
+                f"matching will be worse than sigma_id_rel suggests",
+            )
+
+    mirror_limits = _compliance_limits(
+        kit,
+        device,
+        m_in["vstar"],
+    )
+
+    sigma_unit = sigma_id_rel(
+        kit,
+        device=device,
+        gm_id=gm_id,
+        W=m_in["W"],
+        L=L,
+    )
+
+    result.update(
+        {
+            "ratio": float(ratio),
+            "m_out": m_multiplier,
+            "W_unit": float(m_in["W"]),
+            "W_in": float(m_in["W"]),
+            "W_out": float(W_out),
+            "L": float(L),
+            "ID_in": float(ID_in),
+            "ID_out_ideal": float(ID_out_ideal),
+            "ID_out": float(ID_out),
+            "mirror_error": float(ID_out / ID_out_ideal - 1.0),
+            "V_in": float(_node(kit, device, m_in["VGS"])),
+            "V_headroom_in": float(m_in["VGS"]),
+            "V_diode": float(v_diode),
+            "VDS_out": float(VDS_out),
+            "V_out_min": float(mirror_limits[0]),
+            "V_out_max": float(mirror_limits[1]),
+            "output_compliance": float(
+                kit.supply - m_in["vstar"]
+            ),
+            "vstar": float(m_in["vstar"]),
+            "vov": float(m_in["vov"]),
+            "gm_out": float(gm_out),
+            "gds_out": float(gds_out),
+            "ro_out": float(1.0 / gds_out),
+            "gm_gds_out": float(gm_out / gds_out),
+            "sigma_vth_in": float(
+                sigma_vth(kit, device=device, W=m_in["W"], L=L)
+            ),
+            "sigma_vth_out": float(
+                sigma_vth(kit, device=device, W=W_out, L=L)
+            ),
+            # Two independent devices, so the pair is sqrt(2) worse
+            # than one.
+            "sigma_id_rel": float(np.sqrt(2.0) * sigma_unit),
+            "area": float((m_in["W"] + W_out) * L),
+            "power": float(kit.supply * (ID_in + ID_out)),
+            "bias_residual": float(m_in["VGS"] - v_diode),
+        }
+    )
+
+    if abs(result["bias_residual"]) > 1e-4:
+        warn(
+            result,
+            f"diode bias did not converge: VGS-VDS = "
+            f"{result['bias_residual']:.3g} V",
+        )
+
+    check_saturation(result, m_out, VDS_out, "M2")
+
+    assume(
+        result,
+        "mirror_error is the systematic error from VDS_out differing "
+        "from the diode drop; random mismatch is reported separately "
+        "as sigma_id_rel",
+    )
+
+    _placeholder_mismatch_note(result)
+
+    return result
+
+
+# ----------------------------------------------------------------------
+# Diode-connected load
+# ----------------------------------------------------------------------
+
+def diode_load(
+    kit,
+    *,
+    device="p",
+    ID,
+    gm_id,
+    L,
+    VSB=0.0,
+    use_valid=False,
+):
+    """
+    A diode-connected device used as a load or a bias drop.
+
+    Its small-signal conductance is gm + gmb + gds, which is dominated
+    by gm, so a diode load trades gain for a well-defined, bias-stable
+    resistance.
+    """
+
+    lut = kit.device(device)
+
+    result = new_result("diode_load")
+
+    v_drop = diode_bias(
+        lut,
+        gm_id=gm_id,
+        L=L,
+        VSB=VSB,
+        use_valid=use_valid,
+    )
+
+    m = lut.size(
+        ID=ID,
+        gm_id=gm_id,
+        L=L,
+        VDS=v_drop,
+        VSB=VSB,
+        use_valid=use_valid,
+    )
+
+    result["devices"] = {"M": m}
+
+    gmb = _gmb(m)
+
+    g_out = m["gm"] + gmb + m["gds"]
+
+    result.update(
+        {
+            "V_drop": float(v_drop),
+            "V_node": float(_node(kit, device, v_drop)),
+            "g_out": float(g_out),
+            "r_out": float(1.0 / g_out),
+            "gm": float(m["gm"]),
+            "gmb": float(gmb),
+            "gds": float(m["gds"]),
+            "W": float(m["W"]),
+            "L": float(L),
+            "ID": float(abs(ID)),
+            "vstar": float(m["vstar"]),
+            "area": float(m["W"] * L),
+        }
+    )
+
+    return result
+
+
+# ----------------------------------------------------------------------
+# Common source
+# ----------------------------------------------------------------------
+
+def common_source(
+    kit,
+    *,
+    device="n",
+    load,
+    ID,
+    gm_id,
+    L,
+    CL,
+    VSB=0.0,
+    V_out_dc=None,
+    R=None,
+    gm_id_load=None,
+    L_load=None,
+    VSB_load=0.0,
+    C_out_extra=0.0,
+    C_in_extra=0.0,
+    use_valid=False,
+):
+    """
+    A common-source stage with a resistive, current-source or
+    diode-connected load.
+
+    Parameters
+    ----------
+    load : {"resistive", "current_source", "diode"}
+        Load topology. "resistive" needs exactly one of R or V_out_dc;
+        the active loads need gm_id_load and L_load.
+
+    CL : float
+        Load capacitance in F.
+    """
+
+    lut = kit.device(device)
+    load_lut = kit.complement(device)
+
+    result = new_result("common_source")
+    result["load"] = load
+
+    if ID <= 0:
+        raise ValueError(f"ID={ID:g} A must be positive.")
+
+    rail_out = _opposite_rail(kit, device)
+    reference, sign = kit.rail(device)
+
+    m_load = None
+
+    # ------------------------------------------------------------------
+    # Resolve the DC output node and size the load
+    # ------------------------------------------------------------------
+
+    if load == "resistive":
+        if (R is None) == (V_out_dc is None):
+            raise ValueError(
+                "A resistive load needs exactly one of R or "
+                "V_out_dc; the other follows from V = I*R."
+            )
+
+        if V_out_dc is None:
+            V_out_dc = rail_out - sign * ID * R
+        else:
+            R = abs(rail_out - V_out_dc) / ID
+
+        if R <= 0:
+            raise ValueError(
+                f"The requested V_out_dc={V_out_dc:g} V implies a "
+                f"non-positive load resistance."
+            )
+
+    elif load in ("current_source", "diode"):
+        if gm_id_load is None or L_load is None:
+            raise ValueError(
+                f"A '{load}' load needs gm_id_load and L_load."
+            )
+
+        if load == "diode":
+            v_drop = diode_bias(
+                load_lut,
+                gm_id=gm_id_load,
+                L=L_load,
+                VSB=VSB_load,
+                use_valid=use_valid,
+            )
+
+            V_out_dc = rail_out - sign * v_drop
+
+        else:
+            if V_out_dc is None:
+                V_out_dc = 0.5 * (kit.VDD + kit.VSS)
+
+            v_drop = abs(rail_out - V_out_dc)
+
+        m_load = load_lut.size(
+            ID=ID,
+            gm_id=gm_id_load,
+            L=L_load,
+            VDS=v_drop,
+            VSB=VSB_load,
+            use_valid=use_valid,
+        )
+
+    else:
+        raise ValueError(
+            f"Unknown load '{load}'. Use 'resistive', "
+            f"'current_source' or 'diode'."
+        )
+
+    VDS_in = sign * (V_out_dc - reference)
+
+    if VDS_in <= 0:
+        raise ValueError(
+            f"V_out_dc={V_out_dc:g} V puts the input device at "
+            f"VDS={VDS_in:g} V, which is not a usable bias."
+        )
+
+    m1 = lut.size(
+        ID=ID,
+        gm_id=gm_id,
+        L=L,
+        VDS=VDS_in,
+        VSB=VSB,
+        use_valid=use_valid,
+    )
+
+    result["devices"] = {"M1": m1}
+
+    if m_load is not None:
+        result["devices"]["MLOAD"] = m_load
+
+    # ------------------------------------------------------------------
+    # Gain, in LUT-native ratio form
+    # ------------------------------------------------------------------
+
+    gds_id_in = m1["gds_id"]
+
+    if load == "resistive":
+        # 1/(ID*R) is the load's own conductance-per-current.
+        gain_magnitude = gm_id / (gds_id_in + 1.0 / (ID * R))
+
+        G_out = m1["gds"] + 1.0 / R
+
+    elif load == "current_source":
+        gain_magnitude = gm_id / (gds_id_in + m_load["gds_id"])
+
+        G_out = m1["gds"] + m_load["gds"]
+
+    else:
+        gmb_load_ratio = m_load["gmb_gm"]
+
+        gain_magnitude = gm_id / (
+            gm_id_load * (1.0 + gmb_load_ratio)
+            + gds_id_in
+            + m_load["gds_id"]
+        )
+
+        G_out = (
+            m_load["gm"]
+            + _gmb(m_load)
+            + m1["gds"]
+            + m_load["gds"]
+        )
+
+    Av = -gain_magnitude
+    Rout = 1.0 / G_out
+
+    # ------------------------------------------------------------------
+    # Capacitance
+    # ------------------------------------------------------------------
+
+    cgd_in = cap(m1, "cgd") + _overlap(kit, device, m1["W"])
+
+    C_out = (
+        CL
+        + cap(m1, "cdb")
+        + cgd_in
+        + C_out_extra
+    )
+
+    if m_load is not None:
+        which_load = "p" if kit._normalize(device) == "n" else "n"
+
+        C_out += cap(m_load, "cdb") + _overlap(
+            kit,
+            which_load,
+            m_load["W"],
+        )
+    elif load == "resistive":
+        assume(
+            result,
+            "the load resistor is ideal: no parasitic capacitance or "
+            "self-resonance",
+        )
+
+    C_in = (
+        cap(m1, "cgs")
+        + cap(m1, "cgb")
+        + cgd_in * (1.0 + gain_magnitude)
+        + C_in_extra
+    )
+
+    # ------------------------------------------------------------------
+    # Headroom and noise
+    # ------------------------------------------------------------------
+
+    if load == "resistive":
+        # A resistor imposes no saturation limit of its own.
+        V_out_min, V_out_max = _compliance_limits(
+            kit,
+            device,
+            m1["vstar"],
+        )
+    else:
+        V_out_min, V_out_max = _sorted_limits(
+            _node(kit, device, m1["vstar"]),
+            rail_out - sign * m_load["vstar"],
+        )
+
+    noise_in = thermal_noise_density(
+        kit,
+        device=device,
+        gm=m1["gm"],
+    )
+
+    if load == "resistive":
+        # The resistor's own 4kT/R, referred to the input.
+        noise_in += (
+            4.0
+            * 1.380649e-23
+            * kit.T
+            / R
+            / m1["gm"] ** 2
+        )
+    else:
+        noise_in += thermal_noise_density(
+            kit,
+            device="p" if kit._normalize(device) == "n" else "n",
+            gm=m_load["gm"],
+        )
+
+    vn_in = float(np.sqrt(noise_in))
+
+    result.update(
+        {
+            "Av": float(Av),
+            "Av_db": float(20.0 * np.log10(gain_magnitude)),
+            "Gm": float(m1["gm"]),
+            "G_out": float(G_out),
+            "Rout": float(Rout),
+            "R": float(R) if R is not None else None,
+            "C_out": float(C_out),
+            "C_in": float(C_in),
+            "f_3db": float(1.0 / (TWO_PI * Rout * C_out)),
+            "GBW": float(m1["gm"] / (TWO_PI * C_out)),
+            "V_out_dc": float(V_out_dc),
+            "V_out_min": float(V_out_min),
+            "V_out_max": float(V_out_max),
+            "swing": float(abs(V_out_max - V_out_min)),
+            "VGS": float(m1["VGS"]),
+            "VDS": float(VDS_in),
+            "ID": float(ID),
+            "power": float(kit.supply * ID),
+            "W": float(m1["W"]),
+            "L": float(L),
+            "area": float(
+                m1["W"] * L
+                + (m_load["W"] * L_load if m_load else 0.0)
+            ),
+            "vn_in": vn_in,
+            "vn_out": float(vn_in * gain_magnitude),
+            "ft_in": float(m1["ft_est"]),
+        }
+    )
+
+    check_saturation(result, m1, VDS_in, "M1")
+
+    if m_load is not None:
+        check_saturation(
+            result,
+            m_load,
+            abs(rail_out - V_out_dc),
+            "MLOAD",
+        )
+
+    _note_missing_overlap(result, kit, device)
+    _single_pole_note(result)
+
+    return result
+
+
+# ----------------------------------------------------------------------
+# Source follower
+# ----------------------------------------------------------------------
+
+def source_follower(
+    kit,
+    *,
+    device="n",
+    ID,
+    gm_id,
+    L,
+    VDS,
+    CL,
+    VSB=0.0,
+    bulk_to_source=False,
+    R_load=None,
+    gm_id_tail=None,
+    L_tail=None,
+    VDS_tail=None,
+    C_out_extra=0.0,
+    use_valid=False,
+):
+    """
+    A source follower (common-drain buffer).
+
+    Body effect costs real gain here. Measured on the GF180 NFET at
+    VSB = 0 and gm/ID = 15, gmb/gm is 0.38, so a bulk tied to the rail
+    rather than to the source loses about 28 % of the ideal unity gain.
+    Set bulk_to_source=True for a device in its own well.
+    """
+
+    lut = kit.device(device)
+
+    result = new_result("source_follower")
+
+    m1 = lut.size(
+        ID=ID,
+        gm_id=gm_id,
+        L=L,
+        VDS=VDS,
+        VSB=VSB,
+        use_valid=use_valid,
+    )
+
+    result["devices"] = {"M1": m1}
+
+    gmb = 0.0 if bulk_to_source else _gmb(m1)
+
+    if bulk_to_source:
+        assume(
+            result,
+            "bulk tied to source: the body effect is removed, which "
+            "requires the device to sit in its own well",
+        )
+
+    # ------------------------------------------------------------------
+    # Load conductance
+    # ------------------------------------------------------------------
+
+    m_tail = None
+    G_load = 0.0
+
+    if R_load is not None:
+        G_load = 1.0 / R_load
+
+    elif gm_id_tail is not None and L_tail is not None:
+        m_tail = lut.size(
+            ID=ID,
+            gm_id=gm_id_tail,
+            L=L_tail,
+            VDS=VDS_tail if VDS_tail is not None else VDS,
+            use_valid=use_valid,
+        )
+
+        result["devices"]["MTAIL"] = m_tail
+
+        G_load = m_tail["gds"]
+
+    else:
+        assume(
+            result,
+            "ideal tail current source: infinite output impedance",
+        )
+
+    G_out = m1["gm"] + gmb + m1["gds"] + G_load
+
+    Av = m1["gm"] / G_out
+
+    C_out = (
+        CL
+        + cap(m1, "csb")
+        + C_out_extra
+        + (cap(m_tail, "cdb") if m_tail is not None else 0.0)
+    )
+
+    Rout = 1.0 / G_out
+
+    result.update(
+        {
+            "Av": float(Av),
+            "Av_db": float(20.0 * np.log10(Av)),
+            "Rout": float(Rout),
+            "G_out": float(G_out),
+            "gm": float(m1["gm"]),
+            "gmb": float(gmb),
+            "gds": float(m1["gds"]),
+            "gmb_gm": float(m1["gmb_gm"]),
+            "body_effect_loss": float(
+                gmb / (m1["gm"] + gmb) if gmb else 0.0
+            ),
+            "C_out": float(C_out),
+            "f_3db": float(1.0 / (TWO_PI * Rout * C_out)),
+            "V_shift": float(m1["VGS"]),
+            # The source is the output node, and it sits VSB above the
+            # bulk rail. The input then sits one VGS higher.
+            "V_out_dc": float(_node(kit, device, VSB)),
+            "V_in_dc": float(_node(kit, device, VSB + m1["VGS"])),
+            "V_drain": float(_node(kit, device, VSB + VDS)),
+            "VGS": float(m1["VGS"]),
+            "VDS": float(VDS),
+            "ID": float(ID),
+            "power": float(kit.supply * ID),
+            "W": float(m1["W"]),
+            "L": float(L),
+            "area": float(m1["W"] * L),
+            "vn_in": float(
+                np.sqrt(
+                    thermal_noise_density(
+                        kit,
+                        device=device,
+                        gm=m1["gm"],
+                    )
+                )
+            ),
+        }
+    )
+
+    check_saturation(result, m1, VDS, "M1")
+
+    _note_missing_overlap(result, kit, device)
+    _single_pole_note(result)
+
+    return result
+
+
+# ----------------------------------------------------------------------
+# Differential pair
+# ----------------------------------------------------------------------
+
+def differential_pair(
+    kit,
+    *,
+    device="n",
+    ID_tail,
+    gm_id,
+    L,
+    VDS,
+    VSB=0.0,
+    use_valid=False,
+):
+    """
+    A source-coupled pair, reported per branch.
+
+    Gm is the differential transconductance into a
+    differential-to-single-ended load, which equals one device's gm.
+    The load is not included here; use ota_5t() for a complete stage.
+    """
+
+    lut = kit.device(device)
+
+    result = new_result("differential_pair")
+
+    ID_branch = 0.5 * ID_tail
+
+    m1 = lut.size(
+        ID=ID_branch,
+        gm_id=gm_id,
+        L=L,
+        VDS=VDS,
+        VSB=VSB,
+        use_valid=use_valid,
+    )
+
+    result["devices"] = {"M1": m1}
+
+    s_vth = sigma_vth(
+        kit,
+        device=device,
+        W=m1["W"],
+        L=L,
+    )
+
+    result.update(
+        {
+            "ID_tail": float(ID_tail),
+            "ID_branch": float(ID_branch),
+            "Gm": float(m1["gm"]),
+            "gm": float(m1["gm"]),
+            "gds": float(m1["gds"]),
+            "gm_gds": float(m1["gm_gds"]),
+            "W": float(m1["W"]),
+            "L": float(L),
+            "vstar": float(m1["vstar"]),
+            "V_gs": float(m1["VGS"]),
+            "V_diff_linear": float(np.sqrt(2.0) * m1["vstar"]),
+            "sigma_offset": float(np.sqrt(2.0) * s_vth),
+            "vn_in": float(
+                np.sqrt(
+                    2.0
+                    * thermal_noise_density(
+                        kit,
+                        device=device,
+                        gm=m1["gm"],
+                    )
+                )
+            ),
+            "power": float(kit.supply * ID_tail),
+            "area": float(2.0 * m1["W"] * L),
+        }
+    )
+
+    check_saturation(result, m1, VDS, "M1")
+
+    assume(
+        result,
+        "ideal tail current source and no load: Gm is the pair's "
+        "differential transconductance only",
+    )
+
+    assume(
+        result,
+        "V_diff_linear = sqrt(2)*V* is the square-law linear-range "
+        "estimate, optimistic in weak inversion",
+    )
+
+    _placeholder_mismatch_note(result)
+
+    return result
+
+
+# ----------------------------------------------------------------------
+# Cascode
+# ----------------------------------------------------------------------
+
+def cascode_stage(
+    kit,
+    *,
+    device="n",
+    ID,
+    gm_id_in,
+    L_in,
+    gm_id_cas,
+    L_cas,
+    VDS_in,
+    VDS_cas,
+    VSB_in=0.0,
+    VSB_cas=None,
+    CL=0.0,
+    C_x_extra=0.0,
+    use_valid=False,
+):
+    """
+    A cascoded transconductor.
+
+    The cascode device's source IS the input device's drain, so with
+    the bulk tied to the rail the cascode is body-biased by exactly
+    VDS_in. That is computed automatically here, because it is the
+    detail hand calculations most often drop.
+    """
+
+    lut = kit.device(device)
+
+    result = new_result("cascode_stage")
+
+    if VSB_cas is None:
+        VSB_cas = VDS_in
+
+    if VSB_cas > lut.VSB[-1]:
+        warn(
+            result,
+            f"the cascode source sits at {VSB_cas:.3f} V, above the "
+            f"characterized VSB ceiling of {lut.VSB[-1]:.3f} V; "
+            f"body effect is held constant above the ceiling",
+        )
+
+        assume(
+            result,
+            "cascode body effect extrapolated: VSB clipped to the "
+            "LUT ceiling",
+        )
+
+        VSB_cas = lut.VSB[-1]
+
+    m_in = lut.size(
+        ID=ID,
+        gm_id=gm_id_in,
+        L=L_in,
+        VDS=VDS_in,
+        VSB=VSB_in,
+        use_valid=use_valid,
+    )
+
+    m_cas = lut.size(
+        ID=ID,
+        gm_id=gm_id_cas,
+        L=L_cas,
+        VDS=VDS_cas,
+        VSB=VSB_cas,
+        use_valid=use_valid,
+    )
+
+    result["devices"] = {"M1": m_in, "M2": m_cas}
+
+    ro_in = m_in["ro"]
+    ro_cas = m_cas["ro"]
+
+    gmb_cas = _gmb(m_cas)
+
+    gain_boost = (m_cas["gm"] + gmb_cas) * ro_cas
+
+    Rout = ro_in * (1.0 + gain_boost) + ro_cas
+
+    C_x = (
+        cap(m_cas, "cgs")
+        + cap(m_in, "cdb")
+        + cap(m_cas, "csb")
+        + C_x_extra
+    )
+
+    v_stack = m_in["vstar"] + m_cas["vstar"]
+
+    cascode_limits = _compliance_limits(kit, device, v_stack)
+
+    result.update(
+        {
+            "Gm": float(m_in["gm"]),
+            "Rout": float(Rout),
+            "gain_boost": float(gain_boost),
+            "Av_ideal_load": float(-m_in["gm"] * Rout),
+            "Av_db": float(
+                20.0 * np.log10(m_in["gm"] * Rout)
+            ),
+            "ro_in": float(ro_in),
+            "ro_cas": float(ro_cas),
+            "gm_in": float(m_in["gm"]),
+            "gm_cas": float(m_cas["gm"]),
+            "gmb_cas": float(gmb_cas),
+            "V_stack": float(v_stack),
+            "V_out_min": float(cascode_limits[0]),
+            "V_out_max": float(cascode_limits[1]),
+            "V_bias_cas": float(
+                _node(kit, device, VDS_in + m_cas["VGS"])
+            ),
+            "VSB_cas": float(VSB_cas),
+            "C_x": float(C_x),
+            "f_p2": float(
+                (m_cas["gm"] + gmb_cas) / (TWO_PI * C_x)
+            ),
+            "ID": float(ID),
+            "power": float(kit.supply * ID),
+            "W_in": float(m_in["W"]),
+            "W_cas": float(m_cas["W"]),
+            "L_in": float(L_in),
+            "L_cas": float(L_cas),
+            "area": float(
+                m_in["W"] * L_in + m_cas["W"] * L_cas
+            ),
+        }
+    )
+
+    if CL > 0:
+        result["CL"] = float(CL)
+        result["f_3db"] = float(
+            1.0 / (TWO_PI * Rout * CL)
+        )
+
+    check_saturation(result, m_in, VDS_in, "M1")
+    check_saturation(result, m_cas, VDS_cas, "M2")
+
+    assume(
+        result,
+        "Av_ideal_load assumes an infinite-impedance load; include "
+        "the real load's gds separately",
+    )
+
+    _note_missing_overlap(result, kit, device)
+
+    return result
+
+
+# ----------------------------------------------------------------------
+# Five-transistor OTA
+# ----------------------------------------------------------------------
+
+def ota_5t(
+    kit,
+    *,
+    input_device="n",
+    ID_tail,
+    CL,
+    gm_id_in,
+    L_in,
+    gm_id_load,
+    L_load,
+    gm_id_tail,
+    L_tail,
+    V_tail=None,
+    VSB_in=0.0,
+    C_out_extra=0.0,
+    use_valid=False,
+):
+    """
+    A five-transistor OTA: differential pair, mirror load, tail source.
+
+    Bias resolution order, which is the design content of this block:
+
+      1. the diode-connected load's drop is solved with diode_bias()
+      2. V_out_dc follows from that drop below the load rail
+      3. the tail device is sized at the chosen V_tail
+      4. the input pair's VDS is V_out_dc - V_tail
+      5. the load pair is sized at the diode drop
+
+    There is no circular dependency: V_tail is a free design choice and
+    the input common mode V_icm is reported, not required.
+    """
+
+    result = new_result("ota_5t")
+
+    in_lut = kit.device(input_device)
+    load_lut = kit.complement(input_device)
+
+    load_device = "p" if kit._normalize(input_device) == "n" else "n"
+
+    reference, sign = kit.rail(input_device)
+    rail_load = _opposite_rail(kit, input_device)
+
+    ID_branch = 0.5 * ID_tail
+
+    # 1. diode-connected load drop
+    v_drop_load = diode_bias(
+        load_lut,
+        gm_id=gm_id_load,
+        L=L_load,
+        use_valid=use_valid,
+    )
+
+    # 2. output DC node
+    V_out_dc = rail_load - sign * v_drop_load
+
+    # 3. tail
+    if V_tail is None:
+        V_tail = 2.0 / gm_id_tail + 0.05
+
+    if V_tail < in_lut.VDS[0] or V_tail > in_lut.VDS[-1]:
+        raise ValueError(
+            f"V_tail={V_tail:g} V is outside the characterized VDS "
+            f"range [{in_lut.VDS[0]:g}, {in_lut.VDS[-1]:g}] V, so the "
+            f"tail device cannot be sized. The tail only needs about "
+            f"V* = {2.0 / gm_id_tail:.3f} V of headroom."
+        )
+
+    m5 = in_lut.size(
+        ID=ID_tail,
+        gm_id=gm_id_tail,
+        L=L_tail,
+        VDS=V_tail,
+        use_valid=use_valid,
+    )
+
+    # 4. input pair
+    VDS_in = sign * (V_out_dc - reference) - V_tail
+
+    if VDS_in <= 0:
+        raise ValueError(
+            f"V_tail={V_tail:g} V leaves the input pair at "
+            f"VDS={VDS_in:g} V. Lower V_tail or reduce the load's "
+            f"diode drop by lowering gm_id_load."
+        )
+
+    m1 = in_lut.size(
+        ID=ID_branch,
+        gm_id=gm_id_in,
+        L=L_in,
+        VDS=VDS_in,
+        VSB=VSB_in,
+        use_valid=use_valid,
+    )
+
+    # 5. load pair
+    m3 = load_lut.size(
+        ID=ID_branch,
+        gm_id=gm_id_load,
+        L=L_load,
+        VDS=v_drop_load,
+        use_valid=use_valid,
+    )
+
+    result["devices"] = {"M1": m1, "M3": m3, "M5": m5}
+
+    # ------------------------------------------------------------------
+    # Small signal
+    # ------------------------------------------------------------------
+
+    Gm = m1["gm"]
+
+    G_out = m1["gds"] + m3["gds"]
+    Rout = 1.0 / G_out
+
+    # Ratio form; equals Gm*Rout because both devices carry ID_branch.
+    Av = gm_id_in / (m1["gds_id"] + m3["gds_id"])
+
+    cgd_in = cap(m1, "cgd") + _overlap(kit, input_device, m1["W"])
+    cgd_load = cap(m3, "cgd") + _overlap(kit, load_device, m3["W"])
+
+    C_out = (
+        CL
+        + cap(m1, "cdb")
+        + cap(m3, "cdb")
+        + cgd_in
+        + cgd_load
+        + C_out_extra
+    )
+
+    GBW = Gm / (TWO_PI * C_out)
+
+    # Mirror pole at the diode-connected node.
+    C_mirror = (
+        2.0 * cap(m3, "cgs")
+        + cap(m1, "cdb")
+        + cap(m3, "cdb")
+    )
+
+    gmb3 = _gmb(m3)
+
+    f_p_mirror = (m3["gm"] + gmb3) / (TWO_PI * C_mirror)
+
+    PM_est = 90.0 - np.degrees(
+        np.arctan(GBW / f_p_mirror)
+    )
+
+    # ------------------------------------------------------------------
+    # Headroom and ranges, as source-referenced magnitudes
+    # ------------------------------------------------------------------
+
+    V_out_min, V_out_max = _sorted_limits(
+        _node(kit, input_device, V_tail + m1["vstar"]),
+        rail_load - sign * m3["vstar"],
+    )
+
+    # The pair leaves saturation when its drain falls below VG - VTH.
+    ICMR_min, ICMR_max = _sorted_limits(
+        _node(kit, input_device, m5["vstar"] + m1["VGS"]),
+        V_out_dc + sign * m1["vth"],
+    )
+
+    s_vth_in = sigma_vth(kit, device=input_device, W=m1["W"], L=L_in)
+    s_vth_load = sigma_vth(kit, device=load_device, W=m3["W"], L=L_load)
+
+    gamma_in = kit.constants(input_device)["gamma"]
+    gamma_load = kit.constants(load_device)["gamma"]
+
+    vn_in = np.sqrt(
+        2.0
+        * thermal_noise_density(
+            kit,
+            device=input_device,
+            gm=m1["gm"],
+        )
+        * (1.0 + (gamma_load * m3["gm"]) / (gamma_in * m1["gm"]))
+    )
+
+    result.update(
+        {
+            "Gm": float(Gm),
+            "gds_in": float(m1["gds"]),
+            "gds_load": float(m3["gds"]),
+            "G_out": float(G_out),
+            "Rout": float(Rout),
+            "Av": float(Av),
+            "Av_db": float(20.0 * np.log10(Av)),
+            "C_out": float(C_out),
+            "GBW": float(GBW),
+            "f_3db": float(GBW / Av),
+            "C_mirror": float(C_mirror),
+            "f_p_mirror": float(f_p_mirror),
+            "PM_est": float(PM_est),
+            "SR": float(ID_tail / C_out),
+            "V_out_dc": float(V_out_dc),
+            "V_out_min": float(V_out_min),
+            "V_out_max": float(V_out_max),
+            "output_swing": float(abs(V_out_max - V_out_min)),
+            "V_tail": float(V_tail),
+            "V_icm": float(_node(kit, input_device, V_tail + m1["VGS"])),
+            "ICMR_min": float(ICMR_min),
+            "ICMR_max": float(ICMR_max),
+            "ICMR": float(abs(ICMR_max - ICMR_min)),
+            "V_bias_tail": float(_node(kit, input_device, m5["VGS"])),
+            "V_drop_load": float(v_drop_load),
+            "VDS_in": float(VDS_in),
+            "ID_tail": float(ID_tail),
+            "ID_branch": float(ID_branch),
+            "power": float(kit.supply * ID_tail),
+            "W_in": float(m1["W"]),
+            "W_load": float(m3["W"]),
+            "W_tail": float(m5["W"]),
+            "L_in": float(L_in),
+            "L_load": float(L_load),
+            "L_tail": float(L_tail),
+            "area": float(
+                2.0 * m1["W"] * L_in
+                + 2.0 * m3["W"] * L_load
+                + m5["W"] * L_tail
+            ),
+            "vn_in": float(vn_in),
+            "sigma_offset": float(
+                np.sqrt(
+                    2.0 * s_vth_in ** 2
+                    + 2.0
+                    * (m3["gm"] / m1["gm"]) ** 2
+                    * s_vth_load ** 2
+                )
+            ),
+            "ft_in": float(m1["ft_est"]),
+        }
+    )
+
+    check_saturation(result, m1, VDS_in, "M1")
+    check_saturation(result, m5, V_tail, "M5")
+
+    if PM_est < 45.0:
+        warn(
+            result,
+            f"estimated phase margin is {PM_est:.1f} deg; increase "
+            f"CL, lower GBW, or shrink the load devices",
+        )
+
+    assume(
+        result,
+        "both load devices are evaluated at the diode drop, exact "
+        "only at the balanced zero-input operating point",
+    )
+
+    assume(
+        result,
+        "PM_est includes the mirror pole only: no RHP zero, no "
+        "tail-node pole, no load-network zero",
+    )
+
+    assume(
+        result,
+        "ICMR_max uses the square-law saturation boundary "
+        "V_D >= V_G - V_TH with the LUT's bias-dependent vth",
+    )
+
+    _note_missing_overlap(result, kit, input_device)
+    _single_pole_note(result)
+    _placeholder_mismatch_note(result)
+
+    return result
+
+
+# ----------------------------------------------------------------------
+# Telescopic OTA
+# ----------------------------------------------------------------------
+
+def telescopic_ota(
+    kit,
+    *,
+    input_device="n",
+    ID_tail,
+    CL,
+    gm_id_in,
+    L_in,
+    gm_id_cas,
+    L_cas,
+    gm_id_load,
+    L_load,
+    gm_id_load_cas,
+    L_load_cas,
+    gm_id_tail,
+    L_tail,
+    V_tail=None,
+    VSB_in=0.0,
+    C_out_extra=0.0,
+    use_valid=False,
+):
+    """
+    A telescopic-cascode OTA.
+
+    Both the input branch and the load branch are cascoded, so the
+    output resistance is the parallel combination of two boosted
+    stacks. That buys gain and costs output swing: five V* terms stack
+    between the rails.
+
+    The DC bias here is laid out by allocating each device its own V*
+    of headroom plus a small margin, rather than by solving a diode
+    connection, because a telescopic stack has no diode-connected node
+    in the signal path.
+    """
+
+    result = new_result("telescopic_ota")
+
+    in_lut = kit.device(input_device)
+    load_lut = kit.complement(input_device)
+
+    load_device = "p" if kit._normalize(input_device) == "n" else "n"
+
+    reference, sign = kit.rail(input_device)
+
+    ID_branch = 0.5 * ID_tail
+
+    if V_tail is None:
+        V_tail = 2.0 / gm_id_tail + 0.05
+
+    margin = 0.05
+
+    def allocate(gm_id_target, lut, name):
+        """
+        Give a device V* plus a margin, but never less VDS than the
+        LUT actually characterizes.
+
+        At high gm/ID the V* allocation can fall below the deck's
+        lowest simulated VDS, and sizing there would extrapolate off
+        the end of the table rather than interpolate within it.
+        """
+
+        allocated = 2.0 / gm_id_target + margin
+
+        floor = lut.VDS[0]
+
+        if allocated < floor:
+            warn(
+                result,
+                f"{name} was allocated {allocated:.3f} V of headroom "
+                f"but the LUT starts at VDS = {floor:.3f} V; using "
+                f"the floor, so its gds is taken at more headroom "
+                f"than the stack budget assumes",
+            )
+
+            return floor
+
+        return allocated
+
+    # Headroom allocation, as source-referenced magnitudes from the
+    # input-device rail upward.
+    VDS_in = allocate(gm_id_in, in_lut, "input device")
+    VDS_cas = allocate(gm_id_cas, in_lut, "input cascode")
+    VDS_load_cas = allocate(gm_id_load_cas, load_lut, "load cascode")
+    VDS_load = allocate(gm_id_load, load_lut, "load device")
+
+    stack = (
+        V_tail
+        + VDS_in
+        + VDS_cas
+        + VDS_load_cas
+        + VDS_load
+    )
+
+    if stack > kit.supply:
+        raise ValueError(
+            f"The requested stack needs {stack:.3f} V of headroom but "
+            f"the supply is only {kit.supply:.3f} V. Lower the gm/ID "
+            f"targets, or use ota_5t()."
+        )
+
+    m_tail = in_lut.size(
+        ID=ID_tail,
+        gm_id=gm_id_tail,
+        L=L_tail,
+        VDS=V_tail,
+        use_valid=use_valid,
+    )
+
+    m_in = in_lut.size(
+        ID=ID_branch,
+        gm_id=gm_id_in,
+        L=L_in,
+        VDS=VDS_in,
+        VSB=VSB_in,
+        use_valid=use_valid,
+    )
+
+    # The cascode's source is the input device's drain.
+    VSB_cas = min(V_tail + VDS_in, in_lut.VSB[-1])
+
+    if V_tail + VDS_in > in_lut.VSB[-1]:
+        warn(
+            result,
+            f"the input cascode source sits at "
+            f"{V_tail + VDS_in:.3f} V, above the characterized VSB "
+            f"ceiling of {in_lut.VSB[-1]:.3f} V; body effect is held "
+            f"constant above the ceiling",
+        )
+
+    m_cas = in_lut.size(
+        ID=ID_branch,
+        gm_id=gm_id_cas,
+        L=L_cas,
+        VDS=VDS_cas,
+        VSB=VSB_cas,
+        use_valid=use_valid,
+    )
+
+    m_load = load_lut.size(
+        ID=ID_branch,
+        gm_id=gm_id_load,
+        L=L_load,
+        VDS=VDS_load,
+        use_valid=use_valid,
+    )
+
+    VSB_load_cas = min(VDS_load, load_lut.VSB[-1])
+
+    m_load_cas = load_lut.size(
+        ID=ID_branch,
+        gm_id=gm_id_load_cas,
+        L=L_load_cas,
+        VDS=VDS_load_cas,
+        VSB=VSB_load_cas,
+        use_valid=use_valid,
+    )
+
+    result["devices"] = {
+        "M1": m_in,
+        "M2": m_cas,
+        "M3": m_load_cas,
+        "M4": m_load,
+        "M5": m_tail,
+    }
+
+    # ------------------------------------------------------------------
+    # Two boosted stacks in parallel
+    # ------------------------------------------------------------------
+
+    R_down = (
+        m_in["ro"]
+        * (1.0 + (m_cas["gm"] + _gmb(m_cas)) * m_cas["ro"])
+        + m_cas["ro"]
+    )
+
+    R_up = (
+        m_load["ro"]
+        * (
+            1.0
+            + (m_load_cas["gm"] + _gmb(m_load_cas))
+            * m_load_cas["ro"]
+        )
+        + m_load_cas["ro"]
+    )
+
+    Rout = 1.0 / (1.0 / R_down + 1.0 / R_up)
+
+    Gm = m_in["gm"]
+    Av = Gm * Rout
+
+    C_out = (
+        CL
+        + cap(m_cas, "cdb")
+        + cap(m_load_cas, "cdb")
+        + cap(m_cas, "cgd")
+        + _overlap(kit, input_device, m_cas["W"])
+        + cap(m_load_cas, "cgd")
+        + _overlap(kit, load_device, m_load_cas["W"])
+        + C_out_extra
+    )
+
+    GBW = Gm / (TWO_PI * C_out)
+
+    V_out_min, V_out_max = _sorted_limits(
+        _node(
+            kit,
+            input_device,
+            V_tail + m_in["vstar"] + m_cas["vstar"],
+        ),
+        _node(
+            kit,
+            input_device,
+            kit.supply - m_load["vstar"] - m_load_cas["vstar"],
+        ),
+    )
+
+    gamma_in = kit.constants(input_device)["gamma"]
+
+    result.update(
+        {
+            "Gm": float(Gm),
+            "R_down": float(R_down),
+            "R_up": float(R_up),
+            "Rout": float(Rout),
+            "Av": float(Av),
+            "Av_db": float(20.0 * np.log10(Av)),
+            "C_out": float(C_out),
+            "GBW": float(GBW),
+            "f_3db": float(GBW / Av),
+            "SR": float(ID_tail / C_out),
+            "V_tail": float(V_tail),
+            "V_stack_required": float(stack),
+            "V_headroom_spare": float(kit.supply - stack),
+            "V_out_min": float(V_out_min),
+            "V_out_max": float(V_out_max),
+            "output_swing": float(abs(V_out_max - V_out_min)),
+            "V_icm": float(
+                _node(kit, input_device, V_tail + m_in["VGS"])
+            ),
+            "V_bias_cas": float(
+                _node(
+                    kit,
+                    input_device,
+                    V_tail + VDS_in + m_cas["VGS"],
+                )
+            ),
+            "ID_tail": float(ID_tail),
+            "ID_branch": float(ID_branch),
+            "power": float(kit.supply * ID_tail),
+            "W_in": float(m_in["W"]),
+            "W_cas": float(m_cas["W"]),
+            "W_load": float(m_load["W"]),
+            "W_load_cas": float(m_load_cas["W"]),
+            "W_tail": float(m_tail["W"]),
+            "area": float(
+                2.0 * m_in["W"] * L_in
+                + 2.0 * m_cas["W"] * L_cas
+                + 2.0 * m_load["W"] * L_load
+                + 2.0 * m_load_cas["W"] * L_load_cas
+                + m_tail["W"] * L_tail
+            ),
+            "vn_in": float(
+                np.sqrt(
+                    2.0
+                    * thermal_noise_density(
+                        kit,
+                        device=input_device,
+                        gm=m_in["gm"],
+                    )
+                )
+            ),
+            "ft_in": float(m_in["ft_est"]),
+        }
+    )
+
+    assume(
+        result,
+        "headroom is allocated as V* plus 50 mV per device rather "
+        "than solved from a diode connection",
+    )
+
+    assume(
+        result,
+        "cascode devices contribute output resistance only; their "
+        "own noise and the tail's are not included in vn_in",
+    )
+
+    _note_missing_overlap(result, kit, input_device)
+    _single_pole_note(result)
+
+    return result
