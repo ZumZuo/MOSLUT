@@ -54,6 +54,27 @@ OPTIONAL_DEVICE_VECTORS = {
 # separately, and the intrinsic cgd correctly falls to zero in
 # saturation. The physical terminal capacitance is the sum of the two,
 # which is what makes Miller multiplication real.
+# Geometry the model reports back. None of these vary with bias, so
+# storing them as 4-D arrays would waste tens of megabytes each:
+#
+#   weff, nf   constant everywhere            -> scalar
+#   leff, cgbo vary with the length only      -> 1-D along the L axis
+#
+# weff matters: it is the width the device physics actually uses, and
+# it differs from the drawn width by 2*WINT (20 nm here). Normalizing
+# current density by the drawn width instead is a systematic error of
+# about 0.7%.
+GEOMETRY_VECTORS = {
+    "W_EFF": "v(@m.xm1.m0[weff])",
+    "NF": "v(@m.xm1.m0[nf])",
+}
+
+LENGTH_VECTORS = {
+    "L_EFF": "v(@m.xm1.m0[leff])",
+    "CGBO": "@m.xm1.m0[cgbo]",
+}
+
+
 OPTIONAL_INSTANCE_PARAMETERS = {
     "CGDO": "cgdo",
     "CGSO": "cgso",
@@ -208,7 +229,7 @@ def validate_plot_grid(
 def check_capacitance_rows(
     arrays,
     *,
-    tolerance=1e-12,
+    tolerance=None,
     absolute_floor=1e-21,
 ):
     """
@@ -217,6 +238,10 @@ def check_capacitance_rows(
     Returns a dict of row name -> {"absolute", "relative", "ok"}. The
     relative figure ignores terms below 1e-18 F, which are numerical
     noise rather than capacitance.
+
+    The tolerance defaults to ten thousand times the storage dtype's
+    epsilon, so a float32 database is judged against float32
+    round-off rather than float64's.
 
     A row is flagged only when it fails BOTH tests. Relative residuals
     a few orders above float64 epsilon show up wherever the four terms
@@ -227,6 +252,16 @@ def check_capacitance_rows(
     meaningful as well keeps the check sensitive to genuine corruption
     without crying wolf.
     """
+
+    if tolerance is None:
+        # Calibrate to the storage precision: a float32 database
+        # cannot cancel better than its own epsilon, about 1.2e-7,
+        # so a float64 tolerance would flag every row.
+        epsilon = np.finfo(
+            arrays[CAPACITANCE_ROWS["Gate"][0]].dtype
+        ).eps
+
+        tolerance = 1e4 * epsilon
 
     report = {}
 
@@ -410,6 +445,9 @@ def build_lut(
         for name in wanted
     }
 
+    geometry = {name: [] for name in GEOMETRY_VECTORS}
+    per_length = {name: np.full(n_l, np.nan) for name in LENGTH_VECTORS}
+
     seen = 0
 
     for plot_index, plot in enumerate(
@@ -443,6 +481,41 @@ def build_lut(
                 vector_name
             ].reshape(n_vds, n_vgs)
 
+        # Geometry: bias-independent, so one sample per plot is
+        # enough, but check the whole vector really is constant.
+        for name, vector_name in GEOMETRY_VECTORS.items():
+            if vector_name not in vectors:
+                continue
+
+            values = vectors[vector_name]
+
+            if not np.allclose(values, values[0], rtol=1e-9):
+                raise ValueError(
+                    f"Plot {plot_index}: {name} varies with bias "
+                    f"({values.min():g} to {values.max():g}), which "
+                    f"contradicts it being device geometry."
+                )
+
+            geometry[name].append(float(values[0]))
+
+        for name, vector_name in LENGTH_VECTORS.items():
+            if vector_name not in vectors:
+                continue
+
+            value = float(vectors[vector_name][0])
+
+            existing = per_length[name][l_idx]
+
+            if np.isnan(existing):
+                per_length[name][l_idx] = value
+
+            elif not np.isclose(existing, value, rtol=1e-9):
+                raise ValueError(
+                    f"Plot {plot_index}: {name} is {value:g} at "
+                    f"L index {l_idx} but was {existing:g} for the "
+                    f"same length at another body bias."
+                )
+
         seen += 1
 
     if seen != expected_plots:
@@ -455,11 +528,62 @@ def build_lut(
             f"lengths."
         )
 
+    # ------------------------------------------------------------------
+    # Consolidate geometry
+    # ------------------------------------------------------------------
+
+    extras = {}
+
+    for name, samples in geometry.items():
+        if not samples:
+            continue
+
+        values = np.asarray(samples, dtype=float)
+
+        if not np.allclose(values, values[0], rtol=1e-9):
+            raise ValueError(
+                f"{name} differs between plots "
+                f"({values.min():g} to {values.max():g}); it is "
+                f"expected to be one value for the whole sweep."
+            )
+
+        extras[name] = float(values[0])
+
+    for name, values in per_length.items():
+        if np.all(np.isnan(values)):
+            continue
+
+        if np.any(np.isnan(values)):
+            raise ValueError(
+                f"{name} was not recorded at every length; "
+                f"{int(np.sum(np.isnan(values)))} of {n_l} are "
+                f"missing."
+            )
+
+        extras[name] = values
+
     log()
     log(
         f"LUT arrays: {len(arrays)} quantities of shape {shape} "
         f"as {storage.name}"
     )
+
+    if "W_EFF" in extras:
+        offset = W_char - extras["W_EFF"]
+
+        log(
+            f"Geometry: W_eff = {extras['W_EFF'] * 1e6:.4f} um "
+            f"(drawn {W_char * 1e6:.4f}, offset "
+            f"{offset * 1e9:.1f} nm), nf = {extras.get('NF', 1):.0f}"
+        )
+
+    if "L_EFF" in extras:
+        drift = extras["L_EFF"] - L
+
+        log(
+            f"          L_eff - L spans "
+            f"{drift.min() * 1e9:+.1f} to {drift.max() * 1e9:+.1f} nm"
+        )
 
     if missing:
         log(
@@ -500,6 +624,10 @@ def build_lut(
         VDS=VDS,
         VGS=VGS,
         W=W_char,
+        # Geometry stays float64 regardless of the storage dtype: it
+        # is a handful of values, and a length rounded to float32
+        # no longer compares equal to the axis it came from.
+        **extras,
         **arrays,
     )
 
@@ -507,6 +635,7 @@ def build_lut(
     log(f"Saved LUT: {output_file}")
 
     return {
+        "geometry": extras,
         "axes": {
             "L": L,
             "VSB": VSB,

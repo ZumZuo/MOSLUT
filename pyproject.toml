@@ -20,6 +20,7 @@ dev = ["pytest>=7"]
 
 [project.scripts]
 moslut-characterize = "moslut.characterize:main"
+moslut-ui = "moslut.ui:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["moslut"]

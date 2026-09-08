@@ -1,0 +1,1043 @@
+"""
+A local browser interface for the LUT toolkit.
+
+Start it with
+
+    moslut-ui
+
+or
+
+    python -m moslut.ui --data data --port 8765
+
+and it opens a page that drives the same library the examples use:
+operating-point lookup, device sizing, circuit blocks, plots, device
+comparison and corner envelopes, without writing any Python.
+
+It is served from the standard library so the package needs no web
+dependency, and it binds to localhost only. The databases are hundreds
+of megabytes, so they are loaded once on first use and cached for the
+life of the process.
+"""
+
+import argparse
+import base64
+import io
+import json
+import threading
+import traceback
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlparse
+
+import numpy as np
+
+from . import blocks as blocks_module
+from . import compare as compare_module
+from . import plotting
+from .corners import CornerSet, worst_case
+from .design import (
+    DesignKit,
+    cap,
+    choose_length_for_matching,
+    diode_bias,
+    scale_to_width,
+)
+from .lut import MOSLUT
+from .ui_page import PAGE
+
+
+# ----------------------------------------------------------------------
+# Form definitions
+#
+# The server owns these so the page can render every control without
+# hard-coding the library's parameters in JavaScript.
+# ----------------------------------------------------------------------
+
+def _number(name, label, default, unit=None, step=None, hint=None):
+    return {
+        "name": name,
+        "label": label,
+        "type": "number",
+        "default": default,
+        "unit": unit,
+        "step": step,
+        "hint": hint,
+    }
+
+
+def _choice(name, label, options, default=None):
+    return {
+        "name": name,
+        "label": label,
+        "type": "choice",
+        "options": options,
+        "default": default if default is not None else options[0],
+    }
+
+
+DEVICE_FIELD = _choice("device", "Device", ["nfet", "pfet"])
+
+BLOCK_FORMS = {
+    "current_mirror": [
+        DEVICE_FIELD,
+        _number("ID_in", "Input current", 20.0, "uA"),
+        _number("gm_id", "gm/ID", 10.0, "1/V"),
+        _number("L", "Length", 1.0, "um"),
+        _number("ratio", "Mirror ratio", 2.0),
+        _number("VDS_out", "Output VDS", 1.2, "V",
+                hint="blank uses the diode drop"),
+        _number("VSB", "Body bias", 0.0, "V"),
+    ],
+    "diode_load": [
+        _choice("device", "Device", ["pfet", "nfet"]),
+        _number("ID", "Current", 50.0, "uA"),
+        _number("gm_id", "gm/ID", 10.0, "1/V"),
+        _number("L", "Length", 1.0, "um"),
+    ],
+    "common_source": [
+        DEVICE_FIELD,
+        _choice("load", "Load", ["current_source", "resistive", "diode"]),
+        _number("ID", "Current", 50.0, "uA"),
+        _number("gm_id", "gm/ID", 12.0, "1/V"),
+        _number("L", "Length", 1.0, "um"),
+        _number("CL", "Load capacitance", 1.0, "pF"),
+        _number("V_out_dc", "Output DC", 1.65, "V"),
+        _number("gm_id_load", "Load gm/ID", 10.0, "1/V"),
+        _number("L_load", "Load length", 2.0, "um"),
+        _number("VSB", "Body bias", 0.0, "V"),
+    ],
+    "source_follower": [
+        DEVICE_FIELD,
+        _number("ID", "Current", 50.0, "uA"),
+        _number("gm_id", "gm/ID", 12.0, "1/V"),
+        _number("L", "Length", 1.0, "um"),
+        _number("VDS", "VDS", 1.5, "V"),
+        _number("CL", "Load capacitance", 1.0, "pF"),
+        _number("VSB", "Body bias", 0.4, "V"),
+        _choice("bulk_to_source", "Bulk tied to source", ["no", "yes"]),
+    ],
+    "differential_pair": [
+        DEVICE_FIELD,
+        _number("ID_tail", "Tail current", 40.0, "uA"),
+        _number("gm_id", "gm/ID", 15.0, "1/V"),
+        _number("L", "Length", 1.0, "um"),
+        _number("VDS", "VDS", 1.2, "V"),
+    ],
+    "cascode_stage": [
+        DEVICE_FIELD,
+        _number("ID", "Current", 20.0, "uA"),
+        _number("gm_id_in", "Input gm/ID", 12.0, "1/V"),
+        _number("L_in", "Input length", 1.0, "um"),
+        _number("gm_id_cas", "Cascode gm/ID", 12.0, "1/V"),
+        _number("L_cas", "Cascode length", 1.0, "um"),
+        _number("VDS_in", "Input VDS", 0.4, "V"),
+        _number("VDS_cas", "Cascode VDS", 1.0, "V"),
+    ],
+    "ota_5t": [
+        _choice("input_device", "Input pair", ["nfet", "pfet"]),
+        _number("ID_tail", "Tail current", 20.0, "uA"),
+        _number("CL", "Load capacitance", 2.0, "pF"),
+        _number("gm_id_in", "Input gm/ID", 15.0, "1/V"),
+        _number("L_in", "Input length", 1.0, "um"),
+        _number("gm_id_load", "Load gm/ID", 10.0, "1/V"),
+        _number("L_load", "Load length", 1.0, "um"),
+        _number("gm_id_tail", "Tail gm/ID", 10.0, "1/V"),
+        _number("L_tail", "Tail length", 2.0, "um"),
+        _number("V_tail", "Tail node", 0.30, "V"),
+    ],
+    "telescopic_ota": [
+        _choice("input_device", "Input pair", ["nfet", "pfet"]),
+        _number("ID_tail", "Tail current", 20.0, "uA"),
+        _number("CL", "Load capacitance", 2.0, "pF"),
+        _number("gm_id_in", "Input gm/ID", 15.0, "1/V"),
+        _number("L_in", "Input length", 1.0, "um"),
+        _number("gm_id_cas", "Cascode gm/ID", 12.0, "1/V"),
+        _number("L_cas", "Cascode length", 1.0, "um"),
+        _number("gm_id_load", "Load gm/ID", 10.0, "1/V"),
+        _number("L_load", "Load length", 1.0, "um"),
+        _number("gm_id_load_cas", "Load cascode gm/ID", 10.0, "1/V"),
+        _number("L_load_cas", "Load cascode length", 1.0, "um"),
+        _number("gm_id_tail", "Tail gm/ID", 10.0, "1/V"),
+        _number("L_tail", "Tail length", 2.0, "um"),
+        _number("V_tail", "Tail node", 0.30, "V"),
+    ],
+}
+
+# Fields that arrive in engineering units and must be converted to SI.
+UNIT_SCALE = {
+    "uA": 1e-6,
+    "pF": 1e-12,
+    "fF": 1e-15,
+    "um": 1e-6,
+    "kohm": 1e3,
+}
+
+BLOCK_ORDER = [
+    "current_mirror",
+    "diode_load",
+    "common_source",
+    "source_follower",
+    "differential_pair",
+    "cascode_stage",
+    "ota_5t",
+    "telescopic_ota",
+]
+
+PLOT_KINDS = {
+    "vs_gmid": "Quantity vs gm/ID",
+    "vs_length": "Quantity vs length",
+    "vs_vgs": "Quantity vs gate voltage",
+    "body_bias": "Body-bias dependence",
+    "gmid_length_map": "gm/ID vs length map",
+    "device_comparison": "NFET vs PFET",
+}
+
+
+# ----------------------------------------------------------------------
+# Session: the loaded databases
+# ----------------------------------------------------------------------
+
+class Session:
+    """
+    Holds the loaded databases. Loading is deferred and cached because
+    a float32 pair is still well over 400 MB.
+    """
+
+    def __init__(self, data_dir, VDD=3.3):
+        self.data_dir = Path(data_dir)
+        self.VDD = float(VDD)
+
+        self._lock = threading.Lock()
+        self._corner_set = None
+
+    # ------------------------------------------------------------------
+
+    def available_corners(self):
+        found = {}
+
+        for path in sorted(self.data_dir.glob("gf180_*_3v3_*.npz")):
+            stem = path.stem.split("_")
+
+            if len(stem) < 4:
+                continue
+
+            device = stem[1]
+            corner = "_".join(stem[3:])
+
+            found.setdefault(corner, set()).add(device)
+
+        return sorted(
+            corner
+            for corner, devices in found.items()
+            if {"nfet", "pfet"} <= devices
+        )
+
+    def corners(self):
+        with self._lock:
+            if self._corner_set is None:
+                names = self.available_corners()
+
+                if not names:
+                    raise ValueError(
+                        f"No database pairs found in {self.data_dir}. "
+                        f"Expected files named "
+                        f"gf180_nfet_3v3_<corner>.npz and the matching "
+                        f"pfet. Build them with "
+                        f"scripts/characterize_nfet.py."
+                    )
+
+                self._corner_set = CornerSet.load(
+                    self.data_dir,
+                    VDD=self.VDD,
+                    corners=names,
+                )
+
+            return self._corner_set
+
+    def kit(self, corner=None):
+        corners = self.corners()
+
+        if corner in (None, "", "nominal"):
+            return corners.nominal_kit
+
+        return corners[corner]
+
+    def lut(self, device, corner=None):
+        return self.kit(corner).device(device)
+
+    # ------------------------------------------------------------------
+
+    def describe(self):
+        corners = self.corners()
+        kit = corners.nominal_kit
+
+        panels = {}
+
+        for name in ("nfet", "pfet"):
+            lut = kit.device(name)
+
+            panels[name] = {
+                "model": lut.model,
+                "technology": lut.technology,
+                "dtype": str(lut.dtype),
+                "W": lut.W,
+                "W_eff": lut.W_eff,
+                "nf": lut.nf,
+                "axes": {
+                    axis: {
+                        "min": float(values[0]),
+                        "max": float(values[-1]),
+                        "count": int(len(values)),
+                    }
+                    for axis, values in (
+                        ("L", lut.L),
+                        ("VSB", lut.VSB),
+                        ("VDS", lut.VDS),
+                        ("VGS", lut.VGS),
+                    )
+                },
+                "quantities": list(lut.available_quantities),
+                "extended": bool(lut.present_optional),
+                "L_values": [float(v) for v in lut.L],
+            }
+
+        return {
+            "data_dir": str(self.data_dir),
+            "VDD": self.VDD,
+            "corners": list(corners),
+            "nominal": corners.nominal,
+            "devices": panels,
+            "blocks": BLOCK_ORDER,
+            "block_forms": BLOCK_FORMS,
+            "plot_kinds": PLOT_KINDS,
+            "constants": {
+                "avt_n": kit.avt_n,
+                "avt_p": kit.avt_p,
+                "abeta_n": kit.abeta_n,
+                "abeta_p": kit.abeta_p,
+                "mismatch_dl": kit.mismatch_dl,
+                "mismatch_dw": kit.mismatch_dw,
+            },
+        }
+
+
+# ----------------------------------------------------------------------
+# Value formatting
+# ----------------------------------------------------------------------
+
+_SI_UNITS = {
+    "W": "m", "W_eff": "m", "W_in": "m", "W_out": "m", "W_load": "m",
+    "W_tail": "m", "W_cas": "m", "W_unit": "m", "W_in_eff": "m",
+    "W_out_eff": "m", "W_char": "m", "W_char_eff": "m",
+    "L": "m", "L_in": "m", "L_load": "m", "L_tail": "m", "L_cas": "m",
+    "ID": "A", "ID_in": "A", "ID_out": "A", "ID_tail": "A",
+    "ID_branch": "A", "ID_out_ideal": "A", "id": "A", "isub": "A",
+    "gm": "S", "gds": "S", "gmb": "S", "Gm": "S", "G_out": "S",
+    "gm_out": "S", "gds_out": "S", "g_out": "S", "gm_in": "S",
+    "gm_cas": "S", "gmb_cas": "S", "gds_in": "S", "gds_load": "S",
+    "ro": "ohm", "Rout": "ohm", "r_out": "ohm", "R": "ohm",
+    "ro_in": "ohm", "ro_cas": "ohm", "ro_out": "ohm",
+    "R_up": "ohm", "R_down": "ohm",
+    "C_out": "F", "C_in": "F", "CL": "F", "C_x": "F", "C_mirror": "F",
+    "cgg": "F", "cgd": "F", "cgs": "F", "cgb": "F",
+    "cdg": "F", "cdd": "F", "cds": "F", "cdb": "F",
+    "csg": "F", "csd": "F", "css": "F", "csb": "F",
+    "cbg": "F", "cbd": "F", "cbs": "F", "cbb": "F",
+    "cgdo": "F", "cgso": "F", "capbd": "F", "capbs": "F",
+    "cgd_tot": "F", "cgs_tot": "F", "cdb_tot": "F", "csb_tot": "F",
+    "GBW": "Hz", "f_3db": "Hz", "f_p_mirror": "Hz", "f_p2": "Hz",
+    "ft_est": "Hz", "ft_in": "Hz",
+    "power": "W", "area": "m2", "SR": "V/s",
+    "qg": "C", "qd": "C", "qs": "C", "qb": "C", "qinv": "C",
+    "vn_in": "V/rtHz", "vn_out": "V/rtHz",
+}
+
+_VOLT_KEYS = {
+    "VGS", "VDS", "VSB", "vth", "vov", "vstar", "vdsat", "vdseff",
+    "V_out_dc", "V_out_min", "V_out_max", "V_diode", "V_drop",
+    "V_drop_load", "V_tail", "V_icm", "ICMR_min", "ICMR_max", "ICMR",
+    "V_bias_tail", "V_bias_cas", "V_in", "V_node", "V_stack",
+    "V_shift", "V_headroom_in", "output_compliance", "swing",
+    "output_swing", "V_diff_linear", "sigma_offset", "V_in_dc",
+    "V_out", "V_drain", "VDS_in", "VDS_out", "V_stack_required",
+    "V_headroom_spare", "sigma_vth_in", "sigma_vth_out", "V_gs",
+    "bias_residual",
+}
+
+_RATIO_KEYS = {
+    "mirror_error", "sigma_id_rel", "spread_rel", "body_effect_loss",
+}
+
+
+def _engineering(value, unit):
+    """Format a number with an SI prefix."""
+
+    if value is None:
+        return "-"
+
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+
+    if not isinstance(value, (int, float)) or not np.isfinite(value):
+        return "-"
+
+    if value == 0.0:
+        return f"0 {unit}".strip()
+
+    prefixes = [
+        (1e12, "T"), (1e9, "G"), (1e6, "M"), (1e3, "k"),
+        (1.0, ""), (1e-3, "m"), (1e-6, "u"), (1e-9, "n"),
+        (1e-12, "p"), (1e-15, "f"), (1e-18, "a"),
+    ]
+
+    magnitude = abs(value)
+
+    for scale, prefix in prefixes:
+        if magnitude >= scale:
+            return f"{value / scale:.4g} {prefix}{unit}".strip()
+
+    return f"{value:.4g} {unit}".strip()
+
+
+def format_value(key, value):
+    """Human-readable string for one result entry."""
+
+    if isinstance(value, str):
+        return value
+
+    if value is None:
+        return "-"
+
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+
+    if not isinstance(value, (int, float)):
+        return str(value)
+
+    if not np.isfinite(value):
+        return "-"
+
+    # Headline tables label keys like "W (drawn)" or "cgg (sized)";
+    # the unit follows from the base name.
+    base = key.split(" (")[0]
+
+    if base in _VOLT_KEYS:
+        return f"{value:.4f} V"
+
+    if base in _RATIO_KEYS:
+        return f"{value * 100:.3f} %"
+
+    if base == "area":
+        return f"{value * 1e12:.3f} um2"
+
+    if base == "PM_est":
+        return f"{value:.1f} deg"
+
+    # Slew rate is conventionally quoted per microsecond.
+    if base == "SR":
+        return f"{value / 1e6:.4g} V/us"
+
+    unit = _SI_UNITS.get(base)
+
+    if unit == "m2":
+        return f"{value * 1e12:.3f} um2"
+
+    if unit:
+        return _engineering(value, unit)
+
+    return f"{value:.5g}"
+
+
+def tabulate(mapping, skip=()):
+    """Turn a result dict into ordered rows for the page."""
+
+    rows = []
+
+    for key, value in mapping.items():
+        if key in skip or key.startswith("_"):
+            continue
+
+        if isinstance(value, (list, dict)):
+            continue
+
+        rows.append(
+            {
+                "key": key,
+                "value": format_value(key, value),
+                "raw": (
+                    float(value)
+                    if isinstance(value, (int, float))
+                    and not isinstance(value, bool)
+                    and np.isfinite(value)
+                    else None
+                ),
+            }
+        )
+
+    return rows
+
+
+# ----------------------------------------------------------------------
+# Request handling
+# ----------------------------------------------------------------------
+
+def _to_si(fields, payload):
+    """Convert a submitted form into SI keyword arguments."""
+
+    values = {}
+
+    for field in fields:
+        name = field["name"]
+
+        if name not in payload:
+            continue
+
+        raw = payload[name]
+
+        if raw is None or raw == "":
+            values[name] = None
+            continue
+
+        if field["type"] == "choice":
+            if raw in ("yes", "no"):
+                values[name] = raw == "yes"
+            else:
+                values[name] = raw
+
+            continue
+
+        number = float(raw)
+
+        scale = UNIT_SCALE.get(field.get("unit"))
+
+        values[name] = number * scale if scale else number
+
+    return values
+
+
+def _figure_to_png(fig):
+    buffer = io.BytesIO()
+
+    fig.savefig(
+        buffer,
+        format="png",
+        dpi=110,
+        bbox_inches="tight",
+        facecolor="white",
+    )
+
+    import matplotlib.pyplot as plt
+
+    plt.close(fig)
+
+    return base64.b64encode(buffer.getvalue()).decode("ascii")
+
+
+class Api:
+    """The JSON actions the page can invoke."""
+
+    def __init__(self, session):
+        self.session = session
+
+    # ------------------------------------------------------------------
+
+    def state(self, payload):
+        return self.session.describe()
+
+    def operating_point(self, payload):
+        lut = self.session.lut(
+            payload.get("device", "nfet"),
+            payload.get("corner"),
+        )
+
+        L = float(payload["L"]) * 1e-6
+        VDS = float(payload["VDS"])
+        VSB = float(payload.get("VSB") or 0.0)
+
+        use_valid = bool(payload.get("use_valid"))
+
+        if payload.get("mode") == "vgs":
+            VGS = float(payload["VGS"])
+
+            result = {
+                quantity: lut.lookup(
+                    quantity,
+                    L=L,
+                    VDS=VDS,
+                    VGS=VGS,
+                    VSB=VSB,
+                )
+                for quantity in lut.available_quantities
+            }
+
+            result = {"VGS": VGS, "L": L, "VDS": VDS, "VSB": VSB, **result}
+
+        else:
+            result = lut.lookup_by_gmid(
+                float(payload["gm_id"]),
+                L=L,
+                VDS=VDS,
+                VSB=VSB,
+                use_valid=use_valid,
+            )
+
+        low, high = lut.gmid_range(
+            L=L,
+            VDS=VDS,
+            VSB=VSB,
+            use_valid=use_valid,
+        )
+
+        return {
+            "rows": tabulate(result),
+            "gmid_range": [low, high],
+            "device": lut.model,
+        }
+
+    def size(self, payload):
+        lut = self.session.lut(
+            payload.get("device", "nfet"),
+            payload.get("corner"),
+        )
+
+        sized = lut.size(
+            ID=float(payload["ID"]) * 1e-6,
+            gm_id=float(payload["gm_id"]),
+            L=float(payload["L"]) * 1e-6,
+            VDS=float(payload["VDS"]),
+            VSB=float(payload.get("VSB") or 0.0),
+            use_valid=bool(payload.get("use_valid")),
+        )
+
+        # Physical capacitances at the sized width, which is what a
+        # designer actually wants out of a sizing run.
+        physical = {}
+
+        for name in ("cgg", "cgs", "cgd", "cdb", "csb"):
+            if name in sized:
+                physical[f"{name} (sized)"] = cap(sized, name)
+
+        headline = {
+            "W (drawn)": sized["W"],
+            "W_eff": sized["W_eff"],
+            "L": sized["L"],
+            "ID": sized["ID"],
+            "VGS": sized["VGS"],
+            "gm": sized["gm"],
+            "gds": sized["gds"],
+            "ro": sized["ro"],
+            "gm_gds": sized["gm_gds"],
+            "vstar": sized["vstar"],
+            **physical,
+        }
+
+        return {
+            "headline": tabulate(headline),
+            "rows": tabulate(sized),
+        }
+
+    def block(self, payload):
+        name = payload.get("block", "ota_5t")
+
+        if name not in BLOCK_FORMS:
+            raise ValueError(
+                f"Unknown block '{name}'. Available: "
+                f"{', '.join(BLOCK_ORDER)}."
+            )
+
+        kit = self.session.kit(payload.get("corner"))
+
+        values = _to_si(BLOCK_FORMS[name], payload.get("values", {}))
+
+        # Drop blanks so the library's own defaults apply.
+        values = {
+            key: value
+            for key, value in values.items()
+            if value is not None
+        }
+
+        result = getattr(blocks_module, name)(kit, **values)
+
+        devices = {
+            instance: tabulate(
+                {
+                    "W (drawn)": device["W"],
+                    "W_eff": device.get("W_eff"),
+                    "L": device["L"],
+                    "ID": device.get("ID", device.get("id")),
+                    "gm/ID": device["gm_id"],
+                    "VGS": device["VGS"],
+                    "V*": device["vstar"],
+                    "gm": device["gm"],
+                    "ro": device["ro"],
+                }
+            )
+            for instance, device in result.get("devices", {}).items()
+        }
+
+        return {
+            "topology": result.get("topology", name),
+            "rows": tabulate(
+                result,
+                skip={"topology", "devices", "warnings", "assumptions"},
+            ),
+            "devices": devices,
+            "warnings": result.get("warnings", []),
+            "assumptions": result.get("assumptions", []),
+        }
+
+    def compare(self, payload):
+        kit = self.session.kit(payload.get("corner"))
+
+        gm_id = float(payload["gm_id"])
+        L = float(payload["L"]) * 1e-6
+        VDS = float(payload["VDS"])
+
+        comparison = compare_module.compare_at(
+            kit,
+            gm_id=gm_id,
+            L=L,
+            VDS=VDS,
+        )
+
+        rows = []
+
+        for quantity in compare_module.DEFAULT_QUANTITIES:
+            entry = comparison[quantity]
+
+            rows.append(
+                {
+                    "key": quantity,
+                    "nfet": format_value(quantity, entry["nfet"]),
+                    "pfet": format_value(quantity, entry["pfet"]),
+                    "ratio": f"{entry['ratio']:.4f}",
+                }
+            )
+
+        matched = compare_module.matched_current(
+            kit,
+            ID=float(payload.get("ID", 50.0)) * 1e-6,
+            gm_id=gm_id,
+            L=L,
+            VDS=VDS,
+        )
+
+        summary = tabulate(
+            {
+                "W_nfet (drawn)": matched["nfet"]["W"],
+                "W_pfet (drawn)": matched["pfet"]["W"],
+                "W ratio (effective)": matched["W_ratio_eff"],
+                "shared gm": matched["gm"],
+                "gain ratio (P/N)": matched["gain_ratio"],
+                "fT ratio (P/N)": matched["ft_ratio"],
+            }
+        )
+
+        return {"rows": rows, "summary": summary}
+
+    def matching(self, payload):
+        kit = self.session.kit(payload.get("corner"))
+
+        chosen = choose_length_for_matching(
+            kit,
+            device=payload.get("device", "nfet"),
+            ID=float(payload["ID"]) * 1e-6,
+            gm_id=float(payload["gm_id"]),
+            VDS=float(payload["VDS"]),
+            sigma_id_rel_target=float(payload["target"]) / 100.0,
+        )
+
+        table = [
+            {
+                "L": f"{row['L'] * 1e6:.4f} um",
+                "W": f"{row['W'] * 1e6:.3f} um",
+                "sigma": f"{row['sigma_id_rel'] * 100:.3f} %",
+                "gain": f"{row['gm_gds']:.0f}",
+                "area": f"{row['area'] * 1e12:.2f} um2",
+            }
+            for row in chosen["table"]
+        ]
+
+        return {
+            "headline": tabulate(
+                {
+                    "L": chosen["L"],
+                    "W": chosen["W"],
+                    "sigma_id_rel": chosen["sigma_id_rel"],
+                    "area": chosen["area"],
+                }
+            ),
+            "table": table,
+        }
+
+    def corners(self, payload):
+        corner_set = self.session.corners()
+
+        name = payload.get("block", "ota_5t")
+
+        values = _to_si(BLOCK_FORMS[name], payload.get("values", {}))
+        values = {
+            key: value
+            for key, value in values.items()
+            if value is not None
+        }
+
+        summary = worst_case(
+            lambda kit: getattr(blocks_module, name)(kit, **values),
+            corner_set,
+        )
+
+        rows = []
+
+        for key, entry in summary["envelope"].items():
+            spread = entry["spread_rel"]
+
+            rows.append(
+                {
+                    "key": key,
+                    "min": format_value(key, entry["min"]),
+                    "min_corner": entry["min_corner"],
+                    "nominal": format_value(key, entry["nominal"]),
+                    "max": format_value(key, entry["max"]),
+                    "max_corner": entry["max_corner"],
+                    "spread": (
+                        f"{spread * 100:.1f} %"
+                        if np.isfinite(spread)
+                        else "-"
+                    ),
+                }
+            )
+
+        return {
+            "topology": summary["topology"],
+            "corners": list(summary["corners"]),
+            "nominal": summary["nominal_corner"],
+            "rows": rows,
+            "failures": summary["failures"],
+        }
+
+    def plot(self, payload):
+        import matplotlib
+
+        matplotlib.use("Agg")
+
+        kind = payload.get("kind", "vs_gmid")
+
+        kit = self.session.kit(payload.get("corner"))
+        device = payload.get("device", "nfet")
+        lut = kit.device(device)
+
+        quantity = payload.get("quantity", "gm_gds")
+
+        VDS = float(payload.get("VDS", 1.2))
+        VSB = float(payload.get("VSB") or 0.0)
+
+        lengths = payload.get("L_values") or [0.28, 0.5, 1.0, 2.0]
+        lengths = [float(value) * 1e-6 for value in lengths]
+
+        if kind == "vs_gmid":
+            fig, _ = plotting.plot_vs_gmid(
+                lut, quantity, L_values=lengths, VDS=VDS, VSB=VSB
+            )
+
+        elif kind == "vs_vgs":
+            fig, _ = plotting.plot_vs_vgs(
+                lut, quantity, L_values=lengths, VDS=VDS, VSB=VSB
+            )
+
+        elif kind == "vs_length":
+            fig, _ = plotting.plot_vs_length(
+                lut,
+                quantity,
+                gm_id=float(payload.get("gm_id", 10.0)),
+                VDS=VDS,
+                VSB=VSB,
+            )
+
+        elif kind == "body_bias":
+            fig, _ = plotting.plot_body_bias(
+                lut,
+                quantity,
+                gm_id=float(payload.get("gm_id", 10.0)),
+                L_values=lengths,
+                VDS=VDS,
+            )
+
+        elif kind == "gmid_length_map":
+            fig, _ = plotting.plot_gmid_length_map(
+                lut, quantity, VDS=VDS, VSB=VSB
+            )
+
+        elif kind == "device_comparison":
+            fig, _ = plotting.plot_device_comparison(
+                kit,
+                quantity,
+                L=lengths[0],
+                VDS=VDS,
+                VSB=VSB,
+                show_ratio=True,
+            )
+
+        else:
+            raise ValueError(
+                f"Unknown plot '{kind}'. Available: "
+                f"{', '.join(PLOT_KINDS)}."
+            )
+
+        return {"png": _figure_to_png(fig)}
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "moslut"
+
+    # Quieter than the default per-request logging.
+    def log_message(self, fmt, *args):
+        pass
+
+    def _send(self, status, body, content_type):
+        payload = body if isinstance(body, bytes) else body.encode("utf-8")
+
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+
+        self.wfile.write(payload)
+
+    def do_GET(self):
+        path = urlparse(self.path).path
+
+        if path in ("/", "/index.html"):
+            self._send(200, PAGE, "text/html; charset=utf-8")
+            return
+
+        self._send(404, "not found", "text/plain; charset=utf-8")
+
+    def do_POST(self):
+        path = urlparse(self.path).path
+
+        if not path.startswith("/api/"):
+            self._send(404, "not found", "text/plain; charset=utf-8")
+            return
+
+        action = path[len("/api/"):]
+
+        api = self.server.api
+
+        handler = getattr(api, action, None)
+
+        if handler is None or action.startswith("_"):
+            self._send(
+                404,
+                json.dumps({"error": f"Unknown action '{action}'."}),
+                "application/json",
+            )
+            return
+
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+
+            payload = (
+                json.loads(self.rfile.read(length) or b"{}")
+                if length
+                else {}
+            )
+
+            result = handler(payload)
+
+            self._send(
+                200,
+                json.dumps(result, allow_nan=False, default=float),
+                "application/json",
+            )
+
+        except ValueError as error:
+            # The library raises ValueError for anything a designer can
+            # actually fix -- an unreachable gm/ID, a bias outside the
+            # characterized range -- so surface the message verbatim.
+            self._send(
+                400,
+                json.dumps({"error": str(error)}),
+                "application/json",
+            )
+
+        except Exception as error:  # noqa: BLE001
+            self._send(
+                500,
+                json.dumps(
+                    {
+                        "error": f"{type(error).__name__}: {error}",
+                        "traceback": traceback.format_exc(),
+                    }
+                ),
+                "application/json",
+            )
+
+
+def serve(data_dir="data", port=8765, VDD=3.3, open_browser=True):
+    """Start the interface and block until interrupted."""
+
+    session = Session(data_dir, VDD=VDD)
+
+    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    server.api = Api(session)
+
+    url = f"http://127.0.0.1:{port}/"
+
+    print(f"moslut interface on {url}")
+    print(f"  databases: {Path(data_dir).resolve()}")
+
+    try:
+        found = session.available_corners()
+
+        print(
+            f"  corners:   {', '.join(found) if found else 'none found'}"
+        )
+
+    except Exception:  # noqa: BLE001
+        pass
+
+    print("  press Ctrl+C to stop")
+
+    if open_browser:
+        threading.Timer(0.5, lambda: webbrowser.open(url)).start()
+
+    try:
+        server.serve_forever()
+
+    except KeyboardInterrupt:
+        print("\nstopped")
+
+    finally:
+        server.server_close()
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Browser interface for the MOS LUT toolkit.",
+    )
+
+    parser.add_argument("--data", default="data")
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--vdd", type=float, default=3.3)
+    parser.add_argument(
+        "--no-browser",
+        action="store_true",
+        help="do not open a browser window automatically",
+    )
+
+    args = parser.parse_args(argv)
+
+    serve(
+        data_dir=args.data,
+        port=args.port,
+        VDD=args.vdd,
+        open_browser=not args.no_browser,
+    )
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

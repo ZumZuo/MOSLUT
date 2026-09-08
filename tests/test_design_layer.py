@@ -237,7 +237,12 @@ def test_current_mirror_is_exact_at_the_diode_drop(kit):
         2.0 * mirror["ID_in"],
         rel=1e-6,
     )
-    assert mirror["W_out"] == pytest.approx(2.0 * mirror["W_in"])
+    # The ratio applies to EFFECTIVE width; the drawn width carries
+    # one process offset regardless of the ratio.
+    assert mirror["W_out_eff"] == pytest.approx(
+        2.0 * mirror["W_in_eff"]
+    )
+    assert mirror["W_out"] < 2.0 * mirror["W_in"]
     assert mirror["m_out"] == 2
 
 
@@ -761,7 +766,11 @@ def test_width_ratio_matches_the_current_density_ratio(kit):
         VDS=1.2,
     )
 
-    assert ratio == pytest.approx(matched["W_ratio"], rel=1e-9)
+    # The current-density ratio equals the EFFECTIVE width ratio. It
+    # does not equal the drawn ratio, because the two devices have
+    # opposite width offsets.
+    assert ratio == pytest.approx(matched["W_ratio_eff"], rel=1e-9)
+    assert ratio != pytest.approx(matched["W_ratio"], rel=1e-6)
 
 
 def test_compare_by_gmid_returns_aligned_curves(kit):

@@ -103,7 +103,7 @@ def test_derived_lookups_are_algebraically_consistent(lut):
     assert lut.lookup("gm_gds", **kwargs) == pytest.approx(GM / GDS)
     assert lut.lookup("ro", **kwargs) == pytest.approx(1.0 / GDS)
     assert lut.lookup("vstar", **kwargs) == pytest.approx(2.0 * ID / GM)
-    assert lut.lookup("id_w", **kwargs) == pytest.approx(ID / lut.W)
+    assert lut.lookup("id_w", **kwargs) == pytest.approx(ID / lut.W_eff)
 
 
 def test_lookup_rejects_out_of_range_axes(lut):
@@ -327,7 +327,10 @@ def test_size_is_internally_consistent(lut):
         VDS=lut.VDS[2],
     )
 
-    assert sized["W"] * sized["id_w"] == pytest.approx(ID, rel=1e-12)
+    # Current density is per effective width, so that is what the
+    # sizing solves for; the drawn width carries the process offset.
+    assert sized["W_eff"] * sized["id_w"] == pytest.approx(ID, rel=1e-12)
+    assert sized["W"] == pytest.approx(sized["W_eff"] + lut.dW, rel=1e-12)
     assert sized["gm"] == pytest.approx(sized["gm_id"] * ID, rel=1e-12)
     assert sized["gds"] == pytest.approx(
         sized["gm"] / sized["gm_gds"],

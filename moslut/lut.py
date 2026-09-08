@@ -119,6 +119,7 @@ class MOSLUT:
             "ro",
             "ID",
             "W",
+            "W_eff",
         }
     )
 
@@ -157,6 +158,42 @@ class MOSLUT:
                 setattr(self, attribute, np.asarray(data[attribute]))
 
             self.W = float(data["W"])
+
+            # Geometry the model reports back, when the deck saved it.
+            #
+            # W_eff is the width the device physics actually uses; it
+            # differs from the drawn width by 2*WINT per device (20 nm
+            # here, and 2*nf*WINT for a folded device). Normalizing a
+            # current density by the drawn width instead is a
+            # systematic error of about 0.7% on this technology.
+            self.W_eff = (
+                float(data["W_EFF"])
+                if "W_EFF" in data.files
+                else self.W
+            )
+
+            self.nf = (
+                float(data["NF"]) if "NF" in data.files else 1.0
+            )
+
+            # Width lost to the drawn-to-effective offset. Additive and
+            # bias-independent, so a sized device's drawn width is its
+            # effective width plus this.
+            self.dW = self.W - self.W_eff
+
+            self.L_eff = (
+                np.asarray(data["L_EFF"], dtype=float)
+                if "L_EFF" in data.files
+                else None
+            )
+
+            # cgbo = CGBO * L_eff: it scales with LENGTH, not width,
+            # which is why it must never be width-scaled.
+            self.CGBO_L = (
+                np.asarray(data["CGBO"], dtype=float)
+                if "CGBO" in data.files
+                else None
+            )
 
             # Optional quantities, present only in extended databases.
             self.present_optional = {}
@@ -326,13 +363,13 @@ class MOSLUT:
                 values = self.GDS / np.abs(self.ID)
 
             elif quantity == "id_w":
-                values = np.abs(self.ID) / self.W
+                values = np.abs(self.ID) / self.W_eff
 
             elif quantity == "gm_w":
-                values = self.GM / self.W
+                values = self.GM / self.W_eff
 
             elif quantity == "gds_w":
-                values = self.GDS / self.W
+                values = self.GDS / self.W_eff
 
             elif quantity == "ro":
                 values = 1.0 / self.GDS
@@ -341,7 +378,7 @@ class MOSLUT:
                 values = 2.0 * np.abs(self.ID) / self.GM
 
             elif quantity == "cgg_w":
-                values = self.CGG / self.W
+                values = self.CGG / self.W_eff
 
             elif quantity == "ft_est":
                 values = np.where(
@@ -601,7 +638,7 @@ class MOSLUT:
             )
 
         if quantity == "id_w":
-            return abs(ID) / self.W
+            return abs(ID) / self.W_eff
 
         elif quantity == "gm_id":
             return GM / abs(ID)
@@ -619,13 +656,13 @@ class MOSLUT:
             return 2.0 * abs(ID) / GM
 
         elif quantity == "gm_w":
-            return GM / self.W
+            return GM / self.W_eff
 
         elif quantity == "gds_w":
-            return GDS / self.W
+            return GDS / self.W_eff
 
         elif quantity == "cgg_w":
-            return CGG / self.W
+            return CGG / self.W_eff
 
         elif quantity == "ft_est":
             if CGG <= 0:
@@ -1131,7 +1168,7 @@ class MOSLUT:
             # Core design quantities
             "gm_id": float(actual_gm_id),
 
-            "id_w": float(ID / self.W),
+            "id_w": float(ID / self.W_eff),
 
             "gm_gds": float(GM / GDS),
 
@@ -1139,16 +1176,16 @@ class MOSLUT:
 
             "vstar": float(2.0 * ID / GM),
 
-            "gm_w": float(GM / self.W),
+            "gm_w": float(GM / self.W_eff),
 
-            "gds_w": float(GDS / self.W),
+            "gds_w": float(GDS / self.W_eff),
 
             "gmb_gm": float(GMB / GM),
 
             # Capacitance / speed quantities
             "cgg": float(CGG),
 
-            "cgg_w": float(CGG / self.W),
+            "cgg_w": float(CGG / self.W_eff),
 
             "ft_est": float(GM / (2.0 * np.pi * CGG))
             if CGG > 0
@@ -1187,10 +1224,17 @@ class MOSLUT:
         Width scaling warning
         ---------------------
         Only ID, gm, gds and ro in the returned dict are scaled to the
-        sized width W. Every other entry inherited from
+        sized width. Every other entry inherited from
         lookup_by_gmid() -- the capacitance matrix, the charges, gmb,
         and the lower-case "id" -- is still expressed at the
         characterization width, which is reported as "W_char".
+
+        Two widths are returned. "W_eff" is the effective width the
+        device physics uses and is what the current density solved
+        for; "W" is the drawn width to lay out, which is W_eff plus
+        the process offset (20 nm on this technology, and 2*nf*WINT in
+        general). Scale primitives by the EFFECTIVE ratio, which is
+        what scale_to_width() does.
 
         Use moslut.design.scale_to_width() (or cap()) to convert them
         rather than reading them directly. Mixing the two silently
@@ -1213,7 +1257,12 @@ class MOSLUT:
 
         ID_abs = abs(ID)
 
-        W = ID_abs / op["id_w"]
+        # id_w is current per EFFECTIVE width, so this solves for the
+        # effective width; the drawn width to lay out is that plus the
+        # process offset.
+        W_eff = ID_abs / op["id_w"]
+        W = W_eff + self.dW
+
         gm = op["gm_id"] * ID_abs
 
         gds = gm / op["gm_gds"]
@@ -1223,7 +1272,10 @@ class MOSLUT:
             **op,
             "ID": ID_abs,
             "W": W,
+            "W_eff": W_eff,
             "W_char": float(self.W),
+            "W_char_eff": float(self.W_eff),
+            "nf": float(self.nf),
             "gm": gm,
             "gds": gds,
             "ro": ro,

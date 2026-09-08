@@ -239,7 +239,13 @@ def current_mirror(
             f"range [{lut.VDS[0]:g}, {lut.VDS[-1]:g}] V."
         )
 
-    W_out = ratio * m_in["W"]
+    # Current scales with EFFECTIVE width, so the ratio must be
+    # applied there. Scaling the drawn width instead misses the
+    # process offset and the copy is off by dW/W -- which is also
+    # exactly why real mirrors are built from identical unit devices
+    # in parallel rather than from one wider device.
+    W_out_eff = ratio * m_in["W_eff"]
+    W_out = W_out_eff + lut.dW
 
     bias = dict(
         L=L,
@@ -248,13 +254,14 @@ def current_mirror(
         VSB=VSB,
     )
 
-    ID_out = lut.lookup("id_w", **bias) * W_out
-    gm_out = lut.lookup("gm_w", **bias) * W_out
-    gds_out = lut.lookup("gds_w", **bias) * W_out
+    ID_out = lut.lookup("id_w", **bias) * W_out_eff
+    gm_out = lut.lookup("gm_w", **bias) * W_out_eff
+    gds_out = lut.lookup("gds_w", **bias) * W_out_eff
 
     m_out = {
         **m_in,
         "W": W_out,
+        "W_eff": W_out_eff,
         "VDS": VDS_out,
         "ID": ID_out,
         "gm": gm_out,
@@ -302,6 +309,8 @@ def current_mirror(
             "W_unit": float(m_in["W"]),
             "W_in": float(m_in["W"]),
             "W_out": float(W_out),
+            "W_in_eff": float(m_in["W_eff"]),
+            "W_out_eff": float(W_out_eff),
             "L": float(L),
             "ID_in": float(ID_in),
             "ID_out_ideal": float(ID_out_ideal),

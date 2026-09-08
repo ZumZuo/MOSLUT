@@ -1,0 +1,408 @@
+"""
+The browser interface, exercised through its JSON API.
+
+These run against the synthetic databases, so they need no simulation
+data and no network.
+"""
+
+import json
+import threading
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+
+import pytest
+
+from conftest import write_lut
+
+from moslut.ui import (
+    BLOCK_FORMS,
+    BLOCK_ORDER,
+    Api,
+    Handler,
+    Session,
+    _to_si,
+    format_value,
+    tabulate,
+)
+
+
+@pytest.fixture
+def ui_data(tmp_path):
+    """A one-corner pair of synthetic databases."""
+
+    for device, model in (
+        ("nfet", "synthetic_nfet"),
+        ("pfet", "synthetic_pfet"),
+    ):
+        write_lut(
+            tmp_path / f"gf180_{device}_3v3_typical.npz",
+            device_type=device,
+            model=model,
+            extended=True,
+        )
+
+    return tmp_path
+
+
+@pytest.fixture
+def api(ui_data):
+    return Api(Session(ui_data, VDD=3.3))
+
+
+@pytest.fixture
+def server(api):
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.api = api
+
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    yield f"http://127.0.0.1:{server.server_port}"
+
+    server.shutdown()
+    server.server_close()
+
+
+def post(base, action, payload=None):
+    request = urllib.request.Request(
+        f"{base}/api/{action}",
+        data=json.dumps(payload or {}).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            return response.status, json.loads(response.read())
+
+    except urllib.error.HTTPError as error:
+        return error.code, json.loads(error.read())
+
+
+# ----------------------------------------------------------------------
+# Formatting
+# ----------------------------------------------------------------------
+
+def test_format_value_uses_engineering_units():
+    assert format_value("gm", 1.5e-3) == "1.5 mS"
+    assert format_value("ro", 1.6e6) == "1.6 Mohm"
+    assert format_value("C_out", 2.04e-12) == "2.04 pF"
+    assert format_value("GBW", 1.169e7) == "11.69 MHz"
+    assert format_value("VGS", 0.8419) == "0.8419 V"
+    assert format_value("SR", 9.79e6) == "9.79 V/us"
+    assert format_value("PM_est", 85.5) == "85.5 deg"
+    assert format_value("mirror_error", 0.0612) == "6.120 %"
+
+
+def test_format_value_handles_labelled_keys():
+    """Headline tables use keys like 'W (drawn)'."""
+
+    assert format_value("W (drawn)", 1.4869e-4) == "148.7 um"
+    assert format_value("cgg (sized)", 3.3e-13) == "330 fF"
+
+
+def test_format_value_survives_awkward_input():
+    assert format_value("gm", float("nan")) == "-"
+    assert format_value("gm", None) == "-"
+    assert format_value("topology", "ota_5t") == "ota_5t"
+    assert format_value("gm", 0.0) == "0 S"
+
+
+def test_tabulate_skips_containers_and_privates():
+    rows = tabulate(
+        {
+            "Av": 240.0,
+            "devices": {"M1": {}},
+            "warnings": [],
+            "_hidden": 1.0,
+        },
+        skip={"warnings"},
+    )
+
+    assert [row["key"] for row in rows] == ["Av"]
+
+
+def test_to_si_converts_engineering_units():
+    fields = BLOCK_FORMS["ota_5t"]
+
+    values = _to_si(
+        fields,
+        {"ID_tail": "20", "CL": "2", "L_in": "1", "input_device": "nfet"},
+    )
+
+    assert values["ID_tail"] == pytest.approx(20e-6)
+    assert values["CL"] == pytest.approx(2e-12)
+    assert values["L_in"] == pytest.approx(1e-6)
+    assert values["input_device"] == "nfet"
+
+
+def test_to_si_maps_yes_no_to_boolean():
+    values = _to_si(
+        BLOCK_FORMS["source_follower"],
+        {"bulk_to_source": "yes"},
+    )
+
+    assert values["bulk_to_source"] is True
+
+
+def test_to_si_passes_blanks_through_as_none():
+    values = _to_si(BLOCK_FORMS["current_mirror"], {"VDS_out": ""})
+
+    assert values["VDS_out"] is None
+
+
+# ----------------------------------------------------------------------
+# Actions
+# ----------------------------------------------------------------------
+
+def test_state_describes_both_devices(api):
+    state = api.state({})
+
+    assert state["corners"] == ["typical"]
+    assert set(state["devices"]) == {"nfet", "pfet"}
+    assert state["devices"]["nfet"]["extended"] is True
+    assert set(state["blocks"]) == set(BLOCK_ORDER)
+
+    for name in BLOCK_ORDER:
+        assert name in state["block_forms"]
+
+    assert state["constants"]["avt_n"] > 0
+
+
+def test_operating_point_by_gmid(api):
+    lut = api.session.lut("nfet")
+
+    result = api.operating_point(
+        {
+            "device": "nfet",
+            "mode": "gm_id",
+            "gm_id": 12.0,
+            "L": lut.L[1] * 1e6,
+            "VDS": lut.VDS[2],
+            "VSB": 0.0,
+        }
+    )
+
+    keys = {row["key"] for row in result["rows"]}
+
+    assert {"VGS", "id_w", "gm_gds", "cgdo"} <= keys
+
+    low, high = result["gmid_range"]
+    assert low < 12.0 < high
+
+
+def test_operating_point_by_vgs(api):
+    lut = api.session.lut("nfet")
+
+    result = api.operating_point(
+        {
+            "device": "nfet",
+            "mode": "vgs",
+            "VGS": lut.VGS[25],
+            "L": lut.L[1] * 1e6,
+            "VDS": lut.VDS[2],
+        }
+    )
+
+    assert any(row["key"] == "gm_id" for row in result["rows"])
+
+
+def test_size_reports_both_widths_and_physical_caps(api):
+    lut = api.session.lut("nfet")
+
+    result = api.size(
+        {
+            "device": "nfet",
+            "ID": 100.0,
+            "gm_id": 12.0,
+            "L": lut.L[1] * 1e6,
+            "VDS": lut.VDS[2],
+        }
+    )
+
+    headline = {row["key"] for row in result["headline"]}
+
+    assert "W (drawn)" in headline
+    assert "W_eff" in headline
+    assert "cgd (sized)" in headline
+
+    # Formatted, not raw floats.
+    for row in result["headline"]:
+        assert "e-" not in row["value"]
+
+
+@pytest.mark.parametrize("name", BLOCK_ORDER)
+def test_every_block_runs_from_its_own_defaults(api, name):
+    lut = api.session.lut("nfet")
+
+    values = {}
+
+    for field in BLOCK_FORMS[name]:
+        values[field["name"]] = field["default"]
+
+    # The synthetic axes are narrower than the real ones.
+    for key in list(values):
+        if key.startswith("L") and isinstance(values[key], (int, float)):
+            values[key] = lut.L[1] * 1e6
+
+    result = api.block({"block": name, "values": values})
+
+    assert result["topology"]
+    assert result["rows"]
+    assert isinstance(result["warnings"], list)
+    assert isinstance(result["assumptions"], list)
+
+
+def test_unknown_block_is_rejected(api):
+    with pytest.raises(ValueError, match="Unknown block"):
+        api.block({"block": "flux_capacitor", "values": {}})
+
+
+def test_compare_returns_both_devices_and_a_ratio(api):
+    lut = api.session.lut("nfet")
+
+    result = api.compare(
+        {"gm_id": 10.0, "L": lut.L[1] * 1e6, "VDS": lut.VDS[2], "ID": 50.0}
+    )
+
+    assert result["rows"]
+
+    for row in result["rows"]:
+        assert {"key", "nfet", "pfet", "ratio"} <= set(row)
+
+    summary = {row["key"] for row in result["summary"]}
+    assert "W ratio (effective)" in summary
+
+
+def test_matching_returns_a_trade_table(api):
+    lut = api.session.lut("nfet")
+
+    result = api.matching(
+        {
+            "device": "nfet",
+            "ID": 20.0,
+            "gm_id": 10.0,
+            "VDS": lut.VDS[2],
+            "target": 50.0,
+        }
+    )
+
+    assert result["headline"]
+    assert len(result["table"]) == len(lut.L)
+    assert result["table"][0]["L"].endswith("um")
+
+
+@pytest.mark.parametrize(
+    "kind",
+    ["vs_gmid", "vs_vgs", "vs_length", "body_bias", "gmid_length_map"],
+)
+def test_plots_render_to_png(api, kind):
+    lut = api.session.lut("nfet")
+
+    result = api.plot(
+        {
+            "kind": kind,
+            "device": "nfet",
+            "quantity": "gm_gds",
+            "VDS": lut.VDS[2],
+            "VSB": 0.0,
+            "gm_id": 10.0,
+            "L_values": [lut.L[1] * 1e6, lut.L[2] * 1e6],
+        }
+    )
+
+    import base64
+
+    png = base64.b64decode(result["png"])
+
+    assert png.startswith(b"\x89PNG")
+    assert len(png) > 4000
+
+
+def test_unknown_plot_is_rejected(api):
+    with pytest.raises(ValueError, match="Unknown plot"):
+        api.plot({"kind": "hologram"})
+
+
+def test_corners_reports_an_envelope(api):
+    lut = api.session.lut("nfet")
+
+    result = api.corners(
+        {
+            "block": "current_mirror",
+            "values": {
+                "device": "nfet",
+                "ID_in": 20.0,
+                "gm_id": 10.0,
+                "L": lut.L[1] * 1e6,
+                "ratio": 2.0,
+                "VDS_out": lut.VDS[2],
+                "VSB": 0.0,
+            },
+        }
+    )
+
+    assert result["corners"] == ["typical"]
+    assert result["rows"]
+    assert result["failures"] == {}
+
+
+def test_missing_databases_give_a_useful_message(tmp_path):
+    session = Session(tmp_path, VDD=3.3)
+
+    with pytest.raises(ValueError, match="No database pairs found"):
+        session.corners()
+
+
+# ----------------------------------------------------------------------
+# Over HTTP
+# ----------------------------------------------------------------------
+
+def test_page_is_served(server):
+    with urllib.request.urlopen(server + "/", timeout=30) as response:
+        page = response.read().decode()
+
+    assert response.status == 200
+    assert "<title>MOS LUT</title>" in page
+    assert "Times New Roman" in page
+
+
+def test_api_round_trip_over_http(server):
+    status, body = post(server, "state")
+
+    assert status == 200
+    assert body["corners"] == ["typical"]
+
+
+def test_library_errors_become_400_with_the_message(server):
+    status, body = post(
+        server,
+        "operating_point",
+        {"device": "nfet", "mode": "gm_id", "gm_id": 999.0,
+         "L": 0.5, "VDS": 1.0},
+    )
+
+    assert status == 400
+    assert "gm/ID" in body["error"]
+    assert "traceback" not in body
+
+
+def test_unknown_action_is_404(server):
+    status, body = post(server, "definitely_not_an_action")
+
+    assert status == 404
+    assert "Unknown action" in body["error"]
+
+
+def test_private_attributes_are_not_reachable(server):
+    status, _ = post(server, "_to_si")
+
+    assert status == 404
+
+
+def test_unknown_path_is_404(server):
+    try:
+        urllib.request.urlopen(server + "/secrets", timeout=30)
+        assert False, "should have raised"
+    except urllib.error.HTTPError as error:
+        assert error.code == 404

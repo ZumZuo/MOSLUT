@@ -35,6 +35,14 @@ COX_AREA = 4.5e-3  # F/m^2
 
 W_CHAR = 2.0e-6  # deliberately not the real 2.8 um
 
+# Drawn-to-effective width offset per side. The real PDK gives the
+# NFET +10 nm and the PFET -10 nm, so the fixture uses opposite signs
+# too and tests cannot accidentally assume they match.
+WINT_NFET = 1.0e-8
+WINT_PFET = -1.0e-8
+
+CGBO_PER_L = 1e-13  # F/m, cgbo = CGBO * L_eff
+
 # Overlap and junction capacitance per unit width, in F/m. Chosen near
 # the measured GF180 values (cgdo about 0.19 fF/um, capbd about
 # 0.6 fF/um) so tests exercise realistic ratios.
@@ -342,12 +350,18 @@ def write_lut(
         for name, values in arrays.items()
     }
 
+    wint = WINT_PFET if device_type == "pfet" else WINT_NFET
+
     np.savez_compressed(
         path,
         device_type=device_type,
         technology=technology,
         model=model,
         corner=corner,
+        W_EFF=W - 2.0 * wint,
+        NF=1.0,
+        L_EFF=L.copy(),
+        CGBO=CGBO_PER_L * L,
         L=L,
         VSB=VSB,
         VDS=VDS,

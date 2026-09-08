@@ -13,7 +13,7 @@ from conftest import CGDO_PER_W, CJ_PER_W, W_CHAR, write_lut
 from moslut import MOSLUT
 from moslut.blocks import common_source
 from moslut.corners import CornerSet, print_worst_case, worst_case
-from moslut.design import cap
+from moslut.design import cap, scale_to_width
 from moslut.ngspice_raw import (
     iter_raw_plots,
     raw_format,
@@ -491,3 +491,136 @@ def test_print_worst_case_runs(corner_dir, capsys):
 
     assert "across 3 corners" in output
     assert "Av" in output and "GBW" in output
+
+
+# ----------------------------------------------------------------------
+# Effective geometry
+# ----------------------------------------------------------------------
+
+def test_effective_width_is_loaded_and_signed(lut):
+    """
+    The offset is signed and device-specific: the PDK gives the NFET
+    wint = +10 nm and the PFET wint = -10 nm.
+    """
+
+    from conftest import WINT_NFET
+
+    assert lut.W_eff == pytest.approx(lut.W - 2.0 * WINT_NFET)
+    assert lut.dW == pytest.approx(2.0 * WINT_NFET)
+    assert lut.nf == 1.0
+
+
+def test_pfet_effective_width_offset_has_the_other_sign(
+    synthetic_pfet_path,
+):
+    from conftest import WINT_PFET
+
+    lut = MOSLUT.load(synthetic_pfet_path)
+
+    assert lut.W_eff > lut.W
+    assert lut.dW == pytest.approx(2.0 * WINT_PFET)
+
+
+def test_densities_use_the_effective_width(lut):
+    point = dict(
+        L=lut.L[1],
+        VSB=lut.VSB[1],
+        VDS=lut.VDS[2],
+        VGS=lut.VGS[25],
+    )
+
+    current = lut.lookup("id", **point)
+
+    assert lut.lookup("id_w", **point) == pytest.approx(
+        current / lut.W_eff,
+        rel=1e-12,
+    )
+
+    # And that is measurably different from the drawn-width answer.
+    assert lut.lookup("id_w", **point) != pytest.approx(
+        current / lut.W,
+        rel=1e-6,
+    )
+
+
+def test_lookup_by_gmid_densities_use_the_effective_width(lut):
+    op = lut.lookup_by_gmid(12.0, L=lut.L[1], VDS=lut.VDS[2])
+
+    assert op["id_w"] == pytest.approx(
+        op["id"] / lut.W_eff,
+        rel=1e-12,
+    )
+    assert op["gm_w"] == pytest.approx(
+        op["gm"] / lut.W_eff,
+        rel=1e-12,
+    )
+    assert op["cgg_w"] == pytest.approx(
+        op["cgg"] / lut.W_eff,
+        rel=1e-12,
+    )
+
+
+def test_size_reports_drawn_and_effective_widths(lut):
+    ID = 50e-6
+
+    sized = lut.size(
+        ID=ID,
+        gm_id=12.0,
+        L=lut.L[1],
+        VDS=lut.VDS[2],
+    )
+
+    # The current density solves for the effective width...
+    assert sized["W_eff"] * sized["id_w"] == pytest.approx(
+        ID,
+        rel=1e-12,
+    )
+
+    # ...and the drawn width is that plus the process offset.
+    assert sized["W"] == pytest.approx(
+        sized["W_eff"] + lut.dW,
+        rel=1e-12,
+    )
+
+    assert sized["W_char_eff"] == pytest.approx(lut.W_eff)
+
+
+def test_scale_to_width_uses_the_effective_ratio(lut):
+    sized = lut.size(
+        ID=50e-6,
+        gm_id=12.0,
+        L=lut.L[1],
+        VDS=lut.VDS[2],
+    )
+
+    assert scale_to_width(sized, "cgg") == pytest.approx(
+        sized["cgg_w"] * sized["W_eff"],
+        rel=1e-12,
+    )
+
+    assert scale_to_width(sized, "cgg") == pytest.approx(
+        sized["cgg"] * sized["W_eff"] / lut.W_eff,
+        rel=1e-12,
+    )
+
+
+def test_width_scaling_refuses_the_length_scaled_term(lut):
+    sized = lut.size(
+        ID=50e-6,
+        gm_id=12.0,
+        L=lut.L[1],
+        VDS=lut.VDS[2],
+    )
+
+    with pytest.raises(ValueError, match="scales with the device LENGTH"):
+        scale_to_width({**sized, "cgbo": 1e-20}, "cgbo")
+
+
+def test_length_geometry_is_indexed_by_the_l_axis(lut):
+    from conftest import CGBO_PER_L
+
+    assert lut.L_eff is not None
+    assert lut.L_eff.shape == lut.L.shape
+
+    assert lut.CGBO_L.shape == lut.L.shape
+    assert np.allclose(lut.CGBO_L / lut.L_eff, CGBO_PER_L, rtol=1e-9)

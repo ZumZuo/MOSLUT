@@ -181,7 +181,8 @@ def matched_current(
         "nfet", "pfet"   : the full size() results
         "gm"             : the shared transconductance, S
         "gm_mismatch_rel": solver residual between the two, ~1e-13
-        "W_ratio"        : W_pfet / W_nfet
+        "W_ratio"        : drawn W_pfet / W_nfet
+        "W_ratio_eff"    : effective ratio, equals the id_w ratio
         "cgg_ratio", "ft_ratio", "gain_ratio", "area_ratio"
     """
 
@@ -212,6 +213,10 @@ def matched_current(
             abs(n["gm"] - p["gm"]) / n["gm"]
         ),
         "W_ratio": float(p["W"] / n["W"]),
+        # Current scales with effective width, and the two devices
+        # have opposite width offsets, so the effective ratio is the
+        # one that equals the current-density ratio.
+        "W_ratio_eff": float(p["W_eff"] / n["W_eff"]),
         "cgg_ratio": float(p["cgg_w"] * p["W"] / (n["cgg_w"] * n["W"])),
         "ft_ratio": float(p["ft_est"] / n["ft_est"]),
         "gain_ratio": float(p["gm_gds"] / n["gm_gds"]),

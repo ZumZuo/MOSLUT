@@ -79,6 +79,10 @@ _ALREADY_SCALED = frozenset(
     }
 )
 
+# cgbo = CGBO * L_eff, so it is proportional to length and not to
+# width. Scaling it by a width ratio would be silently wrong.
+_LENGTH_SCALED = frozenset({"cgbo"})
+
 _N_ALIASES = frozenset({"n", "nmos", "nfet"})
 _P_ALIASES = frozenset({"p", "pmos", "pfet"})
 
@@ -290,6 +294,13 @@ def scale_to_width(device, quantity):
             "scaling."
         )
 
+    if quantity in _LENGTH_SCALED:
+        raise ValueError(
+            f"'{quantity}' scales with the device LENGTH, not its "
+            f"width -- cgbo is CGBO * L_eff. Width-scaling it would "
+            f"be wrong. Read it from the LUT at the length you want."
+        )
+
     if quantity in _ALREADY_SCALED:
         raise ValueError(
             f"'{quantity}' is already scaled to W by size(); "
@@ -302,11 +313,14 @@ def scale_to_width(device, quantity):
             f"'{quantity}' is not present in this device result."
         )
 
-    return (
-        device[quantity]
-        * device["W"]
-        / device["W_char"]
-    )
+    # Scale by the EFFECTIVE widths. The drawn width differs from the
+    # effective one by a fixed process offset, and it is the effective
+    # width that the device physics -- and therefore every stored
+    # per-width quantity -- is proportional to.
+    reference = device.get("W_char_eff", device["W_char"])
+    actual = device.get("W_eff", device["W"])
+
+    return device[quantity] * actual / reference
 
 
 # Intrinsic term -> the overlap or junction term that completes it.
