@@ -103,15 +103,35 @@ def _compliance_limits(kit, which, magnitude):
     )
 
 
-def _note_missing_overlap(result, kit, which):
-    """Record that Miller and junction loading are absent."""
+def _note_capacitance_source(result, kit, which):
+    """
+    Say where the capacitance in this result came from.
+
+    An extended database carries the overlap and junction terms, so
+    Miller multiplication and drain-junction loading are real. A v0
+    database carries only the intrinsic charge matrix, whose
+    gate-drain term collapses to zero in saturation, and then every
+    input-capacitance and bandwidth number is optimistic.
+    """
+
+    lut = kit.device(which)
+
+    if "cgdo" in getattr(lut, "present_optional", {}):
+        assume(
+            result,
+            "terminal capacitance includes the LUT's overlap and "
+            "junction terms, so the Miller effect is modelled",
+        )
+
+        return
 
     if kit.constants(which)["cgdo"] == 0.0:
         warn(
             result,
-            "kit.cgdo is zero, so gate-drain overlap is absent from "
-            "the LUT and the Miller term vanishes; C_in and every "
-            "bandwidth here are optimistic",
+            "this database carries only intrinsic capacitance and "
+            "kit.cgdo is zero, so the Miller term vanishes; C_in and "
+            "every bandwidth here are optimistic. Rebuild the LUT "
+            "from a deck that saves cgdo/cgso/capbd/capbs",
         )
 
     assume(
@@ -129,12 +149,12 @@ def _single_pole_note(result):
     )
 
 
-def _placeholder_mismatch_note(result):
+def _mismatch_note(result):
     assume(
         result,
-        "Pelgrom constants are order-of-magnitude placeholders, not "
-        "extracted from the PDK mismatch models; every sigma is "
-        "qualitative",
+        "mismatch uses the GF180MCU PDK's own Pelgrom coefficients "
+        "and its effective area (L-150nm)*(W+100nm); it covers random "
+        "device-to-device spread only, not global process corners",
     )
 
 
@@ -333,7 +353,7 @@ def current_mirror(
         "as sigma_id_rel",
     )
 
-    _placeholder_mismatch_note(result)
+    _mismatch_note(result)
 
     return result
 
@@ -694,7 +714,7 @@ def common_source(
             "MLOAD",
         )
 
-    _note_missing_overlap(result, kit, device)
+    _note_capacitance_source(result, kit, device)
     _single_pole_note(result)
 
     return result
@@ -839,7 +859,7 @@ def source_follower(
 
     check_saturation(result, m1, VDS, "M1")
 
-    _note_missing_overlap(result, kit, device)
+    _note_capacitance_source(result, kit, device)
     _single_pole_note(result)
 
     return result
@@ -935,7 +955,7 @@ def differential_pair(
         "estimate, optimistic in weak inversion",
     )
 
-    _placeholder_mismatch_note(result)
+    _mismatch_note(result)
 
     return result
 
@@ -1085,7 +1105,7 @@ def cascode_stage(
         "the real load's gds separately",
     )
 
-    _note_missing_overlap(result, kit, device)
+    _note_capacitance_source(result, kit, device)
 
     return result
 
@@ -1354,9 +1374,9 @@ def ota_5t(
         "V_D >= V_G - V_TH with the LUT's bias-dependent vth",
     )
 
-    _note_missing_overlap(result, kit, input_device)
+    _note_capacitance_source(result, kit, input_device)
     _single_pole_note(result)
-    _placeholder_mismatch_note(result)
+    _mismatch_note(result)
 
     return result
 
@@ -1652,7 +1672,7 @@ def telescopic_ota(
         "own noise and the tail's are not included in vn_in",
     )
 
-    _note_missing_overlap(result, kit, input_device)
+    _note_capacitance_source(result, kit, input_device)
     _single_pole_note(result)
 
     return result

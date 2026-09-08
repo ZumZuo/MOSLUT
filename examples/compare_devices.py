@@ -32,8 +32,8 @@ GM_ID = 10.0
 
 
 kit = DesignKit(
-    nmos=MOSLUT.load(f"{DATA_DIR}/gf180_nfet_3v3_v0.npz"),
-    pmos=MOSLUT.load(f"{DATA_DIR}/gf180_pfet_3v3_v0.npz"),
+    nmos=MOSLUT.load(f"{DATA_DIR}/gf180_nfet_3v3_typical.npz"),
+    pmos=MOSLUT.load(f"{DATA_DIR}/gf180_pfet_3v3_typical.npz"),
     VDD=3.3,
     name="gf180mcu 3.3 V, TT, 27 C",
 )

@@ -1,0 +1,346 @@
+"""
+Evaluate a design across process corners.
+
+Corners are deliberately NOT a fifth interpolation axis. A corner is a
+discrete alternative extraction of the whole model -- the GF180MCU
+sections are typical, ff, ss, fs and sf -- and every section defines
+the same subckt name, so ngspice can only hold one at a time. More
+importantly, "thirty percent of the way to ss" is not a thing a
+designer wants: the question is always "does this still meet spec at
+every corner", which is an envelope, not an interpolation.
+
+So each corner gets its own database and its own DesignKit, and
+worst_case() runs a block across all of them and reports the spread.
+
+Corner variation is systematic: it shifts the whole die together. That
+is a different mechanism from the random device-to-device mismatch in
+moslut.design, and the two must be combined rather than confused.
+"""
+
+from pathlib import Path
+
+import numpy as np
+
+from .design import DesignKit
+from .lut import MOSLUT
+
+
+__all__ = ["CornerSet", "worst_case", "print_worst_case"]
+
+
+DEFAULT_PATTERN = "gf180_{device}_3v3_{corner}.npz"
+
+# GF180MCU's top-level sections in sm141064.spice, plus the usual
+# shorthand for the nominal one.
+GF180_CORNERS = ("typical", "ff", "ss", "fs", "sf")
+
+_CORNER_ALIASES = {"tt": "typical", "nom": "typical", "typ": "typical"}
+
+
+class CornerSet:
+    """
+    One DesignKit per process corner, sharing a supply and constants.
+    """
+
+    def __init__(self, kits, *, nominal=None):
+        if not kits:
+            raise ValueError("A CornerSet needs at least one corner.")
+
+        self.kits = dict(kits)
+
+        if nominal is None:
+            nominal = next(
+                (
+                    name
+                    for name in ("typical", "tt")
+                    if name in self.kits
+                ),
+                next(iter(self.kits)),
+            )
+
+        if nominal not in self.kits:
+            raise ValueError(
+                f"Nominal corner '{nominal}' is not one of "
+                f"{sorted(self.kits)}."
+            )
+
+        self.nominal = nominal
+
+    @classmethod
+    def load(
+        cls,
+        directory,
+        *,
+        VDD,
+        corners=None,
+        pattern=DEFAULT_PATTERN,
+        nominal=None,
+        require_all=False,
+        **kit_options,
+    ):
+        """
+        Build a CornerSet from files named by `pattern`.
+
+        The pattern is formatted with `device` ("nfet"/"pfet") and
+        `corner`. Corners whose files are absent are skipped unless
+        require_all is set, so a partially characterized project still
+        works.
+        """
+
+        directory = Path(directory)
+
+        if corners is None:
+            corners = GF180_CORNERS
+
+        kits = {}
+        missing = {}
+
+        for corner in corners:
+            paths = {
+                device: directory
+                / pattern.format(device=device, corner=corner)
+                for device in ("nfet", "pfet")
+            }
+
+            absent = [
+                str(path)
+                for path in paths.values()
+                if not path.exists()
+            ]
+
+            if absent:
+                missing[corner] = absent
+                continue
+
+            kits[corner] = DesignKit(
+                nmos=MOSLUT.load(paths["nfet"]),
+                pmos=MOSLUT.load(paths["pfet"]),
+                VDD=VDD,
+                corner=corner,
+                **kit_options,
+            )
+
+        if require_all and missing:
+            detail = "; ".join(
+                f"{corner}: {', '.join(paths)}"
+                for corner, paths in missing.items()
+            )
+
+            raise ValueError(
+                f"Missing corner databases -- {detail}"
+            )
+
+        if not kits:
+            raise ValueError(
+                f"No corner databases matched "
+                f"'{pattern}' under {directory}. Looked for corners "
+                f"{list(corners)}."
+            )
+
+        self = cls(kits, nominal=nominal)
+        self.missing = missing
+
+        return self
+
+    # ------------------------------------------------------------------
+    # Access
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _resolve(corner):
+        return _CORNER_ALIASES.get(str(corner).lower(), corner)
+
+    def __getitem__(self, corner):
+        key = self._resolve(corner)
+
+        if key not in self.kits:
+            raise KeyError(
+                f"Corner '{corner}' is not loaded. Available: "
+                f"{sorted(self.kits)}."
+            )
+
+        return self.kits[key]
+
+    def __iter__(self):
+        return iter(self.kits)
+
+    def __len__(self):
+        return len(self.kits)
+
+    def items(self):
+        return self.kits.items()
+
+    @property
+    def nominal_kit(self):
+        return self.kits[self.nominal]
+
+    def __repr__(self):
+        return (
+            f"CornerSet({sorted(self.kits)}, "
+            f"nominal={self.nominal})"
+        )
+
+
+# ----------------------------------------------------------------------
+# Worst-case analysis
+# ----------------------------------------------------------------------
+
+def worst_case(evaluate, corner_set, *, keys=None, on_error="record"):
+    """
+    Run one design across every corner and report the envelope.
+
+    Parameters
+    ----------
+    evaluate : callable
+        Takes a DesignKit and returns a block result dict.
+
+    corner_set : CornerSet
+
+    keys : iterable of str, optional
+        Metrics to summarize. Defaults to every scalar key the nominal
+        result carries.
+
+    on_error : {"record", "raise"}
+        "record" keeps a corner that fails to size in "failures"
+        rather than aborting, which is itself a result: a design that
+        cannot be biased at ss has a headroom problem.
+
+    Returns
+    -------
+    dict
+        "nominal"  : the nominal corner's result
+        "corners"  : corner name -> result
+        "failures" : corner name -> error message
+        "envelope" : key -> {"min", "min_corner", "max", "max_corner",
+                             "nominal", "spread", "spread_rel"}
+    """
+
+    if on_error not in ("record", "raise"):
+        raise ValueError(
+            f"on_error must be 'record' or 'raise', got '{on_error}'."
+        )
+
+    results = {}
+    failures = {}
+
+    for corner, kit in corner_set.items():
+        try:
+            results[corner] = evaluate(kit)
+
+        except ValueError as error:
+            if on_error == "raise":
+                raise
+
+            failures[corner] = str(error)
+
+    if corner_set.nominal not in results:
+        raise ValueError(
+            f"The nominal corner '{corner_set.nominal}' could not be "
+            f"evaluated: {failures.get(corner_set.nominal)}"
+        )
+
+    nominal_result = results[corner_set.nominal]
+
+    if keys is None:
+        keys = [
+            key
+            for key, value in nominal_result.items()
+            if isinstance(value, (int, float))
+            and not isinstance(value, bool)
+        ]
+
+    envelope = {}
+
+    for key in keys:
+        samples = {
+            corner: result[key]
+            for corner, result in results.items()
+            if isinstance(result.get(key), (int, float))
+            and np.isfinite(result[key])
+        }
+
+        if not samples:
+            continue
+
+        low_corner = min(samples, key=samples.get)
+        high_corner = max(samples, key=samples.get)
+
+        low = samples[low_corner]
+        high = samples[high_corner]
+
+        centre = samples.get(corner_set.nominal)
+
+        envelope[key] = {
+            "min": float(low),
+            "min_corner": low_corner,
+            "max": float(high),
+            "max_corner": high_corner,
+            "nominal": float(centre) if centre is not None else np.nan,
+            "spread": float(high - low),
+            "spread_rel": (
+                float((high - low) / abs(centre))
+                if centre
+                else np.nan
+            ),
+        }
+
+    return {
+        "topology": nominal_result.get("topology"),
+        "nominal": nominal_result,
+        "nominal_corner": corner_set.nominal,
+        "corners": results,
+        "failures": failures,
+        "envelope": envelope,
+        "n_evaluated": len(results),
+    }
+
+
+def print_worst_case(summary, *, keys=None, file=None):
+    """
+    Print a corner envelope as a table.
+    """
+
+    def emit(text=""):
+        print(text, file=file)
+
+    emit(
+        f"{summary['topology']} across "
+        f"{summary['n_evaluated']} corners "
+        f"(nominal {summary['nominal_corner']})"
+    )
+    emit("-" * 78)
+
+    if keys is None:
+        keys = list(summary["envelope"])
+
+    emit(
+        f"{'metric':<16}{'min':>13} {'@':<8}"
+        f"{'nominal':>13}{'max':>13} {'@':<8}{'spread':>9}"
+    )
+
+    for key in keys:
+        entry = summary["envelope"].get(key)
+
+        if entry is None:
+            continue
+
+        spread = (
+            f"{entry['spread_rel'] * 100:8.1f}%"
+            if np.isfinite(entry["spread_rel"])
+            else "        -"
+        )
+
+        emit(
+            f"{key:<16}{entry['min']:>13.5g} "
+            f"{entry['min_corner']:<8}"
+            f"{entry['nominal']:>13.5g}"
+            f"{entry['max']:>13.5g} "
+            f"{entry['max_corner']:<8}{spread:>9}"
+        )
+
+    if summary["failures"]:
+        emit()
+        emit("Corners that could not be evaluated")
+
+        for corner, message in summary["failures"].items():
+            emit(f"  {corner}: {message[:100]}")

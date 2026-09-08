@@ -10,10 +10,10 @@ DATA_DIR = Path(__file__).resolve().parents[1] / "data"
 
 DEVICES = {
     "GF180 3.3-V NFET": MOSLUT.load(
-        DATA_DIR / "gf180_nfet_3v3_v0.npz"
+        DATA_DIR / "gf180_nfet_3v3_typical.npz"
     ),
     "GF180 3.3-V PFET": MOSLUT.load(
-        DATA_DIR / "gf180_pfet_3v3_v0.npz"
+        DATA_DIR / "gf180_pfet_3v3_typical.npz"
     ),
 }
 

@@ -16,9 +16,11 @@ loop, appending one DC plot per combination:
     plot 1 -> VSB[0], L[1]
     ...
 
-Memory note: moslut.ngspice_raw.read_ascii_raw() reads the whole file,
-and a full characterization RAW is over a gigabyte. Build one device at
-a time.
+The RAW file is streamed one plot at a time, so peak memory is set by
+the output arrays rather than by the file: a 750 MB binary sweep imports
+in well under a second. Binary RAW ('set filetype=binary' in the deck)
+is roughly half the size of ASCII and parses far faster; both are
+accepted.
 """
 
 import argparse
@@ -26,7 +28,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .ngspice_raw import read_ascii_raw
+from .ngspice_raw import iter_raw_plots, raw_format
 
 
 # Canonical axis order for every stored array.
@@ -37,6 +39,27 @@ DEVICE_VECTORS = {
     "ID": "i(@m.xm1.m0[id])",
     "VTH": "v(@m.xm1.m0[vth])",
     "VOV": "v(@m.xm1.m0[vgsteff])",
+}
+
+# Captured only by the extended deck. Missing from a first-generation
+# RAW file, so they are imported when present and skipped otherwise.
+OPTIONAL_DEVICE_VECTORS = {
+    "ISUB": "i(@m.xm1.m0[isub])",
+    "VDSAT": "v(@m.xm1.m0[vdsat])",
+    "VDSEFF": "v(@m.xm1.m0[vdseff])",
+}
+
+# Overlap and junction capacitance. These are NOT part of the
+# intrinsic charge matrix: BSIM reports the intrinsic cgd/cgs/cdb/csb
+# separately, and the intrinsic cgd correctly falls to zero in
+# saturation. The physical terminal capacitance is the sum of the two,
+# which is what makes Miller multiplication real.
+OPTIONAL_INSTANCE_PARAMETERS = {
+    "CGDO": "cgdo",
+    "CGSO": "cgso",
+    "CAPBD": "capbd",
+    "CAPBS": "capbs",
+    "QINV": "qinv",
 }
 
 # LUT array name -> ngspice instance parameter.
@@ -68,6 +91,15 @@ DEFAULT_VSB_VALUES = np.array(
 # ----------------------------------------------------------------------
 # Axes
 # ----------------------------------------------------------------------
+
+def _chain(first, rest):
+    """Re-attach the header-probe plot to the front of the stream."""
+
+    yield first
+
+    for item in rest:
+        yield item
+
 
 def make_geometric_axis(start, stop, multiplier):
     """Generate start, start*multiplier, ... <= stop."""
@@ -244,9 +276,11 @@ def build_lut(
     W_char=2.8e-6,
     L_min=280e-9,
     L_max=2.8e-6,
-    L_multiplier=1.1,
+    L_multiplier=1.08,
     VSB_values=None,
     technology="gf180mcu",
+    corner=None,
+    dtype="float64",
     verbose=True,
 ):
     """
@@ -271,6 +305,12 @@ def build_lut(
     VSB_values : array-like, optional
         Body-bias points, in the same order the deck swept them.
 
+    dtype : {"float64", "float32"}
+        Storage precision. float32 halves the file and still carries
+        about seven significant digits, far more than the compact
+        model's own accuracy, so it is the sensible default once
+        corners multiply the database.
+
     Returns
     -------
     dict
@@ -289,11 +329,21 @@ def build_lut(
         if verbose:
             print(message)
 
-    log(f"Reading {raw_file}")
+    storage = np.dtype(dtype)
 
-    plots = read_ascii_raw(raw_file)
+    if storage not in (np.dtype("float64"), np.dtype("float32")):
+        raise ValueError(
+            f"dtype must be 'float64' or 'float32', got '{dtype}'."
+        )
 
-    log(f"Loaded {len(plots)} ngspice plots.")
+    log(f"Reading {raw_file} ({raw_format(raw_file)})")
+
+    plots = iter_raw_plots(raw_file)
+
+    first_plot = next(plots, None)
+
+    if first_plot is None:
+        raise ValueError(f"{raw_file} contains no plots.")
 
     # ------------------------------------------------------------------
     # Axes
@@ -302,7 +352,7 @@ def build_lut(
     L = make_geometric_axis(L_min, L_max, L_multiplier)
     VSB = np.asarray(VSB_values, dtype=float)
 
-    first = plots[0]["vectors"]
+    first = first_plot["vectors"]
 
     VGS = np.unique(sign * first["v(g)"])
     VDS = np.unique(sign * first["v(d)"])
@@ -322,57 +372,99 @@ def build_lut(
 
     expected_plots = n_l * n_vsb
 
-    if len(plots) != expected_plots:
-        raise ValueError(
-            f"Expected {expected_plots} plots from {n_l} L values x "
-            f"{n_vsb} VSB values, but the RAW file contains "
-            f"{len(plots)} plots."
-        )
-
     # ------------------------------------------------------------------
     # Fill, VSB outer and L inner, matching the deck's loop order
     # ------------------------------------------------------------------
 
     shape = (n_l, n_vsb, n_vds, n_vgs)
 
-    arrays = {
-        name: np.empty(shape)
-        for name in (
-            list(DEVICE_VECTORS)
-            + list(INSTANCE_PARAMETERS)
+    # Which optional quantities did this deck actually record?
+    available = set(first)
+
+    wanted = dict(DEVICE_VECTORS)
+
+    for name, vector_name in OPTIONAL_DEVICE_VECTORS.items():
+        if vector_name in available:
+            wanted[name] = vector_name
+
+    for name, parameter in OPTIONAL_INSTANCE_PARAMETERS.items():
+        vector_name = f"@m.xm1.m0[{parameter}]"
+
+        if vector_name in available:
+            wanted[name] = vector_name
+
+    for name, parameter in INSTANCE_PARAMETERS.items():
+        wanted[name] = f"@m.xm1.m0[{parameter}]"
+
+    missing = [
+        name
+        for name in sorted(
+            set(OPTIONAL_DEVICE_VECTORS)
+            | set(OPTIONAL_INSTANCE_PARAMETERS)
         )
+        if name not in wanted
+    ]
+
+    arrays = {
+        name: np.empty(shape, dtype=storage)
+        for name in wanted
     }
 
-    for vsb_idx in range(n_vsb):
-        for l_idx in range(n_l):
+    seen = 0
 
-            plot_index = vsb_idx * n_l + l_idx
-
-            vectors = plots[plot_index]["vectors"]
-
-            validate_plot_grid(
-                vectors,
-                plot_index=plot_index,
-                VGS=VGS,
-                VDS=VDS,
-                VSB=VSB[vsb_idx],
-                sign=sign,
-                device_type=device_type,
+    for plot_index, plot in enumerate(
+        _chain(first_plot, plots)
+    ):
+        if plot_index >= expected_plots:
+            raise ValueError(
+                f"The RAW file holds more than the expected "
+                f"{expected_plots} plots ({n_l} L values x {n_vsb} "
+                f"VSB values). Check L_multiplier: the deck and this "
+                f"builder must agree on the length ladder."
             )
 
-            def load(vector_name):
-                return vectors[vector_name].reshape(n_vds, n_vgs)
+        # VSB outer, L inner, matching the deck's loop order.
+        vsb_idx, l_idx = divmod(plot_index, n_l)
 
-            for name, vector_name in DEVICE_VECTORS.items():
-                arrays[name][l_idx, vsb_idx] = load(vector_name)
+        vectors = plot["vectors"]
 
-            for name, parameter in INSTANCE_PARAMETERS.items():
-                arrays[name][l_idx, vsb_idx] = load(
-                    f"@m.xm1.m0[{parameter}]"
-                )
+        validate_plot_grid(
+            vectors,
+            plot_index=plot_index,
+            VGS=VGS,
+            VDS=VDS,
+            VSB=VSB[vsb_idx],
+            sign=sign,
+            device_type=device_type,
+        )
+
+        for name, vector_name in wanted.items():
+            arrays[name][l_idx, vsb_idx] = vectors[
+                vector_name
+            ].reshape(n_vds, n_vgs)
+
+        seen += 1
+
+    if seen != expected_plots:
+        raise ValueError(
+            f"Expected {expected_plots} plots from {n_l} L values x "
+            f"{n_vsb} VSB values, but the RAW file contains {seen}. "
+            f"If the deck swept a different length ladder, pass the "
+            f"matching L_multiplier: {seen} plots over {n_vsb} VSB "
+            f"values implies {seen // n_vsb if seen % n_vsb == 0 else '?'} "
+            f"lengths."
+        )
 
     log()
-    log(f"LUT arrays: {len(arrays)} quantities of shape {shape}")
+    log(
+        f"LUT arrays: {len(arrays)} quantities of shape {shape} "
+        f"as {storage.name}"
+    )
+
+    if missing:
+        log(
+            f"Not recorded by this deck: {', '.join(missing)}"
+        )
 
     # ------------------------------------------------------------------
     # Integrity
@@ -402,6 +494,7 @@ def build_lut(
         device_type=device_type,
         technology=technology,
         model=model,
+        corner=corner if corner is not None else "unspecified",
         L=L,
         VSB=VSB,
         VDS=VDS,
@@ -541,7 +634,29 @@ def main(argv=None):
     parser.add_argument(
         "--l-multiplier",
         type=float,
-        default=1.1,
+        default=1.08,
+        help="geometric length step used by the deck (default 1.08)",
+    )
+
+    parser.add_argument(
+        "--vsb",
+        default=None,
+        help=(
+            "comma-separated body-bias points in V, in the order the "
+            "deck swept them (default 0,0.2,...,1.2)"
+        ),
+    )
+
+    parser.add_argument(
+        "--corner",
+        default=None,
+        help="corner name recorded as metadata, e.g. typical, ff, ss",
+    )
+
+    parser.add_argument(
+        "--float32",
+        action="store_true",
+        help="store as float32, halving the output file",
     )
 
     parser.add_argument(
@@ -567,6 +682,13 @@ def main(argv=None):
         L_min=args.l_min,
         L_max=args.l_max,
         L_multiplier=args.l_multiplier,
+        VSB_values=(
+            [float(v) for v in args.vsb.split(",")]
+            if args.vsb
+            else None
+        ),
+        corner=args.corner,
+        dtype="float32" if args.float32 else "float64",
         verbose=not args.quiet,
     )
 

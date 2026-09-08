@@ -18,8 +18,8 @@ from moslut.characterize import main
 
 ROOT = Path(__file__).resolve().parents[1]
 
-DEFAULT_RAW = ROOT / "raw" / "pfet_ascii_l_vsg_vsd_vbs_caps_vth.raw"
-DEFAULT_OUT = ROOT / "data" / "gf180_pfet_3v3_v0.npz"
+DEFAULT_RAW = ROOT / "raw" / "pfet_all.raw"
+DEFAULT_OUT = ROOT / "data" / "gf180_pfet_3v3_typical.npz"
 
 
 if __name__ == "__main__":

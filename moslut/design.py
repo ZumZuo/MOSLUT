@@ -22,6 +22,52 @@ from scipy.optimize import brentq
 
 BOLTZMANN = 1.380649e-23  # J/K
 
+
+# ----------------------------------------------------------------------
+# Mismatch constants, extracted from the GF180MCU PDK
+# ----------------------------------------------------------------------
+#
+# Read directly out of the "fets_mm" section of
+# libs.tech/ngspice/sm141064.spice, which models mismatch as
+#
+#     delvto = mis_vth,   mulu0 = 1 - mis_k
+#     mis_vth ~ agauss(0, var_vth, 1)
+#     var_vth = 0.7071 * par_vth * 1e-6 / sqrt(par_leff * par_weff)
+#     par_leff = L - par_l,  par_weff = par * (W - par_w)
+#
+# so sigma_VT = A_VT / sqrt(L_eff * W_eff) with
+# A_VT = 0.7071 * par_vth * 1e-6 [V*m], and likewise for beta.
+#
+# The 0.7071 is 1/sqrt(2): par_vth is quoted as the PAIR coefficient,
+# so a single device gets that divided by sqrt(2). Blocks that compare
+# two devices (current_mirror, differential_pair) multiply by sqrt(2)
+# again and therefore land back on the PDK's pair number.
+#
+#   device       par_vth     par_k      A_VT [mV*um]   A_beta [%*um]
+#   nfet_03v3    0.007148    0.007008        5.055          0.496
+#   pfet_03v3    0.006660    0.002833        4.709          0.200
+
+_PAR_VTH_NFET_03V3 = 0.007148
+_PAR_VTH_PFET_03V3 = 0.006660
+_PAR_K_NFET_03V3 = 0.007008
+_PAR_K_PFET_03V3 = 0.002833
+
+_PAIR_TO_SINGLE = 0.7071
+
+AVT_NFET_03V3 = _PAIR_TO_SINGLE * _PAR_VTH_NFET_03V3 * 1e-6  # V*m
+AVT_PFET_03V3 = _PAIR_TO_SINGLE * _PAR_VTH_PFET_03V3 * 1e-6
+
+ABETA_NFET_03V3 = _PAIR_TO_SINGLE * _PAR_K_NFET_03V3 * 1e-6  # m
+ABETA_PFET_03V3 = _PAIR_TO_SINGLE * _PAR_K_PFET_03V3 * 1e-6
+
+# The mismatch area is NOT the drawn area. The PDK subtracts 150 nm
+# from the length and ADDS 100 nm to the width (par_w is negative and
+# enters as w - par_w). At the 280 nm minimum length this leaves only
+# 130 nm of mismatch length, so short devices match roughly 1.5x worse
+# than a naive A/sqrt(W*L) would predict.
+MISMATCH_DL = 1.5e-7   # m, subtracted from L
+MISMATCH_DW = -1.0e-7  # m, subtracted from W (so effectively added)
+
 # size() has already scaled these to the sized width.
 _ALREADY_SCALED = frozenset(
     {
@@ -54,11 +100,14 @@ class DesignKit:
 
     Mismatch and noise constants
     ----------------------------
-    avt_*, abeta_* and gamma_* are NOT in the LUT and the defaults here
-    are order-of-magnitude placeholders for a 3.3 V GF180-class device.
-    They are not extracted from the PDK mismatch models. Every sigma_*
-    and noise number computed from them is qualitatively useful and
-    quantitatively unreliable until they are replaced.
+    avt_* and abeta_* default to the values extracted from the
+    GF180MCU PDK's own mismatch section (see AVT_NFET_03V3 above), so
+    every sigma_* is a real number rather than an estimate. They apply
+    to the 3.3 V devices; override them for any other flavour.
+
+    gamma_* is still a constant-valued approximation: the LUT carries
+    no noise data, so thermal noise assumes a bias- and
+    length-independent excess factor and models no flicker noise.
 
     cgdo_* default to zero, and that matters: the characterized LUT
     contains only intrinsic charge-based capacitances. Measured on the
@@ -77,10 +126,13 @@ class DesignKit:
         VSS=0.0,
         T=300.0,
         name=None,
-        avt_n=10e-9,
-        avt_p=12e-9,
-        abeta_n=0.02e-6,
-        abeta_p=0.02e-6,
+        corner=None,
+        avt_n=AVT_NFET_03V3,
+        avt_p=AVT_PFET_03V3,
+        abeta_n=ABETA_NFET_03V3,
+        abeta_p=ABETA_PFET_03V3,
+        mismatch_dl=MISMATCH_DL,
+        mismatch_dw=MISMATCH_DW,
         gamma_n=2.0 / 3.0,
         gamma_p=2.0 / 3.0,
         cgdo_n=0.0,
@@ -100,12 +152,16 @@ class DesignKit:
 
         self.T = float(T)
         self.name = name
+        self.corner = corner
 
         self.avt_n = float(avt_n)
         self.avt_p = float(avt_p)
 
         self.abeta_n = float(abeta_n)
         self.abeta_p = float(abeta_p)
+
+        self.mismatch_dl = float(mismatch_dl)
+        self.mismatch_dw = float(mismatch_dw)
 
         self.gamma_n = float(gamma_n)
         self.gamma_p = float(gamma_p)
@@ -188,8 +244,10 @@ class DesignKit:
     def __repr__(self):
         label = self.name or self.nmos.technology
 
+        corner = f", corner={self.corner}" if self.corner else ""
+
         return (
-            f"DesignKit({label}, VDD={self.VDD:g} V, "
+            f"DesignKit({label}{corner}, VDD={self.VDD:g} V, "
             f"n={self.nmos.model}, p={self.pmos.model})"
         )
 
@@ -251,15 +309,34 @@ def scale_to_width(device, quantity):
     )
 
 
-def cap(device, terminal_pair):
-    """
-    Positive lumped capacitance for a sized device.
+# Intrinsic term -> the overlap or junction term that completes it.
+_CAPACITANCE_PARTNER = {
+    "cgd": "cgdo",
+    "cgs": "cgso",
+    "cdb": "capbd",
+    "csb": "capbs",
+}
 
-    The LUT preserves the true signs of the capacitance-matrix
+
+def cap(device, terminal_pair, *, intrinsic_only=False):
+    """
+    Physical lumped capacitance for a sized device, in F.
+
+    Two corrections are applied.
+
+    First, the LUT preserves the true signs of the capacitance-matrix
     off-diagonals -- measured cgs is about -4.16e-15 F at the
     characterization width -- while every circuit formula wants the
-    positive value. This scales to the sized width and takes the
-    magnitude.
+    positive value.
+
+    Second, and more importantly, BSIM splits each terminal
+    capacitance into an intrinsic charge-model part and an overlap or
+    junction part, and the LUT stores them separately. The intrinsic
+    gate-drain term correctly falls to numerical zero in saturation,
+    so using it alone makes Miller multiplication disappear: on a
+    gain-300 stage that understates the input capacitance by more than
+    twenty times. When the database carries the partner term it is
+    added here.
 
     Parameters
     ----------
@@ -269,13 +346,28 @@ def cap(device, terminal_pair):
     terminal_pair : str
         A capacitance key such as "cgs", "cgd", "cdb", "cgg".
 
+    intrinsic_only : bool
+        Return the bare charge-model term, without its overlap or
+        junction partner. For comparing against the intrinsic matrix,
+        not for circuit analysis.
+
     Returns
     -------
     float
         Capacitance in F, non-negative.
     """
 
-    return abs(scale_to_width(device, terminal_pair))
+    total = abs(scale_to_width(device, terminal_pair))
+
+    if intrinsic_only:
+        return total
+
+    partner = _CAPACITANCE_PARTNER.get(terminal_pair)
+
+    if partner is not None and partner in device:
+        total += abs(scale_to_width(device, partner))
+
+    return total
 
 
 # ----------------------------------------------------------------------
@@ -373,9 +465,21 @@ def diode_bias(
 # Mismatch (placeholder constants -- see DesignKit)
 # ----------------------------------------------------------------------
 
-def sigma_vth(kit, *, device, W, L, m=1):
+def mismatch_area(kit, *, W, L, m=1):
     """
-    Pelgrom threshold mismatch, avt / sqrt(m * W * L), in volts.
+    Effective gate area for mismatch, in m^2.
+
+    The PDK does not use the drawn area. It subtracts mismatch_dl from
+    the length and mismatch_dw from the width (the latter is negative,
+    so the width grows):
+
+        L_eff = L - mismatch_dl
+        W_eff = m * (W - mismatch_dw)
+
+    At the 280 nm minimum length that leaves 130 nm of mismatch length,
+    so a minimum-length device matches about sqrt(280/130) = 1.5x worse
+    than the drawn area would suggest. Ignoring the offsets is
+    optimistic exactly where matching is hardest.
     """
 
     if W <= 0 or L <= 0 or m < 1:
@@ -383,24 +487,51 @@ def sigma_vth(kit, *, device, W, L, m=1):
             f"W={W:g} m, L={L:g} m and m={m} must all be positive."
         )
 
+    length = L - kit.mismatch_dl
+
+    if length <= 0:
+        raise ValueError(
+            f"L={L * 1e6:.4f} um is at or below the mismatch length "
+            f"offset of {kit.mismatch_dl * 1e6:.4f} um, so the PDK's "
+            f"mismatch area is not defined here."
+        )
+
+    width = m * (W - kit.mismatch_dw)
+
+    return length * width
+
+
+def sigma_vth(kit, *, device, W, L, m=1):
+    """
+    Threshold mismatch of one device, in volts.
+
+        sigma_VT = A_VT / sqrt(mismatch_area)
+
+    A_VT comes from the PDK (5.06 mV*um for the 3.3 V NFET, 4.71 for
+    the PFET) and is the SINGLE-device coefficient. A matched pair is
+    sqrt(2) worse; the blocks that compare two devices apply that
+    factor themselves.
+    """
+
     avt = kit.constants(device)["avt"]
 
-    return avt / np.sqrt(m * W * L)
+    return avt / np.sqrt(
+        mismatch_area(kit, W=W, L=L, m=m)
+    )
 
 
 def sigma_beta_rel(kit, *, device, W, L, m=1):
     """
-    Relative current-factor mismatch, abeta / sqrt(m * W * L).
-    """
+    Relative current-factor mismatch of one device, dimensionless.
 
-    if W <= 0 or L <= 0 or m < 1:
-        raise ValueError(
-            f"W={W:g} m, L={L:g} m and m={m} must all be positive."
-        )
+        sigma_beta/beta = A_beta / sqrt(mismatch_area)
+    """
 
     abeta = kit.constants(device)["abeta"]
 
-    return abeta / np.sqrt(m * W * L)
+    return abeta / np.sqrt(
+        mismatch_area(kit, W=W, L=L, m=m)
+    )
 
 
 def sigma_id_rel(kit, *, device, gm_id, W, L, m=1):
@@ -445,10 +576,18 @@ def min_area_for_matching(
     """
     Smallest gate area meeting a relative current-mismatch target.
 
+    The area returned is the PDK's MISMATCH area, (L - mismatch_dl) *
+    (W - mismatch_dw), not the drawn area. Converting it into a device
+    means picking one dimension and solving the other through
+    mismatch_area(); "drawn_WL_square" does that for the square case as
+    a convenience.
+
     Returns
     -------
     dict
-        "WL"                 : m^2, required gate area
+        "mismatch_area"      : m^2, required effective area
+        "drawn_WL_square"    : m^2, drawn area of the square device
+                               that achieves it
         "sigma_vth_allowed"  : V, threshold spread that area permits
         "sigma_beta_floor"   : the beta term at that area
     """
@@ -463,13 +602,24 @@ def min_area_for_matching(
     avt = constants["avt"]
     abeta = constants["abeta"]
 
-    # sigma_id^2 = (gm_id*avt)^2/WL + abeta^2/WL, both terms ~ 1/WL.
+    # sigma_id^2 = ((gm_id*avt)^2 + abeta^2) / area; both terms ~ 1/area.
     numerator = (gm_id * avt) ** 2 + abeta ** 2
 
     area = numerator / sigma_id_rel_target ** 2
 
+    # Square device: (x - dl)(x - dw) = area, solved for the drawn x.
+    dl = kit.mismatch_dl
+    dw = kit.mismatch_dw
+
+    half_sum = 0.5 * (dl + dw)
+
+    side = half_sum + np.sqrt(
+        half_sum ** 2 - dl * dw + area
+    )
+
     return {
-        "WL": float(area),
+        "mismatch_area": float(area),
+        "drawn_WL_square": float(side ** 2),
         "sigma_vth_allowed": float(avt / np.sqrt(area)),
         "sigma_beta_floor": float(abeta / np.sqrt(area)),
     }

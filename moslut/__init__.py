@@ -14,7 +14,15 @@ Layers, lowest first:
     characterize building a LUT from an ngspice RAW sweep
 """
 
-from .design import DesignKit, diode_bias, print_design
+from .design import (
+    AVT_NFET_03V3,
+    AVT_PFET_03V3,
+    ABETA_NFET_03V3,
+    ABETA_PFET_03V3,
+    DesignKit,
+    diode_bias,
+    print_design,
+)
 from .lut import MOSLUT
 
 __all__ = [
@@ -22,4 +30,8 @@ __all__ = [
     "DesignKit",
     "diode_bias",
     "print_design",
+    "AVT_NFET_03V3",
+    "AVT_PFET_03V3",
+    "ABETA_NFET_03V3",
+    "ABETA_PFET_03V3",
 ]

@@ -75,13 +75,13 @@ This makes the LUT useful as a design-space exploration tool for analog circuits
 
 The present databases characterize the GF180MCU 3.3 V NFET and PFET devices over:
 
-- 25 channel lengths on a geometric grid, 0.280 µm to 2.758 µm at 1.1× per step (the deck's `L <= 2.8u` bound stops the ladder at 2.758 µm);
+- 30 channel lengths on a geometric grid, 0.280 µm to 2.609 µm at 1.08× per step (the deck's `L <= 2.8u` bound stops the ladder at 2.609 µm);
 - \(V_{SB}\) from 0 to 1.2 V in 7 steps;
 - \(V_{DS}\) from 0.1 to 3.3 V in 33 steps;
 - \(V_{GS}\) from 0 to 3.3 V in 331 steps, in the simulation coordinate system;
 - a characterization width of 2.8 µm.
 
-Each database therefore holds 26 quantities on a \((25, 7, 33, 331)\) grid.
+Each database therefore holds 34 quantities on a \((30, 7, 33, 331)\) grid: the 26 intrinsic ones plus overlap capacitance (`cgdo`, `cgso`), junction capacitance (`capbd`, `capbs`), inversion charge (`qinv`), substrate current (`isub`), and the model's own `vdsat` and `vdseff`.
 
 The Python-facing PFET representation uses positive magnitude conventions so that the same API can be used for both device types. In practice, the PFET voltage coordinates correspond to the appropriate source-referenced magnitudes such as \(V_{SG}\), \(V_{SD}\), and \(V_{BS}\).
 
@@ -94,8 +94,8 @@ The current DC LUTs are stored as compressed NumPy `.npz` files.
 ```text
 .
 ├── data/                            (gitignored, ~340 MB per file)
-│   ├── gf180_nfet_3v3_v0.npz
-│   └── gf180_pfet_3v3_v0.npz
+│   ├── gf180_nfet_3v3_typical.npz
+│   └── gf180_pfet_3v3_typical.npz
 │
 ├── examples/
 │   ├── basic.py                     device lookup and sizing
@@ -112,28 +112,31 @@ The current DC LUTs are stored as compressed NumPy `.npz` files.
 │   ├── blocks.py                    circuit-block analysis
 │   ├── search.py                    sweeps, optimization, Pareto
 │   ├── compare.py                   NFET versus PFET
+│   ├── corners.py                   process-corner envelopes
 │   ├── plotting.py
 │   ├── characterize.py              RAW sweep -> .npz
 │   └── ngspice_raw.py
 │
-├── raw/                             (gitignored, ~1.5 GB per file)
-│   ├── nfet_ascii_l_vgs_vds_vsb_caps_vth.raw
-│   └── pfet_ascii_l_vsg_vsd_vbs_caps_vth.raw
+├── raw/                             (gitignored, ~750 MB per file)
+│   ├── nfet_all.raw                 binary ngspice RAW
+│   └── pfet_all.raw
 │
 ├── scripts/
 │   ├── characterize_nfet.py         thin CLI over moslut.characterize
-│   └── characterize_pfet.py
+│   ├── characterize_pfet.py
+│   └── run_corners.sh               simulate + build every corner
 │
 └── tests/
     ├── conftest.py                  synthetic analytic LUT fixture
     ├── test_lut.py
     ├── test_design_layer.py
+    ├── test_extended.py             overlap, binary RAW, float32, corners
     └── test_real_luts.py            marked slow, skipped without data/
 ```
 
 ### `data/` and `raw/`
 
-The processed LUT databases and the ASCII ngspice output they were built from. Both directories are gitignored: the `.npz` files are about 340 MB each and the RAW files about 1.5 GB each.
+The processed LUT databases and the ngspice output they were built from. Both directories are gitignored: a float64 `.npz` is about 500 MB and the binary RAW files about 750 MB each. Building with `--float32` halves both the file and the memory it occupies once loaded, at about seven significant digits — far more than the compact model itself is worth.
 
 ### `moslut/`
 
@@ -144,9 +147,10 @@ The reusable Python package, in layers.
 - `blocks.py` — closed-form analysis of circuit topologies.
 - `search.py` — constrained sweeps, optimization and Pareto fronts. Deliberately topology-agnostic.
 - `compare.py` — NFET versus PFET.
+- `corners.py` — `CornerSet` and `worst_case()`, for evaluating a design across process corners.
 - `plotting.py` — matplotlib helpers for every layer.
 - `characterize.py` — builds a LUT from an ngspice RAW sweep.
-- `ngspice_raw.py` — parses ASCII ngspice RAW files, including files containing multiple appended plots.
+- `ngspice_raw.py` — streams ngspice RAW files, ASCII or binary, including files containing multiple appended plots.
 
 ### `scripts/`
 
@@ -207,11 +211,11 @@ A typical Python workflow is:
 from moslut import MOSLUT
 
 nmos = MOSLUT.load(
-    "data/gf180_nfet_3v3_v0.npz"
+    "data/gf180_nfet_3v3_typical.npz"
 )
 
 pmos = MOSLUT.load(
-    "data/gf180_pfet_3v3_v0.npz"
+    "data/gf180_pfet_3v3_typical.npz"
 )
 ```
 
@@ -495,13 +499,22 @@ The signs of the off-diagonal matrix terms are intentionally preserved. They sho
 
 As a basic integrity check, the capacitance matrix rows are checked for charge-conservation consistency. The current datasets show residuals at the numerical-noise level.
 
+The deck also records the **overlap** capacitances (`cgdo`, `cgso`) and the **junction** capacitances (`capbd`, `capbs`), which BSIM keeps separate from the intrinsic matrix. The physical terminal capacitance is the sum, and the LUT exposes it directly:
+
+```python
+cgd_total = nmos.get("cgd_tot")     # |cgd| + cgdo
+cdb_total = nmos.get("cdb_tot")     # |cdb| + capbd
+```
+
+This is not a small correction. In saturation the intrinsic \(C_{gd}\) is about \(10^{-19}\) F while the overlap term is around \(4\times10^{-16}\) F — a factor of several thousand — so any Miller estimate built on the intrinsic term alone is essentially zero.
+
 An estimated transition frequency is currently available as
 
 \[
 f_{T,est}=\frac{g_m}{2\pi C_{gg}}.
 \]
 
-This is kept as an estimate rather than being treated as a full AC-simulated transistor \(f_T\).
+This is kept as an estimate rather than being treated as a full AC-simulated transistor \(f_T\), and it uses the intrinsic \(C_{gg}\) only.
 
 ---
 
@@ -583,8 +596,8 @@ Blocks need both devices and the supply rail, so they take a kit rather than a b
 from moslut import MOSLUT, DesignKit
 
 kit = DesignKit(
-    nmos=MOSLUT.load("data/gf180_nfet_3v3_v0.npz"),
-    pmos=MOSLUT.load("data/gf180_pfet_3v3_v0.npz"),
+    nmos=MOSLUT.load("data/gf180_nfet_3v3_typical.npz"),
+    pmos=MOSLUT.load("data/gf180_pfet_3v3_typical.npz"),
     VDD=3.3,
 )
 ```
@@ -699,11 +712,104 @@ from moslut.compare import compare_at, complementary_width_ratio, matched_curren
 
 Every block records its approximations in `result["assumptions"]`, and `print_design()` prints them. The ones that matter most:
 
-- **The LUT has no overlap or junction capacitance.** It stores the intrinsic charge-based matrix only; measured in saturation, `cgd` is about \(-1.6\times10^{-19}\) F, i.e. numerically zero. Miller multiplication and drain-junction loading are therefore absent, and **every bandwidth and input-capacitance number is optimistic** unless you supply `kit.cgdo_n` / `kit.cgdo_p` or the `C_out_extra` / `C_in_extra` arguments.
-- **Pelgrom constants are placeholders.** The defaults are order-of-magnitude values, not extracted from the PDK mismatch models. Every `sigma_*` is qualitative until they are replaced.
+- **Overlap and junction capacitance are now characterized.** BSIM splits each terminal capacitance into an intrinsic charge-model part and an overlap or junction part, and the deck records both. This matters more than it sounds: the intrinsic \(C_{gd}\) correctly collapses to about \(10^{-19}\) F in saturation, so using it alone makes Miller multiplication vanish. On a gain-300 common-source stage that understated the input capacitance by **more than twenty times**. `cap()` adds the partner term automatically. A first-generation database without these terms still loads, and any block built on it now says so in its warnings.
+- **Mismatch uses the PDK's own coefficients** (see below), so `sigma_*` is a real number. It still covers random device-to-device spread only — global process variation is a corner sweep, not a mismatch calculation.
 - **Single dominant pole**, and `PM_est` includes only the mirror pole — no RHP zero, no tail-node pole.
 - \(V^\* = 2/(g_m/I_D)\) is the headroom metric, not the BSIM `vdsat`. It stays meaningful into weak inversion, where `vgsteff` collapses: measured at gm/ID = 20, \(V^\*\) is 0.100 V while `vov` is 0.027 V. Both are reported.
 - **Thermal noise only**, with a constant \(\gamma\). Flicker noise needs `KF`/`AF`, which the LUT does not store.
+- **Junction capacitance depends on the layout.** `capbd`/`capbs` follow from the deck's `ad`/`as`/`pd`/`ps`, which assume `nf=1` with unshared diffusions. A folded device roughly halves them, so `capbd/W` is not as layout-independent as `cgg/W` is.
+
+---
+
+# Mismatch
+
+The GF180MCU PDK models mismatch in its `fets_mm` section by perturbing
+each device's threshold and current factor:
+
+```spice
+.param var_vth='0.7071 * par_vth * 1e-6 / sqrt(par_leff * par_weff)'
+.param mis_vth='agauss(0, var_vth, 1)'
+m0 ... delvto='mis_vth*sw_stat_mismatch' mulu0='1-mis_k*sw_stat_mismatch'
+```
+
+That is Pelgrom's law with the coefficients written down, so they can be
+read straight out of the PDK rather than estimated or extracted by Monte
+Carlo:
+
+| device | \(A_{VT}\) | \(A_\beta\) |
+|---|---|---|
+| `nfet_03v3` | 5.05 mV·µm | 0.496 %·µm |
+| `pfet_03v3` | 4.71 mV·µm | 0.200 %·µm |
+
+Two details are easy to get wrong and both are handled:
+
+- **The area is not the drawn area.** The PDK uses
+  \((L - 150\,\mathrm{nm})\cdot(W + 100\,\mathrm{nm})\). At the 280 nm
+  minimum length that leaves only 130 nm of mismatch length, so a
+  minimum-length device matches about **1.5× worse** than
+  \(A/\sqrt{WL}\) would predict — exactly where a designer is most
+  tempted to trust the simple formula.
+- **The quoted coefficient is for a pair.** The `0.7071` is
+  \(1/\sqrt2\); `sigma_vth()` returns the single-device value, and the
+  blocks that compare two devices apply the \(\sqrt2\) themselves.
+
+```python
+from moslut.design import sigma_id_rel, choose_length_for_matching
+
+sigma = sigma_id_rel(kit, device="n", gm_id=10, W=10e-6, L=1e-6)
+
+best = choose_length_for_matching(
+    kit, device="n", ID=20e-6, gm_id=10, VDS=1.2,
+    sigma_id_rel_target=0.02,
+)
+```
+
+Monte Carlo (`sw_stat_mismatch=1`) is still the way to *validate* these
+numbers, but it is not needed to obtain them.
+
+---
+
+# Process corners
+
+Corners are deliberately **not** a fifth interpolation axis. Every
+section of `sm141064.spice` defines the same subckt name, so ngspice can
+hold only one at a time and `.lib` is resolved before `.control` ever
+runs — one netlist per corner is the only option. More to the point,
+"thirty percent of the way to `ss`" is not a question anyone asks. The
+question is whether the design still meets spec at every corner, which
+is an envelope.
+
+Generate them with:
+
+```bash
+scripts/run_corners.sh nfet path/to/nfet_template.spice
+scripts/run_corners.sh pfet path/to/pfet_template.spice
+```
+
+The template is an ordinary xschem-generated netlist with two
+placeholders, `@CORNER@` in the `.lib` line and `@OUT@` in the `write`
+line. Available corners are `typical`, `ff`, `ss`, `fs`, `sf`.
+
+Then evaluate a design across all of them:
+
+```python
+from moslut.corners import CornerSet, worst_case, print_worst_case
+
+corners = CornerSet.load("data", VDD=3.3)
+
+summary = worst_case(lambda kit: ota_5t(kit, ...), corners)
+
+print_worst_case(summary, keys=["Av", "GBW", "PM_est"])
+```
+
+`worst_case()` reports each metric's min, max, nominal and spread along
+with which corner produced each extreme. A corner in which the design
+cannot even be biased is recorded in `summary["failures"]` rather than
+aborting the run — that is itself a result, and usually a headroom
+problem.
+
+Corners multiply the database, so build them with `--float32`: five
+corners of both devices is 2.9 GB rather than 5.8 GB, loaded.
 
 ---
 
@@ -729,16 +835,17 @@ This repository is still an evolving design utility rather than a finished PDK-i
 
 The main areas for future development include:
 
-- **overlap and junction capacitance**, which the present characterization does not extract at all. This is the single biggest gap: without it every bandwidth number in the design layer is optimistic, and `kit.cgdo_*` is a manual stand-in rather than data;
-- **extracting the real Pelgrom coefficients** from the PDK mismatch models or a Monte-Carlo run, to replace the placeholder mismatch constants;
-- replacing the estimated `ft_est` with an automatically characterized AC-derived `fT`;
+- replacing the estimated `ft_est` with an automatically characterized AC-derived `fT`, and folding the overlap terms into it;
+- **validating the mismatch model with Monte Carlo** (`sw_stat_mismatch=1`): the coefficients now come from the PDK, but nothing has yet checked that the resulting sigma matches a statistical run;
+- **gate resistance and flicker noise**, neither of which the present deck records — `rgatemod`/`trnqsmod` are off and the LUT carries no `KF`/`AF`, so noise is thermal-only with a constant gamma;
 - interpolation-accuracy studies to determine the appropriate LUT density, which is a prerequisite to putting error bars on any design-layer number;
 - more capacitance-derived metrics and RF-oriented quantities;
 - improved metadata/versioning for characterization conditions and model corners;
 - process, voltage, temperature, and model-corner support;
 - automated characterization directly from Python/ngspice, so the deck itself is generated rather than hand-maintained;
 - more block topologies: folded cascode, two-stage Miller-compensated OTA, and switched-capacitor building blocks;
-- storage efficiency: the databases are 340 MB each in float64 and eagerly loaded, which will matter once corners multiply.
+- lazy or memory-mapped loading: `--float32` halves the footprint, but every quantity is still materialized eagerly, which will matter once corners and temperature multiply together;
+- temperature as a characterization axis. Unlike corners, temperature *can* be swept inside a single `.control` block, so it is cheaper to add than the corner sweep was.
 
 ---
 

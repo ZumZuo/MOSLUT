@@ -1,142 +1,306 @@
+"""
+Read ngspice RAW files, ASCII or binary, with multiple appended plots.
+
+The characterization decks append one DC plot per (VSB, L) combination
+to a single file, so every reader here handles a stream of plots rather
+than just one.
+
+Prefer iter_raw_plots(): it yields one plot at a time and never holds
+more than a single plot's data, which matters because a full
+characterization RAW runs to hundreds of megabytes. read_raw() is the
+convenience wrapper that materializes them all.
+
+Binary is strongly preferred over ASCII for anything large. The same
+sweep is roughly half the bytes, parses about an order of magnitude
+faster, and needs no line-by-line text decoding.
+"""
+
 from pathlib import Path
 
 import numpy as np
 
 
-def read_ascii_raw(path):
+__all__ = [
+    "iter_raw_plots",
+    "read_raw",
+    "read_ascii_raw",
+    "raw_format",
+]
+
+
+_HEADER_ENCODING = "latin-1"
+
+
+def _decode(raw_line):
+    return raw_line.decode(_HEADER_ENCODING)
+
+
+def _parse_count(text, label, plot_index):
+    try:
+        return int(text.split(":", 1)[1].strip())
+    except (IndexError, ValueError) as error:
+        raise ValueError(
+            f"Plot {plot_index}: could not read '{label}' from "
+            f"header line {text.strip()!r}."
+        ) from error
+
+
+def _read_header(handle, plot_index):
     """
-    Read all real-valued plots from an ngspice ASCII RAW file.
+    Consume one plot header.
 
-    Parameters
-    ----------
-    path : str or Path
-        Path to the ngspice ASCII RAW file.
+    Returns (info, mode) where mode is "binary" or "ascii", or
+    (None, None) at clean end of file.
+    """
 
-    Returns
-    -------
-    plots : list[dict]
-        Each element is one ngspice plot.
+    info = {
+        "title": None,
+        "plotname": None,
+        "flags": "real",
+        "n_variables": None,
+        "n_points": None,
+        "names": [],
+    }
 
-        plots[i]["vectors"] is a dictionary mapping vector names
-        to NumPy arrays.
+    # Skip to the next plot's Title line.
+    while True:
+        position = handle.tell()
+        raw_line = handle.readline()
 
-        Additional header information is stored in the other keys.
+        if not raw_line:
+            return None, None
+
+        line = _decode(raw_line)
+
+        if line.startswith("Title:"):
+            info["title"] = line.split(":", 1)[1].strip()
+            break
+
+        # Tolerate stray blank lines between appended plots, but not
+        # unexpected content: that means the file is not what we think.
+        if line.strip():
+            handle.seek(position)
+
+            raise ValueError(
+                f"Plot {plot_index}: expected a 'Title:' line but "
+                f"found {line.strip()[:60]!r}."
+            )
+
+    while True:
+        raw_line = handle.readline()
+
+        if not raw_line:
+            raise ValueError(
+                f"Plot {plot_index}: header ended before the data "
+                f"section."
+            )
+
+        line = _decode(raw_line)
+        stripped = line.strip()
+
+        if stripped == "Binary:":
+            return info, "binary"
+
+        if stripped == "Values:":
+            return info, "ascii"
+
+        if line.startswith("Plotname:"):
+            info["plotname"] = line.split(":", 1)[1].strip()
+
+        elif line.startswith("Flags:"):
+            info["flags"] = line.split(":", 1)[1].strip()
+
+        elif line.startswith("No. Variables:"):
+            info["n_variables"] = _parse_count(
+                line, "No. Variables", plot_index
+            )
+
+        elif line.startswith("No. Points:"):
+            info["n_points"] = _parse_count(
+                line, "No. Points", plot_index
+            )
+
+        elif stripped == "Variables:":
+            if info["n_variables"] is None:
+                raise ValueError(
+                    f"Plot {plot_index}: 'Variables:' appeared before "
+                    f"'No. Variables:'."
+                )
+
+            for index in range(info["n_variables"]):
+                variable_line = _decode(handle.readline())
+
+                fields = variable_line.split()
+
+                if len(fields) < 2:
+                    raise ValueError(
+                        f"Plot {plot_index}: malformed variable line "
+                        f"{index}: {variable_line.strip()!r}."
+                    )
+
+                info["names"].append(fields[1])
+
+
+def _check_header(info, plot_index):
+    if info["n_variables"] is None or info["n_points"] is None:
+        raise ValueError(
+            f"Plot {plot_index}: header is missing 'No. Variables:' "
+            f"or 'No. Points:'."
+        )
+
+    if len(info["names"]) != info["n_variables"]:
+        raise ValueError(
+            f"Plot {plot_index}: declared {info['n_variables']} "
+            f"variables but the header lists {len(info['names'])}."
+        )
+
+    if "complex" in info["flags"].lower():
+        raise ValueError(
+            f"Plot {plot_index}: complex data is not supported; the "
+            f"characterization sweeps are DC and therefore real."
+        )
+
+
+def _read_binary_block(handle, info, plot_index):
+    n_points = info["n_points"]
+    n_variables = info["n_variables"]
+
+    expected = n_points * n_variables * 8
+
+    payload = handle.read(expected)
+
+    if len(payload) != expected:
+        raise ValueError(
+            f"Plot {plot_index}: expected {expected} bytes of binary "
+            f"data ({n_points} points x {n_variables} variables x 8) "
+            f"but only {len(payload)} were available. The file is "
+            f"truncated."
+        )
+
+    # ngspice writes point-major: every variable for point 0, then
+    # every variable for point 1, and so on.
+    table = np.frombuffer(
+        payload,
+        dtype="<f8",
+    ).reshape(n_points, n_variables)
+
+    # Copy per column so each vector owns its memory and the payload
+    # buffer can be released.
+    return {
+        name: np.ascontiguousarray(table[:, index])
+        for index, name in enumerate(info["names"])
+    }
+
+
+def _read_ascii_block(handle, info, plot_index):
+    n_points = info["n_points"]
+    n_variables = info["n_variables"]
+
+    table = np.empty((n_points, n_variables), dtype=float)
+
+    for point in range(n_points):
+        first = _decode(handle.readline()).split()
+
+        if len(first) < 2:
+            raise ValueError(
+                f"Plot {plot_index}: malformed value line at point "
+                f"{point}: {' '.join(first)!r}."
+            )
+
+        if int(first[0]) != point:
+            raise ValueError(
+                f"Plot {plot_index}: expected point index {point} but "
+                f"found {first[0]}."
+            )
+
+        table[point, 0] = float(first[1])
+
+        for variable in range(1, n_variables):
+            table[point, variable] = float(
+                _decode(handle.readline()).strip()
+            )
+
+    return {
+        name: np.ascontiguousarray(table[:, index])
+        for index, name in enumerate(info["names"])
+    }
+
+
+def raw_format(path):
+    """
+    Report whether a RAW file is "binary" or "ascii".
+    """
+
+    with Path(path).open("rb") as handle:
+        _, mode = _read_header(handle, 0)
+
+    if mode is None:
+        raise ValueError(f"{path} contains no plots.")
+
+    return mode
+
+
+def iter_raw_plots(path):
+    """
+    Yield each plot in an ngspice RAW file, one at a time.
+
+    Detects ASCII versus binary per plot, so a file written with
+    'set filetype=binary' and one written as ASCII both work.
+
+    Yields
+    ------
+    dict
+        "title", "plotname", "flags", "n_points", "n_variables" and
+        "vectors", the last mapping each vector name to a 1-D array.
     """
 
     path = Path(path)
 
-    with path.open("r") as f:
-        lines = f.readlines()
+    with path.open("rb") as handle:
+        plot_index = 0
 
-    plots = []
-    i = 0
+        while True:
+            info, mode = _read_header(handle, plot_index)
 
-    while i < len(lines):
+            if info is None:
+                return
 
-        # Find beginning of next plot
-        while i < len(lines) and not lines[i].startswith("Title:"):
-            i += 1
+            _check_header(info, plot_index)
 
-        if i >= len(lines):
-            break
+            if mode == "binary":
+                vectors = _read_binary_block(handle, info, plot_index)
+            else:
+                vectors = _read_ascii_block(handle, info, plot_index)
 
-        title = lines[i].split(":", 1)[1].strip()
-        i += 1
-
-        plotname = None
-        n_variables = None
-        n_points = None
-
-        # Read header until Variables:
-        while i < len(lines):
-            stripped = lines[i].strip()
-
-            if stripped.startswith("Plotname:"):
-                plotname = stripped.split(":", 1)[1].strip()
-
-            elif stripped.startswith("No. Variables:"):
-                n_variables = int(stripped.split(":", 1)[1])
-
-            elif stripped.startswith("No. Points:"):
-                n_points = int(stripped.split(":", 1)[1])
-
-            elif stripped == "Variables:":
-                i += 1
-                break
-
-            i += 1
-
-        if n_variables is None or n_points is None:
-            raise ValueError("Incomplete ngspice RAW header")
-
-        # Read variable definitions
-        variable_names = []
-
-        for _ in range(n_variables):
-            fields = lines[i].split()
-
-            if len(fields) < 3:
-                raise ValueError(
-                    f"Invalid variable definition: {lines[i]!r}"
-                )
-
-            variable_names.append(fields[1])
-            i += 1
-
-        # Find Values:
-        while i < len(lines) and lines[i].strip() != "Values:":
-            i += 1
-
-        if i >= len(lines):
-            raise ValueError("Could not find Values section")
-
-        i += 1
-
-        # Read numerical data
-        data = np.empty(
-            (n_points, n_variables),
-            dtype=float,
-        )
-
-        for point in range(n_points):
-
-            # Skip blank lines
-            while i < len(lines) and not lines[i].strip():
-                i += 1
-
-            fields = lines[i].split()
-            i += 1
-
-            point_index = int(fields[0])
-
-            if point_index != point:
-                raise ValueError(
-                    f"Expected point {point}, "
-                    f"found {point_index}"
-                )
-
-            data[point, 0] = float(fields[1])
-
-            for var in range(1, n_variables):
-                while i < len(lines) and not lines[i].strip():
-                    i += 1
-
-                fields = lines[i].split()
-                i += 1
-
-                data[point, var] = float(fields[0])
-
-        vectors = {
-            name: data[:, j]
-            for j, name in enumerate(variable_names)
-        }
-
-        plots.append(
-            {
-                "title": title,
-                "plotname": plotname,
+            yield {
+                "title": info["title"],
+                "plotname": info["plotname"],
+                "flags": info["flags"],
+                "n_points": info["n_points"],
+                "n_variables": info["n_variables"],
                 "vectors": vectors,
             }
-        )
 
-    return plots
+            plot_index += 1
+
+
+def read_raw(path):
+    """
+    Read every plot in an ngspice RAW file into a list.
+
+    Holds the whole file in memory. Prefer iter_raw_plots() for
+    characterization-sized files.
+    """
+
+    return list(iter_raw_plots(path))
+
+
+def read_ascii_raw(path):
+    """
+    Backwards-compatible alias for read_raw().
+
+    Kept because the original parser was ASCII-only; the reader now
+    detects the format itself.
+    """
+
+    return read_raw(path)

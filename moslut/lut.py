@@ -70,6 +70,31 @@ class MOSLUT:
         "gmb_gm",
     }
 
+    # Recorded only by the extended characterization deck. A v0
+    # database lacks them, so they are loaded when present and the
+    # quantities derived from them are offered only then.
+    OPTIONAL_QUANTITIES = {
+        "cgdo": "CGDO",
+        "cgso": "CGSO",
+        "capbd": "CAPBD",
+        "capbs": "CAPBS",
+        "qinv": "QINV",
+        "isub": "ISUB",
+        "vdsat": "VDSAT",
+        "vdseff": "VDSEFF",
+    }
+
+    # Physical terminal capacitance = intrinsic + overlap/junction.
+    # BSIM reports the two separately and the intrinsic gate-drain term
+    # correctly collapses to zero in saturation, so without the overlap
+    # part Miller multiplication vanishes entirely.
+    TOTAL_CAPACITANCES = {
+        "cgd_tot": ("cgd", "cgdo"),
+        "cgs_tot": ("cgs", "cgso"),
+        "cdb_tot": ("cdb", "capbd"),
+        "csb_tot": ("csb", "capbs"),
+    }
+
     # Thresholds used by compute_valid().
     #
     #   id_w_floor        : A/m. 1e-3 A/m == 1 nA/um. Below this the
@@ -105,45 +130,57 @@ class MOSLUT:
             self.technology = str(data["technology"].item())
             self.model = str(data["model"].item())
 
+            self.corner = (
+                str(data["corner"].item())
+                if "corner" in data.files
+                else "unspecified"
+            )
+
             self.L = np.asarray(data["L"], dtype=float)
             self.VSB = np.asarray(data["VSB"], dtype=float)
             self.VDS = np.asarray(data["VDS"], dtype=float)
             self.VGS = np.asarray(data["VGS"], dtype=float)
 
-            self.ID = np.asarray(data["ID"], dtype=float)
-            self.GM = np.asarray(data["GM"], dtype=float)
-            self.GDS = np.asarray(data["GDS"], dtype=float)
-            self.GMB = np.asarray(data["GMB"], dtype=float)
+            # Axes stay float64 so grid comparisons are exact, but
+            # the bulk arrays keep whatever precision they were stored
+            # at. A float32 database is half the size on disk AND in
+            # memory, which is what makes a five-corner set practical;
+            # float32 still carries about seven significant digits,
+            # far beyond the compact model's own accuracy.
+            for quantity, attribute in self.BASE_QUANTITIES.items():
+                if attribute not in data.files:
+                    raise ValueError(
+                        f"{self.path.name} is missing the required "
+                        f"array '{attribute}' ({quantity})."
+                    )
 
-            self.VTH = np.asarray(data["VTH"], dtype=float)
-            self.VOV = np.asarray(data["VOV"], dtype=float)
-
-            self.CGG = np.asarray(data["CGG"], dtype=float)
-            self.CGD = np.asarray(data["CGD"], dtype=float)
-            self.CGS = np.asarray(data["CGS"], dtype=float)
-            self.CGB = np.asarray(data["CGB"], dtype=float)
-
-            self.CDG = np.asarray(data["CDG"], dtype=float)
-            self.CDD = np.asarray(data["CDD"], dtype=float)
-            self.CDS = np.asarray(data["CDS"], dtype=float)
-            self.CDB = np.asarray(data["CDB"], dtype=float)
-
-            self.CSG = np.asarray(data["CSG"], dtype=float)
-            self.CSD = np.asarray(data["CSD"], dtype=float)
-            self.CSS = np.asarray(data["CSS"], dtype=float)
-            self.CSB = np.asarray(data["CSB"], dtype=float)
-
-            self.CBG = np.asarray(data["CBG"], dtype=float)
-            self.CBD = np.asarray(data["CBD"], dtype=float)
-            self.CBS = np.asarray(data["CBS"], dtype=float)
-            self.CBB = np.asarray(data["CBB"], dtype=float)
-
-            self.QG = np.asarray(data["QG"], dtype=float)
-            self.QD = np.asarray(data["QD"], dtype=float)
-            self.QS = np.asarray(data["QS"], dtype=float)
-            self.QB = np.asarray(data["QB"], dtype=float)
+                setattr(self, attribute, np.asarray(data[attribute]))
 
             self.W = float(data["W"])
+
+            # Optional quantities, present only in extended databases.
+            self.present_optional = {}
+
+            for quantity, attribute in self.OPTIONAL_QUANTITIES.items():
+                if attribute in data.files:
+                    setattr(
+                        self,
+                        attribute,
+                        np.asarray(data[attribute]),
+                    )
+
+                    self.present_optional[quantity] = attribute
+
+        # Every primitive this database actually carries. Blocks and
+        # the gm/ID solver iterate this rather than BASE_QUANTITIES, so
+        # an extended database exposes its extra quantities everywhere
+        # a base one exposes its own.
+        self.primitives = {
+            **self.BASE_QUANTITIES,
+            **self.present_optional,
+        }
+
+        self.dtype = self.ID.dtype
 
         self._derived_cache = {}
         self._interpolators = {}
@@ -175,7 +212,7 @@ class MOSLUT:
 
         arrays = {
             name: getattr(self, attr)
-            for name, attr in self.BASE_QUANTITIES.items()
+            for name, attr in self.primitives.items()
         }
 
         for name, array in arrays.items():
@@ -233,17 +270,33 @@ class MOSLUT:
     @property
     def available_quantities(self):
         return tuple(
-            list(self.BASE_QUANTITIES)
+            list(self.primitives)
             + sorted(self.DERIVED_QUANTITIES)
+            + sorted(self.available_totals)
         )
+
+    @property
+    def available_totals(self):
+        """
+        Total-capacitance keys this database can offer.
+
+        Each needs both its intrinsic term and its overlap or junction
+        partner, so a v0 database offers none of them.
+        """
+
+        return {
+            name: parts
+            for name, parts in self.TOTAL_CAPACITANCES.items()
+            if all(part in self.primitives for part in parts)
+        }
 
     def get(self, quantity):
         quantity = quantity.lower()
 
-        if quantity in self.BASE_QUANTITIES:
+        if quantity in self.primitives:
             return getattr(
                 self,
-                self.BASE_QUANTITIES[quantity],
+                self.primitives[quantity],
             )
 
         if quantity in self._derived_cache:
@@ -253,7 +306,17 @@ class MOSLUT:
             divide="ignore",
             invalid="ignore",
         ):
-            if quantity == "gm_id":
+            if quantity in self.available_totals:
+                intrinsic, extra = self.available_totals[quantity]
+
+                # Off-diagonal intrinsic terms carry a negative sign by
+                # convention; the physical capacitance is the sum of
+                # the two magnitudes.
+                values = np.abs(self.get(intrinsic)) + np.abs(
+                    self.get(extra)
+                )
+
+            elif quantity == "gm_id":
                 values = self.GM / np.abs(self.ID)
 
             elif quantity == "gm_gds":
@@ -474,7 +537,7 @@ class MOSLUT:
         # Primitive quantities: interpolate directly from the LUT
         # --------------------------------------------------------------
 
-        if quantity in self.BASE_QUANTITIES:
+        if quantity in self.primitives:
 
             interpolator = self._get_interpolator(quantity)
 
@@ -527,6 +590,15 @@ class MOSLUT:
             VDS=VDS,
             VGS=VGS,
         )
+
+        if quantity in self.available_totals:
+            intrinsic, extra = self.available_totals[quantity]
+
+            return abs(
+                self.lookup(intrinsic, L=L, VSB=VSB, VDS=VDS, VGS=VGS)
+            ) + abs(
+                self.lookup(extra, L=L, VSB=VSB, VDS=VDS, VGS=VGS)
+            )
 
         if quantity == "id_w":
             return abs(ID) / self.W
@@ -834,7 +906,7 @@ class MOSLUT:
             "VGS": float(VGS),
         }
 
-        for quantity, attribute in self.BASE_QUANTITIES.items():
+        for quantity, attribute in self.primitives.items():
 
             array = getattr(
                 self,
@@ -975,7 +1047,7 @@ class MOSLUT:
             "VGS": 0.0,
             **{
                 quantity: 0.0
-                for quantity in self.BASE_QUANTITIES
+                for quantity in self.primitives
             },
         }
 
@@ -1088,7 +1160,7 @@ class MOSLUT:
         # This gives:
         #   op["cgd"], op["cgs"], op["vth"], op["vov"], ...
         #   op["qg"], op["qd"], ...
-        for quantity in self.BASE_QUANTITIES:
+        for quantity in self.primitives:
             result[quantity] = float(
                 accumulated[quantity]
             )

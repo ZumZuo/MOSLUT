@@ -16,9 +16,9 @@ VSB = 0.0
 transistor = "nfet"    # nfet or pfet
 
 if transistor == "nfet":
-    lut = MOSLUT.load(DATA_DIR / "gf180_nfet_3v3_v0.npz")
+    lut = MOSLUT.load(DATA_DIR / "gf180_nfet_3v3_typical.npz")
 elif transistor == "pfet":
-    lut = MOSLUT.load(DATA_DIR / "gf180_pfet_3v3_v0.npz")
+    lut = MOSLUT.load(DATA_DIR / "gf180_pfet_3v3_typical.npz")
 else:
     raise NameError("Requested transistor must be either nfet or pfet")
 

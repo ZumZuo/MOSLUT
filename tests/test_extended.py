@@ -1,0 +1,493 @@
+"""
+Extended databases: overlap and junction capacitance, binary RAW,
+float32 storage, and process corners.
+"""
+
+import struct
+
+import numpy as np
+import pytest
+
+from conftest import CGDO_PER_W, CJ_PER_W, W_CHAR, write_lut
+
+from moslut import MOSLUT
+from moslut.blocks import common_source
+from moslut.corners import CornerSet, print_worst_case, worst_case
+from moslut.design import cap
+from moslut.ngspice_raw import (
+    iter_raw_plots,
+    raw_format,
+    read_raw,
+)
+
+
+# ----------------------------------------------------------------------
+# Optional quantities
+# ----------------------------------------------------------------------
+
+def test_base_database_exposes_no_totals(lut):
+    assert lut.present_optional == {}
+    assert lut.available_totals == {}
+
+    for name in lut.TOTAL_CAPACITANCES:
+        assert name not in lut.available_quantities
+
+
+def test_extended_database_exposes_the_extras(extended_lut):
+    for quantity in (
+        "cgdo",
+        "cgso",
+        "capbd",
+        "capbs",
+        "qinv",
+        "isub",
+        "vdsat",
+        "vdseff",
+    ):
+        assert quantity in extended_lut.present_optional
+        assert quantity in extended_lut.available_quantities
+
+    assert set(extended_lut.available_totals) == set(
+        extended_lut.TOTAL_CAPACITANCES
+    )
+
+
+def test_total_capacitance_is_intrinsic_plus_overlap(extended_lut):
+    total = extended_lut.get("cgd_tot")
+
+    expected = np.abs(extended_lut.get("cgd")) + np.abs(
+        extended_lut.get("cgdo")
+    )
+
+    assert np.allclose(total, expected, rtol=1e-12)
+
+    # And it is strictly larger than the intrinsic part alone.
+    assert np.all(total > np.abs(extended_lut.get("cgd")))
+
+
+def test_total_capacitance_lookup_matches_the_array(extended_lut):
+    point = dict(
+        L=extended_lut.L[1],
+        VSB=extended_lut.VSB[1],
+        VDS=extended_lut.VDS[2],
+        VGS=extended_lut.VGS[20],
+    )
+
+    assert extended_lut.lookup("cdb_tot", **point) == pytest.approx(
+        abs(extended_lut.lookup("cdb", **point))
+        + abs(extended_lut.lookup("capbd", **point)),
+        rel=1e-12,
+    )
+
+
+def test_gmid_solve_carries_the_extra_quantities(extended_lut):
+    op = extended_lut.lookup_by_gmid(
+        12.0,
+        L=extended_lut.L[1],
+        VDS=extended_lut.VDS[2],
+    )
+
+    for quantity in ("cgdo", "capbd", "vdsat", "qinv"):
+        assert quantity in op
+        assert np.isfinite(op[quantity])
+
+
+# ----------------------------------------------------------------------
+# cap() and the Miller effect
+# ----------------------------------------------------------------------
+
+def test_cap_adds_the_overlap_partner(extended_lut):
+    sized = extended_lut.size(
+        ID=50e-6,
+        gm_id=12.0,
+        L=extended_lut.L[1],
+        VDS=extended_lut.VDS[2],
+    )
+
+    intrinsic = cap(sized, "cgd", intrinsic_only=True)
+    physical = cap(sized, "cgd")
+
+    assert physical > intrinsic
+
+    assert physical == pytest.approx(
+        intrinsic + abs(cap(sized, "cgdo", intrinsic_only=True)),
+        rel=1e-12,
+    )
+
+
+def test_cap_is_unchanged_without_a_partner(lut):
+    sized = lut.size(
+        ID=50e-6,
+        gm_id=12.0,
+        L=lut.L[1],
+        VDS=lut.VDS[2],
+    )
+
+    assert cap(sized, "cgd") == cap(sized, "cgd", intrinsic_only=True)
+
+
+def test_overlap_makes_miller_appear(kit, extended_kit):
+    """
+    The headline consequence: without the overlap term the intrinsic
+    gate-drain capacitance collapses in saturation and Miller
+    multiplication vanishes, badly understating input capacitance.
+    """
+
+    def stage(k):
+        return common_source(
+            k,
+            device="n",
+            load="current_source",
+            ID=50e-6,
+            gm_id=12.0,
+            L=k.nmos.L[1],
+            CL=1e-12,
+            gm_id_load=10.0,
+            L_load=k.pmos.L[1],
+            V_out_dc=1.65,
+        )
+
+    without = stage(kit)
+    with_overlap = stage(extended_kit)
+
+    assert with_overlap["C_in"] > 5.0 * without["C_in"]
+    assert with_overlap["C_out"] > without["C_out"]
+
+    # And the intrinsic-only run says so in its warnings.
+    assert any("optimistic" in w for w in without["warnings"])
+    assert not any("optimistic" in w for w in with_overlap["warnings"])
+
+    assert any(
+        "Miller effect is modelled" in a
+        for a in with_overlap["assumptions"]
+    )
+
+
+# ----------------------------------------------------------------------
+# Binary RAW reading
+# ----------------------------------------------------------------------
+
+def _write_binary_raw(path, plots):
+    """Write plots in ngspice binary RAW format."""
+
+    with open(path, "wb") as handle:
+        for title, names, table in plots:
+            n_points, n_variables = table.shape
+
+            header = [
+                f"Title: {title}",
+                "Date: Thu Jan  1 00:00:00 1970",
+                "Plotname: DC transfer characteristic",
+                "Flags: real",
+                f"No. Variables: {n_variables}",
+                f"No. Points: {n_points}",
+                "Variables:",
+            ]
+
+            for index, name in enumerate(names):
+                header.append(f"\t{index}\t{name}\tvoltage")
+
+            header.append("Binary:")
+
+            handle.write(
+                ("\n".join(header) + "\n").encode("latin-1")
+            )
+
+            handle.write(
+                table.astype("<f8").tobytes(order="C")
+            )
+
+
+def test_binary_raw_round_trip(tmp_path):
+    path = tmp_path / "probe.raw"
+
+    names = ["v-sweep", "@m.x1.m0[gm]", "v(d)"]
+
+    tables = [
+        np.arange(12, dtype=float).reshape(4, 3),
+        np.arange(12, 24, dtype=float).reshape(4, 3),
+    ]
+
+    _write_binary_raw(
+        path,
+        [("first", names, tables[0]), ("second", names, tables[1])],
+    )
+
+    assert raw_format(path) == "binary"
+
+    plots = read_raw(path)
+
+    assert len(plots) == 2
+    assert plots[0]["title"] == "first"
+    assert plots[1]["n_points"] == 4
+    assert plots[0]["n_variables"] == 3
+
+    for plot, table in zip(plots, tables):
+        for index, name in enumerate(names):
+            assert np.array_equal(
+                plot["vectors"][name],
+                table[:, index],
+            )
+
+
+def test_iter_raw_plots_is_lazy(tmp_path):
+    path = tmp_path / "lazy.raw"
+
+    names = ["a", "b"]
+    table = np.arange(8, dtype=float).reshape(4, 2)
+
+    _write_binary_raw(
+        path,
+        [(f"plot{i}", names, table + i) for i in range(5)],
+    )
+
+    stream = iter_raw_plots(path)
+
+    first = next(stream)
+
+    assert first["title"] == "plot0"
+
+    # The rest are still unread; consuming them yields the remainder.
+    assert [plot["title"] for plot in stream] == [
+        "plot1",
+        "plot2",
+        "plot3",
+        "plot4",
+    ]
+
+
+def test_truncated_binary_raw_is_reported(tmp_path):
+    path = tmp_path / "short.raw"
+
+    names = ["a", "b"]
+    table = np.arange(8, dtype=float).reshape(4, 2)
+
+    _write_binary_raw(path, [("only", names, table)])
+
+    data = path.read_bytes()
+    path.write_bytes(data[:-16])
+
+    with pytest.raises(ValueError, match="truncated"):
+        read_raw(path)
+
+
+def test_ascii_raw_still_reads(tmp_path):
+    path = tmp_path / "ascii.raw"
+
+    lines = [
+        "Title: ascii probe",
+        "Plotname: DC transfer characteristic",
+        "Flags: real",
+        "No. Variables: 2",
+        "No. Points: 3",
+        "Variables:",
+        "\t0\tv-sweep\tvoltage",
+        "\t1\tgm\tadmittance",
+        "Values:",
+    ]
+
+    for point in range(3):
+        lines.append(f"{point}\t{point * 1.0:.6e}")
+        lines.append(f"\t{point * 2.0:.6e}")
+
+    path.write_text("\n".join(lines) + "\n")
+
+    assert raw_format(path) == "ascii"
+
+    plots = read_raw(path)
+
+    assert np.allclose(plots[0]["vectors"]["v-sweep"], [0.0, 1.0, 2.0])
+    assert np.allclose(plots[0]["vectors"]["gm"], [0.0, 2.0, 4.0])
+
+
+# ----------------------------------------------------------------------
+# float32 storage
+# ----------------------------------------------------------------------
+
+def test_float32_database_halves_memory_and_still_solves(tmp_path):
+    wide = write_lut(tmp_path / "f64.npz", extended=True)
+    narrow = write_lut(
+        tmp_path / "f32.npz",
+        extended=True,
+        dtype="float32",
+    )
+
+    a = MOSLUT.load(wide)
+    b = MOSLUT.load(narrow)
+
+    assert a.dtype == np.dtype("float64")
+    assert b.dtype == np.dtype("float32")
+
+    assert b.ID.nbytes * 2 == a.ID.nbytes
+
+    # Axes stay exact so grid comparisons still hit.
+    assert b.L.dtype == np.dtype("float64")
+    assert b._axis_weights(b.VDS, b.VDS[2], "VDS") == [(2, 1.0)]
+
+    op_a = a.lookup_by_gmid(12.0, L=a.L[1], VDS=a.VDS[2])
+    op_b = b.lookup_by_gmid(12.0, L=b.L[1], VDS=b.VDS[2])
+
+    assert op_b["id_w"] == pytest.approx(op_a["id_w"], rel=1e-5)
+    assert op_b["gm_gds"] == pytest.approx(op_a["gm_gds"], rel=1e-5)
+
+
+# ----------------------------------------------------------------------
+# Corners
+# ----------------------------------------------------------------------
+
+@pytest.fixture
+def corner_dir(tmp_path):
+    """Three corners differing by a threshold shift."""
+
+    import conftest
+
+    original = conftest.VTH0
+
+    try:
+        for corner, vth in (
+            ("typical", 0.65),
+            ("ff", 0.55),
+            ("ss", 0.75),
+        ):
+            conftest.VTH0 = vth
+
+            for device, model in (
+                ("nfet", "synthetic_nfet"),
+                ("pfet", "synthetic_pfet"),
+            ):
+                write_lut(
+                    tmp_path / f"gf180_{device}_3v3_{corner}.npz",
+                    device_type=device,
+                    model=model,
+                    extended=True,
+                    corner=corner,
+                )
+    finally:
+        conftest.VTH0 = original
+
+    return tmp_path
+
+
+def test_corner_set_loads_and_selects(corner_dir):
+    corners = CornerSet.load(corner_dir, VDD=3.3)
+
+    assert set(corners) == {"typical", "ff", "ss"}
+    assert corners.nominal == "typical"
+    assert corners.nominal_kit is corners["typical"]
+
+    # Aliases resolve to the nominal section name.
+    assert corners["tt"] is corners["typical"]
+
+    assert corners["ff"].corner == "ff"
+    assert corners["ff"].nmos.corner == "ff"
+
+    with pytest.raises(KeyError, match="not loaded"):
+        corners["nonsense"]
+
+
+def test_corner_set_skips_absent_corners(corner_dir):
+    corners = CornerSet.load(
+        corner_dir,
+        VDD=3.3,
+        corners=("typical", "ff", "ss", "fs", "sf"),
+    )
+
+    assert set(corners) == {"typical", "ff", "ss"}
+    assert set(corners.missing) == {"fs", "sf"}
+
+    with pytest.raises(ValueError, match="Missing corner databases"):
+        CornerSet.load(corner_dir, VDD=3.3, require_all=True)
+
+
+def test_worst_case_reports_the_envelope(corner_dir):
+    corners = CornerSet.load(corner_dir, VDD=3.3)
+
+    summary = worst_case(
+        lambda kit: common_source(
+            kit,
+            device="n",
+            load="current_source",
+            ID=50e-6,
+            gm_id=12.0,
+            L=kit.nmos.L[1],
+            CL=1e-12,
+            gm_id_load=10.0,
+            L_load=kit.pmos.L[1],
+            V_out_dc=1.65,
+        ),
+        corners,
+    )
+
+    assert summary["n_evaluated"] == 3
+    assert summary["failures"] == {}
+    assert summary["nominal_corner"] == "typical"
+
+    entry = summary["envelope"]["VGS"]
+
+    # A lower threshold needs a lower gate voltage for the same gm/ID.
+    assert entry["min_corner"] == "ff"
+    assert entry["max_corner"] == "ss"
+    assert entry["min"] < entry["nominal"] < entry["max"]
+    assert entry["spread"] > 0.0
+
+    # gm/ID is a design input, so V* cannot move across corners.
+    assert summary["envelope"]["Gm"]["spread"] == pytest.approx(
+        0.0,
+        abs=1e-12,
+    )
+
+
+def test_worst_case_records_a_corner_that_cannot_be_sized(corner_dir):
+    corners = CornerSet.load(corner_dir, VDD=3.3)
+
+    def evaluate(kit):
+        # Unreachable at every corner except through the nominal one.
+        target = 12.0 if kit.corner == "typical" else 1e4
+
+        return common_source(
+            kit,
+            device="n",
+            load="current_source",
+            ID=50e-6,
+            gm_id=target,
+            L=kit.nmos.L[1],
+            CL=1e-12,
+            gm_id_load=10.0,
+            L_load=kit.pmos.L[1],
+            V_out_dc=1.65,
+        )
+
+    summary = worst_case(evaluate, corners)
+
+    assert summary["n_evaluated"] == 1
+    assert set(summary["failures"]) == {"ff", "ss"}
+
+    with pytest.raises(ValueError):
+        worst_case(evaluate, corners, on_error="raise")
+
+
+def test_print_worst_case_runs(corner_dir, capsys):
+    corners = CornerSet.load(corner_dir, VDD=3.3)
+
+    summary = worst_case(
+        lambda kit: common_source(
+            kit,
+            device="n",
+            load="current_source",
+            ID=50e-6,
+            gm_id=12.0,
+            L=kit.nmos.L[1],
+            CL=1e-12,
+            gm_id_load=10.0,
+            L_load=kit.pmos.L[1],
+            V_out_dc=1.65,
+        ),
+        corners,
+    )
+
+    print_worst_case(summary, keys=["Av", "GBW", "VGS"])
+
+    output = capsys.readouterr().out
+
+    assert "across 3 corners" in output
+    assert "Av" in output and "GBW" in output

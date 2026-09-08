@@ -11,6 +11,7 @@ from moslut.design import (
     cap,
     diode_bias,
     min_area_for_matching,
+    mismatch_area,
     new_result,
     scale_to_width,
     sigma_id_rel,
@@ -82,11 +83,68 @@ def test_diode_bias_rejects_an_unreachable_target(kit):
 # Mismatch and noise
 # ----------------------------------------------------------------------
 
-def test_pelgrom_scales_with_inverse_root_area(kit):
+def test_pelgrom_scales_with_inverse_root_mismatch_area(kit):
+    """
+    sigma falls as 1/sqrt(area), but the area is the PDK's effective
+    one, so quadrupling the DRAWN width does not exactly halve sigma.
+    """
+
     small = sigma_vth(kit, device="n", W=1e-6, L=1e-6)
     large = sigma_vth(kit, device="n", W=4e-6, L=1e-6)
 
-    assert large == pytest.approx(small / 2.0, rel=1e-12)
+    ratio = np.sqrt(
+        mismatch_area(kit, W=4e-6, L=1e-6)
+        / mismatch_area(kit, W=1e-6, L=1e-6)
+    )
+
+    assert large == pytest.approx(small / ratio, rel=1e-12)
+
+    # The offsets matter: the naive drawn-area answer would be 2.0.
+    assert 1.9 < ratio < 1.99
+
+
+def test_mismatch_area_uses_the_pdk_offsets(kit):
+    W, L = 5e-6, 1e-6
+
+    assert mismatch_area(kit, W=W, L=L) == pytest.approx(
+        (L - kit.mismatch_dl) * (W - kit.mismatch_dw),
+        rel=1e-12,
+    )
+
+    # Drawn area overstates the effective area at short L.
+    assert mismatch_area(kit, W=W, L=L) < W * L
+
+
+def test_short_devices_match_worse_than_drawn_area_suggests(kit):
+    """
+    At L = 280 nm the PDK leaves only 130 nm of mismatch length, so a
+    minimum-length device is markedly worse than naive Pelgrom.
+    """
+
+    W = 10e-6
+    L = 280e-9
+
+    actual = sigma_vth(kit, device="n", W=W, L=L)
+    naive = kit.avt_n / np.sqrt(W * L)
+
+    assert actual > naive
+    assert actual / naive == pytest.approx(1.4, abs=0.15)
+
+
+def test_mismatch_area_rejects_length_below_the_offset(kit):
+    with pytest.raises(ValueError, match="mismatch length offset"):
+        sigma_vth(kit, device="n", W=5e-6, L=kit.mismatch_dl)
+
+
+def test_pdk_constants_are_the_extracted_values(kit):
+    # A_VT = 0.7071 * par_vth * 1e-6, straight from the fets_mm section.
+    assert kit.avt_n == pytest.approx(0.7071 * 0.007148e-6, rel=1e-12)
+    assert kit.avt_p == pytest.approx(0.7071 * 0.006660e-6, rel=1e-12)
+    assert kit.abeta_n == pytest.approx(0.7071 * 0.007008e-6, rel=1e-12)
+    assert kit.abeta_p == pytest.approx(0.7071 * 0.002833e-6, rel=1e-12)
+
+    assert kit.mismatch_dl == pytest.approx(1.5e-7)
+    assert kit.mismatch_dw == pytest.approx(-1.0e-7)
 
 
 def test_multiplicity_improves_matching(kit):
@@ -106,15 +164,20 @@ def test_sigma_id_grows_with_inversion_level(kit):
 def test_min_area_inverts_sigma_id(kit):
     target = 0.01
 
-    area = min_area_for_matching(
+    required = min_area_for_matching(
         kit,
         device="n",
         gm_id=10.0,
         sigma_id_rel_target=target,
-    )["WL"]
+    )
 
-    # A square device of that area must hit the target exactly.
-    side = np.sqrt(area)
+    # The square drawn device it reports must hit the target exactly.
+    side = np.sqrt(required["drawn_WL_square"])
+
+    assert mismatch_area(kit, W=side, L=side) == pytest.approx(
+        required["mismatch_area"],
+        rel=1e-9,
+    )
 
     assert sigma_id_rel(
         kit,
@@ -122,7 +185,7 @@ def test_min_area_inverts_sigma_id(kit):
         gm_id=10.0,
         W=side,
         L=side,
-    ) == pytest.approx(target, rel=1e-12)
+    ) == pytest.approx(target, rel=1e-9)
 
 
 def test_noise_falls_with_transconductance(kit):

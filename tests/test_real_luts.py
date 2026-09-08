@@ -80,7 +80,7 @@ def test_capacitance_rows_conserve_charge(device):
 def test_axes_match_the_characterization_deck(device):
     lut = MOSLUT.load(REAL_LUTS[device])
 
-    assert lut.L.shape == (25,)
+    assert lut.L.shape == (30,)
     assert lut.VSB.shape == (7,)
     assert lut.VDS.shape == (33,)
     assert lut.VGS.shape == (331,)
@@ -88,10 +88,10 @@ def test_axes_match_the_characterization_deck(device):
     assert lut.W == pytest.approx(2.8e-6)
     assert lut.technology == "gf180mcu"
 
-    # A geometric ladder at 1.1x per step.
+    # A geometric ladder at 1.08x per step.
     ratios = lut.L[1:] / lut.L[:-1]
 
-    assert np.allclose(ratios, 1.1)
+    assert np.allclose(ratios, 1.08)
 
 
 # ----------------------------------------------------------------------
@@ -102,7 +102,7 @@ def test_axes_match_the_characterization_deck(device):
 def test_gmid_decreases_monotonically_with_gate_voltage(device):
     lut = MOSLUT.load(REAL_LUTS[device])
 
-    curve = lut.get("gm_id")[12, 0, 11, :]
+    curve = lut.get("gm_id")[14, 0, 11, :]
 
     finite = curve[np.isfinite(curve)]
 
@@ -154,6 +154,23 @@ def test_pmos_must_be_wider_for_the_same_current(real_kit):
     ) == pytest.approx(4.236, rel=0.01)
 
 
+@pytest.mark.parametrize("device", ["nfet", "pfet"])
+def test_extended_database_carries_overlap_and_junction_terms(device):
+    lut = MOSLUT.load(REAL_LUTS[device])
+
+    for quantity in ("cgdo", "cgso", "capbd", "capbs", "vdsat"):
+        assert quantity in lut.present_optional
+
+    # In saturation the intrinsic gate-drain term is numerically zero
+    # while the overlap term is not, so the physical Cgd is
+    # overwhelmingly overlap. Omitting it removes Miller entirely.
+    op = lut.lookup_by_gmid(15.0, L=1e-6, VDS=1.5)
+
+    assert abs(op["cgd"]) < 1e-17
+    assert op["cgdo"] > 1e-16
+    assert op["cgdo"] > 100.0 * abs(op["cgd"])
+
+
 def test_reference_ota_matches_its_measured_operating_point(real_kit):
     """
     The worked example in examples/ota_5t.py, pinned so a change in
@@ -174,20 +191,25 @@ def test_reference_ota_matches_its_measured_operating_point(real_kit):
         V_tail=0.30,
     )
 
+    # Measured against the extended (overlap- and junction-aware)
+    # database. C_out and therefore GBW, SR and PM_est all sit a
+    # little below the intrinsic-only figures, which is the point:
+    # those were optimistic.
     expected = {
-        "V_drop_load": 0.9402,
-        "V_out_dc": 2.3598,
-        "V_bias_tail": 0.8177,
+        "V_drop_load": 0.940225,
+        "V_out_dc": 2.35978,
+        "V_bias_tail": 0.817656,
         "Gm": 150.0e-6,
-        "Rout": 1.6027e6,
-        "Av": 240.40,
-        "GBW": 11.856e6,
-        "SR": 9.9325e6,
-        "PM_est": 86.66,
+        "Rout": 1.60394e6,
+        "Av": 240.591,
+        "GBW": 11.6892e6,
+        "SR": 9.79269e6,
+        "PM_est": 85.8524,
         "power": 66.0e-6,
-        "W_in": 15.03e-6,
-        "W_load": 19.84e-6,
-        "W_tail": 20.29e-6,
+        "W_in": 15.0422e-6,
+        "W_load": 19.8511e-6,
+        "W_tail": 20.3036e-6,
+        "C_out": 2.04234e-12,
     }
 
     for key, value in expected.items():

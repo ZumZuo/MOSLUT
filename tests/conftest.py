@@ -35,6 +35,13 @@ COX_AREA = 4.5e-3  # F/m^2
 
 W_CHAR = 2.0e-6  # deliberately not the real 2.8 um
 
+# Overlap and junction capacitance per unit width, in F/m. Chosen near
+# the measured GF180 values (cgdo about 0.19 fF/um, capbd about
+# 0.6 fF/um) so tests exercise realistic ratios.
+CGDO_PER_W = 1.9e-10
+CGSO_PER_W = 2.0e-10
+CJ_PER_W = 6.0e-10
+
 # gm/ID ceiling implied by the law, ~29.75 1/V.
 GMID_CEILING = 1.0 / (N_SLOPE * PHI_T)
 
@@ -133,7 +140,7 @@ def _body_factor(VSB):
 # LUT construction
 # ----------------------------------------------------------------------
 
-def build_arrays(*, L, VSB, VDS, VGS, W=W_CHAR):
+def build_arrays(*, L, VSB, VDS, VGS, W=W_CHAR, extended=False):
     """
     Every quantity MOSLUT expects, on the (L, VSB, VDS, VGS) grid.
     """
@@ -209,14 +216,27 @@ def build_arrays(*, L, VSB, VDS, VGS, W=W_CHAR):
     inv = q / (1.0 + q)
     dep = 1.0 - inv
 
+    # In saturation the channel pinches off from the drain and the
+    # INTRINSIC gate-drain capacitance collapses toward zero -- BSIM
+    # reports about 1e-19 F for the real device. Reproducing that
+    # matters: it is exactly why the overlap term dominates Cgd in
+    # saturation, and why omitting the overlap kills the Miller
+    # effect. Without this factor the fixture would understate the
+    # error the real data shows.
+    triode = np.clip(
+        1.0 - grid_vds / np.maximum(vov, 1e-9),
+        0.0,
+        1.0,
+    )
+
     off_diagonal = {
         "g": {
-            "d": 0.05 * c_total * inv,
+            "d": 0.05 * c_total * inv * triode,
             "s": 0.60 * c_total * inv,
             "b": 0.30 * c_total * dep,
         },
         "d": {
-            "g": 0.20 * c_total * inv,
+            "g": 0.20 * c_total * inv * triode,
             "s": 0.15 * c_total * inv,
             "b": 0.08 * c_total * dep,
         },
@@ -259,6 +279,30 @@ def build_arrays(*, L, VSB, VDS, VGS, W=W_CHAR):
     arrays["QS"] = qs
     arrays["QB"] = qb
 
+    if extended:
+        # Overlap and junction capacitance, the terms BSIM reports
+        # separately from the intrinsic charge matrix. Overlap is
+        # width-proportional and weakly bias dependent; junction
+        # capacitance falls with reverse bias.
+        arrays["CGDO"] = CGDO_PER_W * W * (0.7 + 0.3 * inv)
+        arrays["CGSO"] = CGSO_PER_W * W * (0.7 + 0.3 * inv)
+
+        arrays["CAPBD"] = (
+            CJ_PER_W * W / np.sqrt(1.0 + (grid_vds + grid_vsb) / 0.8)
+        )
+        arrays["CAPBS"] = (
+            CJ_PER_W * W / np.sqrt(1.0 + grid_vsb / 0.8)
+        )
+
+        arrays["QINV"] = c_total * vov
+        arrays["VDSAT"] = vov + 2.0 * PHI_T
+        arrays["VDSEFF"] = np.minimum(grid_vds, arrays["VDSAT"])
+
+        # Impact ionization: negligible until VDS is well past vdsat.
+        arrays["ISUB"] = current * 1e-4 * np.exp(
+            -8.0 / np.maximum(grid_vds - arrays["VDSAT"], 1e-3)
+        )
+
     return arrays
 
 
@@ -273,6 +317,9 @@ def write_lut(
     n_vsb=3,
     n_vds=5,
     n_vgs=41,
+    extended=False,
+    dtype="float64",
+    corner="typical",
 ):
     """Write a synthetic LUT .npz and return its path."""
 
@@ -287,13 +334,20 @@ def write_lut(
         VDS=VDS,
         VGS=VGS,
         W=W,
+        extended=extended,
     )
+
+    arrays = {
+        name: values.astype(dtype)
+        for name, values in arrays.items()
+    }
 
     np.savez_compressed(
         path,
         device_type=device_type,
         technology=technology,
         model=model,
+        corner=corner,
         L=L,
         VSB=VSB,
         VDS=VDS,
@@ -334,6 +388,50 @@ def lut(synthetic_nfet_path):
     return MOSLUT.load(synthetic_nfet_path)
 
 
+@pytest.fixture(scope="session")
+def extended_nfet_path(tmp_path_factory):
+    """A synthetic LUT that also carries overlap and junction terms."""
+
+    directory = tmp_path_factory.mktemp("moslut_ext")
+
+    return write_lut(
+        directory / "synthetic_nfet_extended.npz",
+        extended=True,
+    )
+
+
+@pytest.fixture(scope="session")
+def extended_pfet_path(tmp_path_factory):
+    directory = tmp_path_factory.mktemp("moslut_ext")
+
+    return write_lut(
+        directory / "synthetic_pfet_extended.npz",
+        device_type="pfet",
+        model="synthetic_pfet",
+        extended=True,
+    )
+
+
+@pytest.fixture
+def extended_lut(extended_nfet_path):
+    from moslut import MOSLUT
+
+    return MOSLUT.load(extended_nfet_path)
+
+
+@pytest.fixture
+def extended_kit(extended_nfet_path, extended_pfet_path):
+    from moslut import MOSLUT
+    from moslut.design import DesignKit
+
+    return DesignKit(
+        nmos=MOSLUT.load(extended_nfet_path),
+        pmos=MOSLUT.load(extended_pfet_path),
+        VDD=3.3,
+        name="synthetic extended",
+    )
+
+
 @pytest.fixture
 def kit(synthetic_nfet_path, synthetic_pfet_path):
     from moslut import MOSLUT
@@ -354,8 +452,8 @@ def kit(synthetic_nfet_path, synthetic_pfet_path):
 DATA_DIR = Path(__file__).resolve().parents[1] / "data"
 
 REAL_LUTS = {
-    "nfet": DATA_DIR / "gf180_nfet_3v3_v0.npz",
-    "pfet": DATA_DIR / "gf180_pfet_3v3_v0.npz",
+    "nfet": DATA_DIR / "gf180_nfet_3v3_typical.npz",
+    "pfet": DATA_DIR / "gf180_pfet_3v3_typical.npz",
 }
 
 
