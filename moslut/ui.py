@@ -330,6 +330,7 @@ _SI_UNITS = {
     "W": "m", "W_eff": "m", "W_in": "m", "W_out": "m", "W_load": "m",
     "W_tail": "m", "W_cas": "m", "W_unit": "m", "W_in_eff": "m",
     "W_out_eff": "m", "W_char": "m", "W_char_eff": "m",
+    "W_offset": "m",
     "L": "m", "L_in": "m", "L_load": "m", "L_tail": "m", "L_cas": "m",
     "ID": "A", "ID_in": "A", "ID_out": "A", "ID_tail": "A",
     "ID_branch": "A", "ID_out_ideal": "A", "id": "A", "isub": "A",
@@ -369,8 +370,33 @@ _RATIO_KEYS = {
     "mirror_error", "sigma_id_rel", "spread_rel", "body_effect_loss",
 }
 
+# Normalized quantities. These are stored per metre, which is never how
+# a designer reads them, so each carries its own scale and label.
+#
+# 1 A/m is exactly 1 uA/um, which is why id_w scales by one.
+_NORMALIZED = {
+    "id_w": (1.0, "uA/um"),
+    # 1 S/m is exactly 1 uS/um, the same identity as A/m == uA/um.
+    "gm_w": (1.0, "uS/um"),
+    "gds_w": (1.0, "uS/um"),
+    "cgg_w": (1e9, "fF/um"),
+    "gm_id": (1.0, "1/V"),
+    "gds_id": (1.0, "1/V"),
+    "gm_gds": (1.0, ""),
+    "gmb_gm": (1.0, ""),
+    "vstar": (1.0, "V"),
+}
 
-def _engineering(value, unit):
+# Widths deserve more digits: drawn and effective differ by tens of
+# nanometres on a device tens of microns wide, and rounding them to
+# four figures makes the distinction invisible.
+_WIDE_PRECISION = {
+    "W", "W_eff", "W_char", "W_char_eff", "W_in", "W_out", "W_unit",
+    "W_load", "W_tail", "W_cas", "W_in_eff", "W_out_eff", "W_offset",
+}
+
+
+def _engineering(value, unit, digits=4):
     """Format a number with an SI prefix."""
 
     if value is None:
@@ -388,16 +414,16 @@ def _engineering(value, unit):
     prefixes = [
         (1e12, "T"), (1e9, "G"), (1e6, "M"), (1e3, "k"),
         (1.0, ""), (1e-3, "m"), (1e-6, "u"), (1e-9, "n"),
-        (1e-12, "p"), (1e-15, "f"), (1e-18, "a"),
+        (1e-12, "p"), (1e-15, "f"), (1e-18, "a"), (1e-21, "z"),
     ]
 
     magnitude = abs(value)
 
     for scale, prefix in prefixes:
         if magnitude >= scale:
-            return f"{value / scale:.4g} {prefix}{unit}".strip()
+            return f"{value / scale:.{digits}g} {prefix}{unit}".strip()
 
-    return f"{value:.4g} {unit}".strip()
+    return f"{value:.{digits}g} {unit}".strip()
 
 
 def format_value(key, value):
@@ -425,6 +451,11 @@ def format_value(key, value):
     if base in _VOLT_KEYS:
         return f"{value:.4f} V"
 
+    if base in _NORMALIZED:
+        scale, label = _NORMALIZED[base]
+
+        return f"{value * scale:.5g} {label}".strip()
+
     if base in _RATIO_KEYS:
         return f"{value * 100:.3f} %"
 
@@ -444,7 +475,11 @@ def format_value(key, value):
         return f"{value * 1e12:.3f} um2"
 
     if unit:
-        return _engineering(value, unit)
+        return _engineering(
+            value,
+            unit,
+            digits=6 if base in _WIDE_PRECISION else 4,
+        )
 
     return f"{value:.5g}"
 
@@ -621,6 +656,7 @@ class Api:
         headline = {
             "W (drawn)": sized["W"],
             "W_eff": sized["W_eff"],
+            "W_offset": sized["W"] - sized["W_eff"],
             "L": sized["L"],
             "ID": sized["ID"],
             "VGS": sized["VGS"],
@@ -725,10 +761,10 @@ class Api:
 
         summary = tabulate(
             {
-                "W_nfet (drawn)": matched["nfet"]["W"],
-                "W_pfet (drawn)": matched["pfet"]["W"],
+                "W (nfet, drawn)": matched["nfet"]["W"],
+                "W (pfet, drawn)": matched["pfet"]["W"],
                 "W ratio (effective)": matched["W_ratio_eff"],
-                "shared gm": matched["gm"],
+                "gm (shared)": matched["gm"],
                 "gain ratio (P/N)": matched["gain_ratio"],
                 "fT ratio (P/N)": matched["ft_ratio"],
             }

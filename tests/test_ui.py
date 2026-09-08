@@ -94,11 +94,50 @@ def test_format_value_uses_engineering_units():
     assert format_value("mirror_error", 0.0612) == "6.120 %"
 
 
+def test_normalized_quantities_get_readable_units():
+    """
+    Per-metre quantities are never read that way. 1 A/m is exactly
+    1 uA/um and 1 S/m is exactly 1 uS/um, so those two scale by one.
+    """
+
+    assert format_value("id_w", 0.67258) == "0.67258 uA/um"
+    assert format_value("gm_w", 10.089) == "10.089 uS/um"
+    assert format_value("gds_w", 0.028401) == "0.028401 uS/um"
+    assert format_value("cgg_w", 2.2035e-9) == "2.2035 fF/um"
+    assert format_value("gds_id", 0.042227) == "0.042227 1/V"
+    assert format_value("gm_gds", 355.22) == "355.22"
+
+
+def test_widths_keep_enough_digits_to_separate_drawn_from_effective():
+    """
+    The two differ by tens of nanometres on a device tens of microns
+    wide; four significant figures would hide that entirely.
+    """
+
+    drawn = format_value("W", 1.48687e-4)
+    effective = format_value("W_eff", 1.48667e-4)
+
+    assert drawn == "148.687 um"
+    assert effective == "148.667 um"
+    assert drawn != effective
+
+    assert format_value("W_offset", 2e-8) == "20 nm"
+
+
+def test_very_small_capacitances_still_get_a_prefix():
+    # The intrinsic Cgd in saturation lands below femtofarads.
+    assert format_value("cgd", -1.508e-19) == "-150.8 zF"
+
+
 def test_format_value_handles_labelled_keys():
     """Headline tables use keys like 'W (drawn)'."""
 
-    assert format_value("W (drawn)", 1.4869e-4) == "148.7 um"
+    assert format_value("W (drawn)", 1.48687e-4) == "148.687 um"
     assert format_value("cgg (sized)", 3.3e-13) == "330 fF"
+
+    # The comparison summary labels this way so the unit still resolves.
+    assert format_value("W (nfet, drawn)", 2.3161e-5) == "23.161 um"
+    assert format_value("gm (shared)", 5e-4) == "500 uS"
 
 
 def test_format_value_survives_awkward_input():
@@ -220,11 +259,15 @@ def test_size_reports_both_widths_and_physical_caps(api):
         }
     )
 
-    headline = {row["key"] for row in result["headline"]}
+    headline = {row["key"]: row["value"] for row in result["headline"]}
 
     assert "W (drawn)" in headline
     assert "W_eff" in headline
     assert "cgd (sized)" in headline
+
+    # The drawn-to-effective offset is stated outright rather than
+    # left to be spotted in the last digits.
+    assert headline["W_offset"].endswith("nm")
 
     # Formatted, not raw floats.
     for row in result["headline"]:
@@ -270,8 +313,13 @@ def test_compare_returns_both_devices_and_a_ratio(api):
     for row in result["rows"]:
         assert {"key", "nfet", "pfet", "ratio"} <= set(row)
 
-    summary = {row["key"] for row in result["summary"]}
+    summary = {row["key"]: row["value"] for row in result["summary"]}
+
     assert "W ratio (effective)" in summary
+
+    # Labelled so the unit lookup still finds the base name.
+    assert summary["W (nfet, drawn)"].endswith("um")
+    assert summary["gm (shared)"].endswith("S")
 
 
 def test_matching_returns_a_trade_table(api):

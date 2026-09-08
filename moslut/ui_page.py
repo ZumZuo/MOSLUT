@@ -676,7 +676,15 @@ async function runCorners() {
     const r = await api("corners", {block: name, values: readForm("corner-form")});
 
     let html = `<p class="muted">${r.topology} across
-      ${r.corners.join(", ")} (nominal ${r.nominal})</p>` +
+      ${r.corners.join(", ")} (nominal ${r.nominal})</p>`;
+
+    if (r.corners.length < 2) {
+      html += `<div class="note">Only one corner database is present, so
+        every spread below is zero by construction. Build the others with
+        <b>scripts/run_corners.sh</b> to get a real envelope.</div>`;
+    }
+
+    html +=
       `<table><tr><th>metric</th><th>min</th><th>at</th><th>nominal</th>
        <th>max</th><th>at</th><th>spread</th></tr>` +
       r.rows.map(x =>
@@ -717,7 +725,7 @@ async function boot() {
     `<b>${n.technology}</b> at ${STATE.VDD} V &middot; ` +
     `${n.model} / ${p.model} &middot; ` +
     `L ${(n.axes.L.min * 1e6).toFixed(3)}&ndash;${(n.axes.L.max * 1e6).toFixed(3)} um ` +
-    `(${n.axes.L.count}) &middot; VDS ${n.axes.VDS.min}&ndash;${n.axes.VDS.max} V &middot; ` +
+    `(${n.axes.L.count}) &middot; VDS ${n.axes.VDS.min.toFixed(2)}&ndash;${n.axes.VDS.max.toFixed(2)} V &middot; ` +
     `corners: <b>${STATE.corners.join(", ")}</b> &middot; ${n.dtype}` +
     (n.extended ? " &middot; <b>overlap and junction capacitance included</b>" : "");
 
