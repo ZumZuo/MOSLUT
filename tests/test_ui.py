@@ -454,3 +454,125 @@ def test_unknown_path_is_404(server):
         assert False, "should have raised"
     except urllib.error.HTTPError as error:
         assert error.code == 404
+
+
+# ----------------------------------------------------------------------
+# Width annotation
+# ----------------------------------------------------------------------
+
+def test_tabulate_annotates_without_breaking_the_unit_lookup():
+    rows = tabulate(
+        {"id": 1.87e-6},
+        annotate={"id": "  (at W = 2.800 um)"},
+    )
+
+    assert rows[0]["key"] == "id  (at W = 2.800 um)"
+
+    # The value still formats from the base key, not the annotated one.
+    assert rows[0]["value"] == "1.87 uA"
+
+
+def test_size_marks_only_the_unscaled_entries(api):
+    """
+    A size() result mixes two widths. ID, gm, gds and ro belong to the
+    sized device; the lower-case id, gmb and the capacitances are still
+    at the characterization width, and reading one for the other is a
+    real mistake.
+    """
+
+    lut = api.session.lut("nfet")
+
+    result = api.size(
+        {
+            "device": "nfet",
+            "ID": 100.0,
+            "gm_id": 12.0,
+            "L": lut.L[1] * 1e6,
+            "VDS": lut.VDS[2],
+        }
+    )
+
+    marked = {
+        row["key"].split("  (")[0]
+        for row in result["rows"]
+        if "  (at W" in row["key"]
+    }
+
+    # Scaled to the sized device, so never marked.
+    assert not ({"ID", "gm", "gds", "ro", "W", "W_eff"} & marked)
+
+    # Inherited at the characterization width, so always marked.
+    assert {"id", "gmb", "cgg", "cgd", "qg"} <= marked
+
+    # Ratios and densities are width-independent either way.
+    assert not ({"gm_id", "id_w", "gm_gds", "vstar"} & marked)
+
+
+def test_size_note_explains_the_two_currents(api):
+    lut = api.session.lut("nfet")
+
+    result = api.size(
+        {
+            "device": "nfet",
+            "ID": 100.0,
+            "gm_id": 12.0,
+            "L": lut.L[1] * 1e6,
+            "VDS": lut.VDS[2],
+        }
+    )
+
+    note = result["note"]
+
+    assert "does not equal ID" in note
+    assert f"{lut.W * 1e6:.3f} um" in note
+
+
+def test_the_two_currents_really_do_differ_by_the_width_ratio(api):
+    lut = api.session.lut("nfet")
+
+    result = api.size(
+        {
+            "device": "nfet",
+            "ID": 100.0,
+            "gm_id": 12.0,
+            "L": lut.L[1] * 1e6,
+            "VDS": lut.VDS[2],
+        }
+    )
+
+    values = {}
+
+    for row in result["rows"]:
+        if row["raw"] is not None:
+            values[row["key"].split("  (")[0]] = row["raw"]
+
+    sized = {
+        row["key"]: row["raw"] for row in result["headline"]
+    }
+
+    assert values["ID"] / values["id"] == pytest.approx(
+        sized["W_eff"] / lut.W_eff,
+        rel=1e-9,
+    )
+
+
+def test_operating_point_states_which_width_it_is_at(api):
+    lut = api.session.lut("nfet")
+
+    result = api.operating_point(
+        {
+            "device": "nfet",
+            "mode": "gm_id",
+            "gm_id": 12.0,
+            "L": lut.L[1] * 1e6,
+            "VDS": lut.VDS[2],
+        }
+    )
+
+    note = result["note"]
+
+    assert f"{lut.W * 1e6:.3f} um" in note
+    assert "width-independent" in note
+
+    # One note for the whole table, since nothing here is scaled.
+    assert not any("  (at W" in row["key"] for row in result["rows"])

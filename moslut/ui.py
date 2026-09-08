@@ -484,8 +484,19 @@ def format_value(key, value):
     return f"{value:.5g}"
 
 
-def tabulate(mapping, skip=()):
-    """Turn a result dict into ordered rows for the page."""
+def tabulate(mapping, skip=(), annotate=None):
+    """
+    Turn a result dict into ordered rows for the page.
+
+    `annotate` maps a key to a suffix shown after its name. It exists
+    because a size() result mixes two widths: ID, gm, gds and ro are
+    scaled to the sized device, while the lower-case "id", gmb and
+    every capacitance are still at the characterization width. Reading
+    "ID = 100 uA" next to "id = 1.87 uA" without being told why is a
+    good way to design the wrong circuit.
+    """
+
+    annotate = annotate or {}
 
     rows = []
 
@@ -496,9 +507,11 @@ def tabulate(mapping, skip=()):
         if isinstance(value, (list, dict)):
             continue
 
+        suffix = annotate.get(key, "")
+
         rows.append(
             {
-                "key": key,
+                "key": f"{key}{suffix}",
                 "value": format_value(key, value),
                 "raw": (
                     float(value)
@@ -628,6 +641,13 @@ class Api:
             "rows": tabulate(result),
             "gmid_range": [low, high],
             "device": lut.model,
+            "note": (
+                f"Absolute quantities -- id, gm, gds, gmb and the "
+                f"capacitances -- are for the characterized device at "
+                f"W = {lut.W * 1e6:.3f} um. The ratios and densities "
+                f"(gm/ID, id_w, gm_gds, vstar) are width-independent. "
+                f"Use Size a device for a real width."
+            ),
         }
 
     def size(self, payload):
@@ -653,6 +673,16 @@ class Api:
             if name in sized:
                 physical[f"{name} (sized)"] = cap(sized, name)
 
+        # Everything size() inherited from lookup_by_gmid is still at
+        # the characterization width; only these four were rescaled.
+        scaled = {"ID", "gm", "gds", "ro", "W", "W_eff"}
+
+        at_char_width = {
+            key: f"  (at W = {lut.W * 1e6:.3f} um)"
+            for key in sized
+            if key in lut.primitives and key not in scaled
+        }
+
         headline = {
             "W (drawn)": sized["W"],
             "W_eff": sized["W_eff"],
@@ -670,7 +700,16 @@ class Api:
 
         return {
             "headline": tabulate(headline),
-            "rows": tabulate(sized),
+            "rows": tabulate(sized, annotate=at_char_width),
+            "note": (
+                f"ID, gm, gds and ro are at the sized width. "
+                f"Everything marked below is still at the "
+                f"characterization width of {lut.W * 1e6:.3f} um -- "
+                f"including the lower-case id, which is why it does "
+                f"not equal ID. Scale them with "
+                f"moslut.design.scale_to_width(), or read the "
+                f"already-scaled capacitances in the headline above."
+            ),
         }
 
     def block(self, payload):

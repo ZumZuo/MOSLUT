@@ -206,6 +206,7 @@ PAGE = r"""<!doctype html>
   }
 
   td.key { color: var(--muted); width: 40%; }
+  td.key .at { color: var(--mint-mid); font-style: italic; font-size: 13.5px; }
   td.val { color: var(--ink); }
   td.num { text-align: right; }
 
@@ -446,8 +447,13 @@ function readForm(container) {
 
 function rows(list) {
   if (!list || !list.length) return '<p class="muted">nothing to show</p>';
-  return `<table>${list.map(r =>
-    `<tr><td class="key">${r.key}</td><td class="val">${r.value}</td></tr>`).join("")}</table>`;
+  return `<table>${list.map(r => {
+    // "id  (at W = 2.800 um)" -> name plus a quieter annotation
+    const split = r.key.indexOf("  (");
+    const name = split < 0 ? r.key : r.key.slice(0, split);
+    const at = split < 0 ? "" : `<span class="at"> ${r.key.slice(split + 2)}</span>`;
+    return `<tr><td class="key">${name}${at}</td><td class="val">${r.value}</td></tr>`;
+  }).join("")}</table>`;
 }
 
 function messages(result) {
@@ -590,6 +596,7 @@ async function runOp() {
     el("op-out").innerHTML =
       `<p class="muted">${r.device}: gm/ID reachable here is
        ${r.gmid_range[0].toFixed(3)} to ${r.gmid_range[1].toFixed(3)} 1/V</p>` +
+      (r.note ? `<div class="note">${r.note}</div>` : "") +
       rows(r.rows);
   } catch (e) { fail("op-out", e); }
 }
@@ -600,7 +607,9 @@ async function runSize() {
     const r = await api("size", readForm("size-form"));
     el("size-out").innerHTML =
       "<h3>Headline</h3>" + rows(r.headline) +
-      "<h3>Everything</h3>" + rows(r.rows);
+      "<h3>Everything</h3>" +
+      (r.note ? `<div class="note">${r.note}</div>` : "") +
+      rows(r.rows);
   } catch (e) { fail("size-out", e); }
 }
 
