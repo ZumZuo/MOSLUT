@@ -323,6 +323,224 @@ class Session:
 
 
 # ----------------------------------------------------------------------
+# Display labels
+#
+# Result keys are lowercase identifiers because that is what reads well
+# in Python. On a page they should look like the symbols a designer
+# writes: V_GS, g_m/I_D, C_gd, W_eff. These render as HTML, so the
+# subscripts are real.
+# ----------------------------------------------------------------------
+
+def _sub(base, subscript):
+    return f"{base}<sub>{subscript}</sub>"
+
+
+def _build_labels():
+    labels = {
+        # Bias and terminal voltages
+        "VGS": _sub("V", "GS"),
+        "VDS": _sub("V", "DS"),
+        "VSB": _sub("V", "SB"),
+        "V_gs": _sub("V", "GS"),
+        "vth": _sub("V", "TH"),
+        "vov": _sub("V", "ov"),
+        "vstar": "V*",
+        "vdsat": _sub("V", "dsat"),
+        "vdseff": _sub("V", "ds,eff"),
+        "VDS_in": _sub("V", "DS,in"),
+        "VDS_out": _sub("V", "DS,out"),
+        "VSB_cas": _sub("V", "SB,cas"),
+
+        # Node voltages
+        "V_out_dc": _sub("V", "out,DC"),
+        "V_out_min": _sub("V", "out,min"),
+        "V_out_max": _sub("V", "out,max"),
+        "V_out": _sub("V", "out"),
+        "V_in": _sub("V", "in"),
+        "V_in_dc": _sub("V", "in,DC"),
+        "V_node": _sub("V", "node"),
+        "V_drain": _sub("V", "D"),
+        "V_tail": _sub("V", "tail"),
+        "V_icm": _sub("V", "ICM"),
+        "V_diode": _sub("V", "diode"),
+        "V_drop": _sub("V", "drop"),
+        "V_drop_load": _sub("V", "drop,load"),
+        "V_bias_tail": _sub("V", "bias,tail"),
+        "V_bias_cas": _sub("V", "bias,cas"),
+        "V_shift": _sub("V", "shift"),
+        "V_stack": _sub("V", "stack"),
+        "V_stack_required": _sub("V", "stack,req"),
+        "V_headroom_spare": _sub("V", "headroom,spare"),
+        "V_headroom_in": _sub("V", "headroom,in"),
+        "V_diff_linear": _sub("V", "diff,lin"),
+        "ICMR_min": _sub("ICMR", "min"),
+        "ICMR_max": _sub("ICMR", "max"),
+        "ICMR": "ICMR",
+        "output_compliance": "Output compliance",
+        "output_swing": "Output swing",
+        "swing": "Output swing",
+        "bias_residual": "Bias residual",
+
+        # Currents
+        "id": _sub("I", "D"),
+        "ID": _sub("I", "D"),
+        "ID_in": _sub("I", "in"),
+        "ID_out": _sub("I", "out"),
+        "ID_out_ideal": _sub("I", "out,ideal"),
+        "ID_tail": _sub("I", "tail"),
+        "ID_branch": _sub("I", "branch"),
+        "isub": _sub("I", "sub"),
+
+        # Conductances
+        "gm": _sub("g", "m"),
+        "gds": _sub("g", "ds"),
+        "gmb": _sub("g", "mb"),
+        "Gm": _sub("G", "m"),
+        "G_out": _sub("G", "out"),
+        "g_out": _sub("g", "out"),
+        "gm_in": _sub("g", "m,in"),
+        "gm_out": _sub("g", "m,out"),
+        "gm_cas": _sub("g", "m,cas"),
+        "gmb_cas": _sub("g", "mb,cas"),
+        "gds_in": _sub("g", "ds,in"),
+        "gds_out": _sub("g", "ds,out"),
+        "gds_load": _sub("g", "ds,load"),
+
+        # Resistances
+        "ro": _sub("r", "o"),
+        "r_out": _sub("r", "out"),
+        "Rout": _sub("R", "out"),
+        "ro_in": _sub("r", "o,in"),
+        "ro_cas": _sub("r", "o,cas"),
+        "ro_out": _sub("r", "o,out"),
+        "R_up": _sub("R", "up"),
+        "R_down": _sub("R", "down"),
+        "R": "R",
+
+        # Lumped capacitance
+        "C_out": _sub("C", "out"),
+        "C_in": _sub("C", "in"),
+        "CL": _sub("C", "L"),
+        "C_x": _sub("C", "x"),
+        "C_mirror": _sub("C", "mirror"),
+        "cgdo": _sub("C", "gd,ovl"),
+        "cgso": _sub("C", "gs,ovl"),
+        "cgbo": _sub("C", "gb,ovl"),
+        "capbd": _sub("C", "db,junc"),
+        "capbs": _sub("C", "sb,junc"),
+        "qinv": _sub("Q", "inv"),
+
+        # Ratios and densities
+        "gm_id": f"{_sub('g', 'm')}/{_sub('I', 'D')}",
+        "gm_gds": f"{_sub('g', 'm')}/{_sub('g', 'ds')}",
+        "gds_id": f"{_sub('g', 'ds')}/{_sub('I', 'D')}",
+        "gmb_gm": f"{_sub('g', 'mb')}/{_sub('g', 'm')}",
+        "id_w": f"{_sub('I', 'D')}/W",
+        "gm_w": f"{_sub('g', 'm')}/W",
+        "gds_w": f"{_sub('g', 'ds')}/W",
+        "cgg_w": f"{_sub('C', 'gg')}/W",
+
+        # Frequency and dynamics
+        "ft_est": _sub("f", "T,est"),
+        "ft_in": _sub("f", "T,in"),
+        "GBW": "GBW",
+        "f_3db": _sub("f", "3dB"),
+        "f_p_mirror": _sub("f", "p,mirror"),
+        "f_p2": _sub("f", "p2"),
+        "SR": "SR",
+        "PM_est": _sub("PM", "est"),
+
+        # Gain
+        "Av": _sub("A", "v"),
+        "Av_db": f"{_sub('A', 'v')} [dB]",
+        "Av_ideal_load": _sub("A", "v,ideal"),
+        "gain_boost": "Gain boost",
+
+        # Geometry
+        "W": "W",
+        "W_eff": _sub("W", "eff"),
+        "W_char": _sub("W", "char"),
+        "W_char_eff": _sub("W", "char,eff"),
+        "W_offset": "&Delta;W",
+        "W_unit": _sub("W", "unit"),
+        "W_in": _sub("W", "in"),
+        "W_out": _sub("W", "out"),
+        "W_in_eff": _sub("W", "in,eff"),
+        "W_out_eff": _sub("W", "out,eff"),
+        "W_load": _sub("W", "load"),
+        "W_tail": _sub("W", "tail"),
+        "W_cas": _sub("W", "cas"),
+        "L": "L",
+        "L_in": _sub("L", "in"),
+        "L_load": _sub("L", "load"),
+        "L_tail": _sub("L", "tail"),
+        "L_cas": _sub("L", "cas"),
+        "nf": _sub("n", "f"),
+        "area": "Area",
+
+        # Mismatch and noise
+        "sigma_vth_in": f"&sigma;({_sub('V', 'TH')}), in",
+        "sigma_vth_out": f"&sigma;({_sub('V', 'TH')}), out",
+        "sigma_id_rel": f"&sigma;({_sub('I', 'D')})/{_sub('I', 'D')}",
+        "sigma_offset": _sub("&sigma;", "OS"),
+        "vn_in": _sub("v", "n,in"),
+        "vn_out": _sub("v", "n,out"),
+
+        # Whole-block figures
+        "power": "P",
+        "mirror_error": "Mirror error",
+        "ratio": "Ratio",
+        "m_out": "Unit devices m",
+        "topology": "Topology",
+        "load": "Load",
+        "body_effect_loss": "Body-effect loss",
+        "W_ratio": "W ratio",
+        "gain_ratio": f"{_sub('g', 'm')}/{_sub('g', 'ds')} ratio",
+        "ft_ratio": f"{_sub('f', 'T')} ratio",
+        "cgg_ratio": f"{_sub('C', 'gg')} ratio",
+        "gm_mismatch_rel": "Solver residual",
+    }
+
+    # The capacitance matrix and the terminal charges follow one rule
+    # each, so they are generated rather than listed.
+    for row in "gdsb":
+        for column in "gdsb":
+            labels[f"c{row}{column}"] = _sub("C", f"{row}{column}")
+
+        labels[f"q{row}"] = _sub("Q", row.upper())
+
+    for intrinsic in ("cgd", "cgs", "cdb", "csb"):
+        labels[f"{intrinsic}_tot"] = _sub(
+            "C", f"{intrinsic[1:]},total"
+        )
+
+    return labels
+
+
+LABELS = _build_labels()
+
+
+def display_label(key):
+    """
+    HTML label for a result key.
+
+    Falls back to splitting on the first underscore, so a key added to
+    the library later still renders as a symbol with a subscript rather
+    than as a raw identifier.
+    """
+
+    if key in LABELS:
+        return LABELS[key]
+
+    if "_" in key:
+        base, subscript = key.split("_", 1)
+
+        return _sub(base, subscript.replace("_", ","))
+
+    return key
+
+
+# ----------------------------------------------------------------------
 # Value formatting
 # ----------------------------------------------------------------------
 
@@ -360,10 +578,15 @@ _VOLT_KEYS = {
     "V_drop_load", "V_tail", "V_icm", "ICMR_min", "ICMR_max", "ICMR",
     "V_bias_tail", "V_bias_cas", "V_in", "V_node", "V_stack",
     "V_shift", "V_headroom_in", "output_compliance", "swing",
-    "output_swing", "V_diff_linear", "sigma_offset", "V_in_dc",
+    "output_swing", "V_diff_linear", "V_in_dc",
     "V_out", "V_drain", "VDS_in", "VDS_out", "V_stack_required",
-    "V_headroom_spare", "sigma_vth_in", "sigma_vth_out", "V_gs",
-    "bias_residual",
+    "V_headroom_spare", "V_gs",
+}
+
+# Also volts, but small ones. A fixed four decimals renders a 2.2 mV
+# offset as "0.0022 V"; these get an SI prefix instead.
+_SMALL_VOLT_KEYS = {
+    "sigma_offset", "sigma_vth_in", "sigma_vth_out", "bias_residual",
 }
 
 _RATIO_KEYS = {
@@ -451,6 +674,9 @@ def format_value(key, value):
     if base in _VOLT_KEYS:
         return f"{value:.4f} V"
 
+    if base in _SMALL_VOLT_KEYS:
+        return _engineering(value, "V")
+
     if base in _NORMALIZED:
         scale, label = _NORMALIZED[base]
 
@@ -486,32 +712,47 @@ def format_value(key, value):
 
 def tabulate(mapping, skip=(), annotate=None):
     """
-    Turn a result dict into ordered rows for the page.
+    Turn a result into ordered rows for the page.
 
-    `annotate` maps a key to a suffix shown after its name. It exists
-    because a size() result mixes two widths: ID, gm, gds and ro are
-    scaled to the sized device, while the lower-case "id", gmb and
-    every capacitance are still at the characterization width. Reading
-    "ID = 100 uA" next to "id = 1.87 uA" without being told why is a
-    good way to design the wrong circuit.
+    `mapping` is either a dict, or a list of (key, value) or
+    (key, value, annotation) tuples. The list form exists because a
+    comparison table needs the same key twice, once per device.
+
+    `annotate` maps a key to a short qualifier shown after the symbol.
+    It carries the width distinction: a size() result mixes two, with
+    ID, gm, gds and ro scaled to the sized device while the lower-case
+    id, gmb and every capacitance are still at the characterization
+    width. Reading one for the other is a real mistake, so the page
+    says which is which.
     """
 
     annotate = annotate or {}
 
+    if isinstance(mapping, dict):
+        entries = [
+            (key, value, annotate.get(key, ""))
+            for key, value in mapping.items()
+        ]
+    else:
+        entries = [
+            (row[0], row[1], row[2] if len(row) > 2 else annotate.get(row[0], ""))
+            for row in mapping
+        ]
+
     rows = []
 
-    for key, value in mapping.items():
+    for key, value, qualifier in entries:
         if key in skip or key.startswith("_"):
             continue
 
         if isinstance(value, (list, dict)):
             continue
 
-        suffix = annotate.get(key, "")
-
         rows.append(
             {
-                "key": f"{key}{suffix}",
+                "key": key,
+                "label": display_label(key),
+                "at": qualifier,
                 "value": format_value(key, value),
                 "raw": (
                     float(value)
@@ -667,36 +908,36 @@ class Api:
 
         # Physical capacitances at the sized width, which is what a
         # designer actually wants out of a sizing run.
-        physical = {}
-
-        for name in ("cgg", "cgs", "cgd", "cdb", "csb"):
-            if name in sized:
-                physical[f"{name} (sized)"] = cap(sized, name)
+        physical = [
+            (name, cap(sized, name), "at this width")
+            for name in ("cgg", "cgs", "cgd", "cdb", "csb")
+            if name in sized
+        ]
 
         # Everything size() inherited from lookup_by_gmid is still at
         # the characterization width; only these four were rescaled.
         scaled = {"ID", "gm", "gds", "ro", "W", "W_eff"}
 
         at_char_width = {
-            key: f"  (at W = {lut.W * 1e6:.3f} um)"
+            key: f"at W = {lut.W * 1e6:.3f} um"
             for key in sized
             if key in lut.primitives and key not in scaled
         }
 
-        headline = {
-            "W (drawn)": sized["W"],
-            "W_eff": sized["W_eff"],
-            "W_offset": sized["W"] - sized["W_eff"],
-            "L": sized["L"],
-            "ID": sized["ID"],
-            "VGS": sized["VGS"],
-            "gm": sized["gm"],
-            "gds": sized["gds"],
-            "ro": sized["ro"],
-            "gm_gds": sized["gm_gds"],
-            "vstar": sized["vstar"],
-            **physical,
-        }
+        headline = [
+            ("W", sized["W"], "drawn"),
+            ("W_eff", sized["W_eff"], ""),
+            ("W_offset", sized["W"] - sized["W_eff"], "drawn - effective"),
+            ("L", sized["L"], ""),
+            ("ID", sized["ID"], ""),
+            ("VGS", sized["VGS"], ""),
+            ("gm", sized["gm"], ""),
+            ("gds", sized["gds"], ""),
+            ("ro", sized["ro"], ""),
+            ("gm_gds", sized["gm_gds"], ""),
+            ("vstar", sized["vstar"], ""),
+            *physical,
+        ]
 
         return {
             "headline": tabulate(headline),
@@ -736,17 +977,17 @@ class Api:
 
         devices = {
             instance: tabulate(
-                {
-                    "W (drawn)": device["W"],
-                    "W_eff": device.get("W_eff"),
-                    "L": device["L"],
-                    "ID": device.get("ID", device.get("id")),
-                    "gm/ID": device["gm_id"],
-                    "VGS": device["VGS"],
-                    "V*": device["vstar"],
-                    "gm": device["gm"],
-                    "ro": device["ro"],
-                }
+                [
+                    ("W", device["W"], "drawn"),
+                    ("W_eff", device.get("W_eff"), ""),
+                    ("L", device["L"], ""),
+                    ("ID", device.get("ID", device.get("id")), ""),
+                    ("gm_id", device["gm_id"], ""),
+                    ("VGS", device["VGS"], ""),
+                    ("vstar", device["vstar"], ""),
+                    ("gm", device["gm"], ""),
+                    ("ro", device["ro"], ""),
+                ]
             )
             for instance, device in result.get("devices", {}).items()
         }
@@ -784,6 +1025,7 @@ class Api:
             rows.append(
                 {
                     "key": quantity,
+                    "label": display_label(quantity),
                     "nfet": format_value(quantity, entry["nfet"]),
                     "pfet": format_value(quantity, entry["pfet"]),
                     "ratio": f"{entry['ratio']:.4f}",
@@ -799,14 +1041,14 @@ class Api:
         )
 
         summary = tabulate(
-            {
-                "W (nfet, drawn)": matched["nfet"]["W"],
-                "W (pfet, drawn)": matched["pfet"]["W"],
-                "W ratio (effective)": matched["W_ratio_eff"],
-                "gm (shared)": matched["gm"],
-                "gain ratio (P/N)": matched["gain_ratio"],
-                "fT ratio (P/N)": matched["ft_ratio"],
-            }
+            [
+                ("W", matched["nfet"]["W"], "NFET, drawn"),
+                ("W", matched["pfet"]["W"], "PFET, drawn"),
+                ("W_ratio", matched["W_ratio_eff"], "effective, P/N"),
+                ("gm", matched["gm"], "identical by construction"),
+                ("gain_ratio", matched["gain_ratio"], "P/N"),
+                ("ft_ratio", matched["ft_ratio"], "P/N"),
+            ]
         )
 
         return {"rows": rows, "summary": summary}
@@ -836,12 +1078,12 @@ class Api:
 
         return {
             "headline": tabulate(
-                {
-                    "L": chosen["L"],
-                    "W": chosen["W"],
-                    "sigma_id_rel": chosen["sigma_id_rel"],
-                    "area": chosen["area"],
-                }
+                [
+                    ("L", chosen["L"], ""),
+                    ("W", chosen["W"], "drawn"),
+                    ("sigma_id_rel", chosen["sigma_id_rel"], ""),
+                    ("area", chosen["area"], ""),
+                ]
             ),
             "table": table,
         }
@@ -871,6 +1113,7 @@ class Api:
             rows.append(
                 {
                     "key": key,
+                    "label": display_label(key),
                     "min": format_value(key, entry["min"]),
                     "min_corner": entry["min_corner"],
                     "nominal": format_value(key, entry["nominal"]),

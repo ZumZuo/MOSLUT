@@ -22,6 +22,7 @@ from moslut.ui import (
     Handler,
     Session,
     _to_si,
+    display_label,
     format_value,
     tabulate,
 )
@@ -259,15 +260,18 @@ def test_size_reports_both_widths_and_physical_caps(api):
         }
     )
 
-    headline = {row["key"]: row["value"] for row in result["headline"]}
+    headline = {
+        (row["key"], row["at"]): row["value"]
+        for row in result["headline"]
+    }
 
-    assert "W (drawn)" in headline
-    assert "W_eff" in headline
-    assert "cgd (sized)" in headline
+    assert ("W", "drawn") in headline
+    assert ("W_eff", "") in headline
+    assert ("cgd", "at this width") in headline
 
     # The drawn-to-effective offset is stated outright rather than
     # left to be spotted in the last digits.
-    assert headline["W_offset"].endswith("nm")
+    assert headline[("W_offset", "drawn - effective")].endswith("nm")
 
     # Formatted, not raw floats.
     for row in result["headline"]:
@@ -313,13 +317,22 @@ def test_compare_returns_both_devices_and_a_ratio(api):
     for row in result["rows"]:
         assert {"key", "nfet", "pfet", "ratio"} <= set(row)
 
-    summary = {row["key"]: row["value"] for row in result["summary"]}
+    summary = {
+        (row["key"], row["at"]): row["value"]
+        for row in result["summary"]
+    }
 
-    assert "W ratio (effective)" in summary
+    assert ("W_ratio", "effective, P/N") in summary
 
-    # Labelled so the unit lookup still finds the base name.
-    assert summary["W (nfet, drawn)"].endswith("um")
-    assert summary["gm (shared)"].endswith("S")
+    # The same symbol appears twice, distinguished by its qualifier.
+    assert summary[("W", "NFET, drawn")].endswith("um")
+    assert summary[("W", "PFET, drawn")].endswith("um")
+    assert summary[("gm", "identical by construction")].endswith("S")
+
+    # Every quantity gets a typeset symbol, never a raw identifier.
+    for row in result["rows"]:
+        assert row["label"]
+        assert "_" not in row["label"]
 
 
 def test_matching_returns_a_trade_table(api):
@@ -463,13 +476,91 @@ def test_unknown_path_is_404(server):
 def test_tabulate_annotates_without_breaking_the_unit_lookup():
     rows = tabulate(
         {"id": 1.87e-6},
-        annotate={"id": "  (at W = 2.800 um)"},
+        annotate={"id": "at W = 2.800 um"},
     )
 
-    assert rows[0]["key"] == "id  (at W = 2.800 um)"
+    assert rows[0]["key"] == "id"
+    assert rows[0]["label"] == "I<sub>D</sub>"
+    assert rows[0]["at"] == "at W = 2.800 um"
 
-    # The value still formats from the base key, not the annotated one.
+    # The value still formats from the base key.
     assert rows[0]["value"] == "1.87 uA"
+
+
+def test_tabulate_accepts_the_list_form_for_repeated_keys():
+    """A comparison needs the same symbol twice, once per device."""
+
+    rows = tabulate(
+        [
+            ("W", 2.3e-5, "NFET, drawn"),
+            ("W", 9.9e-5, "PFET, drawn"),
+        ]
+    )
+
+    assert [row["label"] for row in rows] == ["W", "W"]
+    assert [row["at"] for row in rows] == ["NFET, drawn", "PFET, drawn"]
+    assert rows[0]["value"].endswith("um")
+
+
+def test_display_labels_are_symbols_with_subscripts():
+    assert display_label("VGS") == "V<sub>GS</sub>"
+    assert display_label("vth") == "V<sub>TH</sub>"
+    assert display_label("cgg") == "C<sub>gg</sub>"
+    assert display_label("qb") == "Q<sub>B</sub>"
+    assert display_label("gm_id") == "g<sub>m</sub>/I<sub>D</sub>"
+    assert display_label("W_eff") == "W<sub>eff</sub>"
+    assert display_label("f_3db") == "f<sub>3dB</sub>"
+    assert display_label("cgd_tot") == "C<sub>gd,total</sub>"
+    assert display_label("vstar") == "V*"
+
+
+def test_every_matrix_entry_and_charge_has_a_label():
+    for row in "gdsb":
+        for column in "gdsb":
+            assert display_label(f"c{row}{column}") == (
+                f"C<sub>{row}{column}</sub>"
+            )
+
+        assert display_label(f"q{row}") == f"Q<sub>{row.upper()}</sub>"
+
+
+def test_unknown_keys_still_render_as_a_symbol():
+    # The fallback splits on the first underscore. It does not know
+    # that "gm" is itself a symbol, which is why the common keys are
+    # listed explicitly rather than left to it.
+    assert display_label("gm_future") == "gm<sub>future</sub>"
+    assert display_label("some_new_thing") == "some<sub>new,thing</sub>"
+    assert display_label("solo") == "solo"
+
+
+def test_every_key_a_block_returns_has_a_label(api):
+    """
+    A result key with no entry falls back to underscore splitting,
+    which is fine, but a key that renders as a bare identifier is not.
+    """
+
+    lut = api.session.lut("nfet")
+
+    result = api.block(
+        {
+            "block": "ota_5t",
+            "values": {
+                "input_device": "nfet", "ID_tail": 20.0, "CL": 2.0,
+                "gm_id_in": 15.0, "L_in": lut.L[1] * 1e6,
+                "gm_id_load": 10.0, "L_load": lut.L[1] * 1e6,
+                "gm_id_tail": 10.0, "L_tail": lut.L[2] * 1e6,
+                "V_tail": 0.30,
+            },
+        }
+    )
+
+    for row in result["rows"]:
+        assert row["label"], row["key"]
+
+        # No label is a bare snake_case identifier: an underscore
+        # surviving into the label means the key fell through
+        # unhandled.
+        assert "_" not in row["label"], row["key"]
 
 
 def test_size_marks_only_the_unscaled_entries(api):
@@ -493,9 +584,9 @@ def test_size_marks_only_the_unscaled_entries(api):
     )
 
     marked = {
-        row["key"].split("  (")[0]
+        row["key"]
         for row in result["rows"]
-        if "  (at W" in row["key"]
+        if row["at"].startswith("at W")
     }
 
     # Scaled to the sized device, so never marked.
@@ -540,15 +631,13 @@ def test_the_two_currents_really_do_differ_by_the_width_ratio(api):
         }
     )
 
-    values = {}
-
-    for row in result["rows"]:
-        if row["raw"] is not None:
-            values[row["key"].split("  (")[0]] = row["raw"]
-
-    sized = {
-        row["key"]: row["raw"] for row in result["headline"]
+    values = {
+        row["key"]: row["raw"]
+        for row in result["rows"]
+        if row["raw"] is not None
     }
+
+    sized = {row["key"]: row["raw"] for row in result["headline"]}
 
     assert values["ID"] / values["id"] == pytest.approx(
         sized["W_eff"] / lut.W_eff,
@@ -575,4 +664,18 @@ def test_operating_point_states_which_width_it_is_at(api):
     assert "width-independent" in note
 
     # One note for the whole table, since nothing here is scaled.
-    assert not any("  (at W" in row["key"] for row in result["rows"])
+    assert not any(row["at"] for row in result["rows"])
+
+
+def test_small_voltages_get_a_prefix_not_four_decimals():
+    """
+    A 2.2 mV offset rendered as "0.0022 V" is technically right and
+    practically useless.
+    """
+
+    assert format_value("sigma_offset", 0.0021757) == "2.176 mV"
+    assert format_value("sigma_vth_in", 0.00178) == "1.78 mV"
+
+    # Bias voltages stay in volts, where four decimals is right.
+    assert format_value("VGS", 0.7377) == "0.7377 V"
+    assert format_value("V_out_dc", 2.3598) == "2.3598 V"

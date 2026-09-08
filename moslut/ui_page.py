@@ -206,7 +206,10 @@ PAGE = r"""<!doctype html>
   }
 
   td.key { color: var(--muted); width: 40%; }
-  td.key .at { color: var(--mint-mid); font-style: italic; font-size: 13.5px; }
+  td.key .at { color: var(--muted); font-style: italic; font-size: 13px; opacity: 0.85; }
+  td.key .at::before { content: "("; }
+  td.key .at::after  { content: ")"; }
+  td.key sub { font-size: 0.72em; }
   td.val { color: var(--ink); }
   td.num { text-align: right; }
 
@@ -448,11 +451,9 @@ function readForm(container) {
 function rows(list) {
   if (!list || !list.length) return '<p class="muted">nothing to show</p>';
   return `<table>${list.map(r => {
-    // "id  (at W = 2.800 um)" -> name plus a quieter annotation
-    const split = r.key.indexOf("  (");
-    const name = split < 0 ? r.key : r.key.slice(0, split);
-    const at = split < 0 ? "" : `<span class="at"> ${r.key.slice(split + 2)}</span>`;
-    return `<tr><td class="key">${name}${at}</td><td class="val">${r.value}</td></tr>`;
+    const at = r.at ? `<span class="at"> ${r.at}</span>` : "";
+    return `<tr><td class="key">${r.label || r.key}${at}</td>
+            <td class="val">${r.value}</td></tr>`;
   }).join("")}</table>`;
 }
 
@@ -657,7 +658,7 @@ async function runCompare() {
       "<h3>Quantity by quantity</h3>" +
       `<table><tr><th>quantity</th><th>NFET</th><th>PFET</th><th>N/P</th></tr>` +
       r.rows.map(x =>
-        `<tr><td class="key">${x.key}</td><td>${x.nfet}</td>
+        `<tr><td class="key">${x.label || x.key}</td><td>${x.nfet}</td>
          <td>${x.pfet}</td><td class="num">${x.ratio}</td></tr>`).join("") +
       `</table>`;
   } catch (e) { fail("cmp-out", e); }
@@ -697,7 +698,7 @@ async function runCorners() {
       `<table><tr><th>metric</th><th>min</th><th>at</th><th>nominal</th>
        <th>max</th><th>at</th><th>spread</th></tr>` +
       r.rows.map(x =>
-        `<tr><td class="key">${x.key}</td><td>${x.min}</td>
+        `<tr><td class="key">${x.label || x.key}</td><td>${x.min}</td>
          <td class="muted">${x.min_corner}</td><td>${x.nominal}</td>
          <td>${x.max}</td><td class="muted">${x.max_corner}</td>
          <td class="num">${x.spread}</td></tr>`).join("") + `</table>`;
