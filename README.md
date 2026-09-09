@@ -1,14 +1,20 @@
 # MOS LUT
 
-A gm/ID design toolkit for the **GF180MCU** 3.3 V MOS devices.
+**Lookup-table-based g<sub>m</sub>/I<sub>D</sub> design for the GF180MCU 3.3 V CMOS devices.**
 
-Characterize the transistors once with ngspice, then size and analyse
-analog circuits in Python — or in a browser, without writing any code
-at all. It is an open equivalent of the lookup-table design flow that
-tools like Analog Designer's Toolbox provide.
+MOS LUT characterizes a transistor once with ngspice and stores the
+result as a dense multidimensional table. Design then proceeds in the
+g<sub>m</sub>/I<sub>D</sub> coordinate system — by inversion level and
+channel length rather than by gate voltage — with the table supplying
+every small-signal quantity the compact model knows. A Python library
+exposes device queries, circuit-block analysis, design-space search and
+process-corner envelopes; a browser interface exposes the same
+functionality without code.
 
-The goal is not to replace SPICE. It is to make transistor-level
-exploration fast and repeatable once the devices are characterized.
+The method follows Silveira, Flandre and Jespers [1] and the systematic
+treatment in Jespers and Murmann [2]. The implementation is specific to
+GF180MCU in its characterization deck and its process constants, and
+general in everything else.
 
 ```python
 from moslut import MOSLUT, DesignKit
@@ -21,61 +27,59 @@ kit = DesignKit(
 )
 
 ota = ota_5t(
-    kit, ID_tail=20e-6, CL=2e-12,
+    kit,
+    ID_tail=20e-6, CL=2e-12,
     gm_id_in=15.0,   L_in=1.0e-6,
     gm_id_load=10.0, L_load=1.0e-6,
     gm_id_tail=10.0, L_tail=2.0e-6,
     V_tail=0.30,
 )
 
-print(ota["Av"], ota["GBW"], ota["PM_est"])
-# 247.5   11.69 MHz   85.9 deg
+ota["Av"], ota["GBW"], ota["PM_est"]
+# (247.5, 11.69e6, 85.9)
 ```
 
 ---
 
-## Why gm/ID
+## Contents
 
-Choosing a transistor by V_GS means committing to a bias before you
-know what it buys you. Choosing by **gm/ID** — the inversion level —
-puts the trade-off in front of you: current efficiency against speed,
-gain against headroom, area against matching.
-
-The workflow becomes
-
-> pick gm/ID → pick L → read off I_D/W → get W
-
-and the questions become answerable directly:
-
-> What operating point gives gm/ID = 15 V⁻¹ at L = 0.7 µm and
-> V_DS = 1.2 V, and how wide must the device be for 100 µA?
+- [Overview](#overview)
+- [Installation](#installation)
+- [The browser interface](#the-browser-interface)
+- [Characterization](#characterization)
+- [Library](#library)
+- [Accuracy and scope](#accuracy-and-scope)
+- [Documentation](#documentation)
+- [References](#references)
 
 ---
 
-## The interface
+## Overview
 
-```bash
-moslut-ui
-```
+A transistor chosen by V<sub>GS</sub> is chosen before its trade-offs
+are visible. Choosing by g<sub>m</sub>/I<sub>D</sub> makes the
+trade-offs the input: transconductance efficiency against bandwidth,
+intrinsic gain against headroom, area against matching. The sizing
+procedure becomes
 
-opens a local page with everything the library does: operating-point
-lookup, device sizing, eight circuit topologies, plots, NFET/PFET
-comparison, matching, and corner envelopes. Nothing is sent anywhere —
-it binds to localhost and reads your local databases.
+> select g<sub>m</sub>/I<sub>D</sub> → select L → read I<sub>D</sub>/W from the table → compute W
 
-| tab | what it does |
-|---|---|
-| Operating point | every quantity at a bias, by gm/ID or by V_GS |
-| Size a device | current + inversion level → W, g_m, r_o, capacitances |
-| Circuit blocks | mirrors, common source, followers, cascodes, OTAs |
-| Plots | the standard gm/ID plot set, plus design-space maps |
-| NFET / PFET | matched-bias comparison |
-| Matching | shortest length meeting a mismatch budget |
-| Corners | worst-case envelope across process corners |
+and a design question can be asked as it is naturally posed:
+
+> Which operating point gives g<sub>m</sub>/I<sub>D</sub> = 15 V⁻¹ at
+> L = 0.7 µm and V<sub>DS</sub> = 1.2 V, and how wide must the device
+> be to carry 100 µA?
+
+The databases cover both 3.3 V devices over channel length, body bias,
+drain voltage and gate voltage — 34 quantities on a (30, 7, 33, 331)
+grid — including the intrinsic charge-based capacitance matrix, the
+overlap and junction capacitances, the model's own saturation voltage,
+and the effective device geometry. Circuit blocks built on the tables
+report their assumptions alongside their results.
 
 ---
 
-## Install
+## Installation
 
 ```bash
 python3 -m venv .venv
@@ -84,70 +88,96 @@ pip install -e ".[dev]"
 pytest
 ```
 
-The test suite synthesizes its own analytic device model, so it passes
-with no simulation data present.
+The package depends on NumPy, SciPy and Matplotlib only. The test
+suite constructs an analytic device model of its own and therefore
+passes without any simulation data present.
 
-To regenerate the databases you also need **ngspice** and the
-**GF180MCU** PDK.
+Regenerating the databases requires ngspice and the GF180MCU PDK.
 
 ---
 
-## Characterizing the devices
+## The browser interface
 
-Run the Xschem/ngspice sweep (see [DESIGN.md](DESIGN.md#1-characterization)
-for the deck), then:
+```bash
+moslut-ui
+```
+
+serves a local page at `http://127.0.0.1:8765/` with seven panels:
+
+| panel | function |
+|---|---|
+| Operating point | every quantity at a bias, specified by g<sub>m</sub>/I<sub>D</sub> or by V<sub>GS</sub> |
+| Size a device | current and inversion level → width, transconductance, output resistance, capacitances |
+| Circuit blocks | mirrors, common-source stages, followers, cascodes, two OTA topologies |
+| Plots | the standard g<sub>m</sub>/I<sub>D</sub> plot set and design-space maps |
+| NFET / PFET | comparison at matched bias |
+| Matching | shortest channel length meeting a mismatch budget |
+| Corners | worst-case envelope across process corners |
+
+The server is built on the Python standard library, binds to the
+loopback interface only, and reads the local databases. Results are
+typeset as symbols with subscripts, and every quantity is labelled with
+the width it refers to.
+
+---
+
+## Characterization
+
+The device is swept in ngspice under Xschem control: a two-dimensional
+DC sweep in V<sub>GS</sub> and V<sub>DS</sub>, nested inside loops over
+body bias and a geometric ladder of channel lengths, with one binary
+RAW plot appended per combination. The deck and the reasoning behind
+each saved quantity are given in [DESIGN.md §1](DESIGN.md#1-characterization).
+
+The RAW output is converted with
 
 ```bash
 python scripts/characterize_nfet.py --float32
 python scripts/characterize_pfet.py --float32
 ```
 
-An 826 MB binary RAW file becomes a 220 MB database in about fifteen
-seconds. For every process corner at once:
+A binary sweep of roughly 800 MB becomes a 220 MB database in about fifteen
+seconds. All five process corners of a device are simulated and
+converted with a single command:
 
 ```bash
 scripts/run_corners.sh nfet path/to/nfet_template.spice
 ```
 
-The current databases hold **34 quantities** on a
-`(30, 7, 33, 331)` grid — 30 geometric lengths from 0.280 to 2.609 µm,
-7 body biases, 33 drain voltages, 331 gate voltages — including the
-overlap and junction capacitances, `vdsat`, `qinv`, `isub`, and the
-effective geometry.
-
 ---
 
-## The library
+## Library
 
-```
-MOSLUT        the characterized device
-DesignKit     both devices, the supply, the process constants
-blocks        circuit topologies
-search        constrained sweeps, optimization, Pareto fronts
-compare       NFET against PFET
-corners       worst-case envelopes
-plotting      the standard plot set
-```
+| module | role |
+|---|---|
+| `moslut.lut` | `MOSLUT`: the characterized device, queried by bias or by g<sub>m</sub>/I<sub>D</sub> |
+| `moslut.design` | `DesignKit`; width scaling; diode-connected bias; mismatch and noise |
+| `moslut.blocks` | closed-form analysis of eight circuit topologies |
+| `moslut.search` | constrained sweeps, optimization and Pareto fronts |
+| `moslut.compare` | NFET against PFET at matched bias |
+| `moslut.corners` | process-corner envelopes |
+| `moslut.plotting` | the standard plot set |
+| `moslut.characterize` | RAW sweep to database |
 
-### Query a device
+### Device queries
 
 ```python
 nmos.lookup("gm", L=0.7e-6, VDS=1.2, VGS=0.85, VSB=0.2)
 
 op = nmos.lookup_by_gmid(15, L=0.7e-6, VDS=1.2)
-op["id_w"], op["gm_gds"], op["VGS"], op["ft_est"]
+op["id_w"], op["gm_gds"], op["VGS"], op["ft"]
 
 dev = nmos.size(ID=100e-6, gm_id=15, L=1e-6, VDS=1.2)
 dev["W"], dev["W_eff"], dev["gm"], dev["ro"]
 ```
 
-`lookup_by_gmid` solves for the gate voltage at each surrounding grid
-corner and *then* interpolates the operating points — it never
-interpolates the gm/ID ratio itself. Derived quantities are always
-computed from interpolated primitives, so `gm_id × id == gm` holds for
-everything it returns.
+`lookup_by_gmid` solves for the gate voltage at each grid corner
+surrounding the request and interpolates the resulting operating points;
+it never interpolates the g<sub>m</sub>/I<sub>D</sub> ratio directly.
+Derived quantities are formed from interpolated primitives, so the
+returned operating point satisfies its own algebra.
 
-### Search the design space
+### Design-space search
 
 ```python
 from moslut.search import optimize
@@ -160,10 +190,10 @@ study = optimize(
 )
 ```
 
-When nothing is feasible it tells you which constraint binds, with pass
-counts per constraint.
+The search is exhaustive over the grid. When no design is feasible the
+error reports the pass count of each constraint individually.
 
-### Check the corners
+### Corners
 
 ```python
 from moslut.corners import CornerSet, worst_case, print_worst_case
@@ -172,69 +202,75 @@ corners = CornerSet.load("data", VDD=3.3)
 print_worst_case(worst_case(lambda kit: ota_5t(kit, ...), corners))
 ```
 
----
+### Examples
 
-## Examples
-
-```bash
-python examples/ota_5t.py          # size an OTA, then search the space
-python examples/current_mirror.py  # accuracy and matching
-python examples/compare_devices.py # NFET against PFET
-python examples/standard_plots.py  # the canonical gm/ID plot set
-python examples/basic.py           # lookup and sizing
+```
+examples/ota_5t.py            sizing, constrained search, Pareto front
+examples/current_mirror.py    systematic error and matching
+examples/compare_devices.py   NFET against PFET
+examples/standard_plots.py    the canonical g_m/I_D plot set
+examples/basic.py             lookup and sizing
 ```
 
 ---
 
-## What the numbers are worth
+## Accuracy and scope
 
-The library is explicit about this. Every block result carries
-`warnings` and `assumptions`, and `print_design()` prints them. Three
-things are worth knowing up front:
+Every block result carries a list of the approximations that applied to
+it. The principal ones:
 
-- **Capacitance includes the overlap and junction terms.** BSIM's
-  intrinsic C_gd collapses to ~10⁻¹⁹ F in saturation, so a database
-  without the overlap term makes Miller multiplication vanish — on a
-  gain-300 stage that understates input capacitance twentyfold. The
-  current databases include it; older ones still load and say so.
+**Capacitance.** BSIM separates each terminal capacitance into an
+intrinsic charge-model part and an overlap or junction part. The
+intrinsic gate–drain term falls to ~10⁻¹⁹ F in saturation, so a table
+holding only the intrinsic matrix cannot represent Miller
+multiplication at all. Both parts are stored and combined; a
+first-generation database without the overlap terms still loads, and
+blocks built on it report their bandwidth figures as optimistic.
 
-- **Mismatch uses the PDK's own Pelgrom coefficients**, read out of the
-  `fets_mm` section rather than estimated: A_VT = 5.05 mV·µm (NFET) and
-  4.71 (PFET), with the PDK's effective area
-  `(L − 150 nm)(W + 100 nm)` — which makes minimum-length devices match
-  about 1.5× worse than the drawn area suggests.
+**Effective width.** Current density and every per-width quantity are
+normalized by the effective width, which the PDK offsets from the drawn
+width by +20 nm for the NFET and −20 nm for the PFET. Sizing returns
+both widths.
 
-- **Current density is per *effective* width.** The PDK gives the NFET
-  `WINT = +10 nm` and the PFET `−10 nm`, so at a drawn 2.8 µm they are
-  2.78 and 2.82 µm wide. Using drawn width for both is a 0.7 % error
-  per device and 1.4 % in the complementary ratio.
+**Mismatch.** Threshold and current-factor coefficients are read from
+the PDK's statistical model rather than estimated, together with its
+effective mismatch area (L − 150 nm)(W + 100 nm). Mismatch describes
+random device-to-device variation only; systematic process variation is
+handled by corners.
 
-Noise is thermal-only with a constant γ, there is no flicker noise, and
-temperature is not a characterization axis. See
-[DESIGN.md §16](DESIGN.md#16-assumptions-collected) for the complete
-list.
+**Body effect.** A differential pair's source sits at the tail voltage
+above a grounded bulk, and the blocks apply that body bias by default.
+
+**Not modelled.** Flicker noise, gate resistance, a bias-dependent noise
+factor, temperature, and an AC-derived f<sub>T</sub>. Interpolation
+error is not bounded. Junction capacitance follows the deck's
+single-finger, unshared-diffusion layout.
+
+The complete list is in [DESIGN.md §16](DESIGN.md#16-assumptions-collected).
 
 ---
 
 ## Documentation
 
-[**DESIGN.md**](DESIGN.md) documents every technique and procedure in
-detail — the characterization deck, the RAW reader, the interpolation
-and gm/ID inversion, width and capacitance conventions, the mismatch
-extraction, each circuit block's equations, why the search is a grid
-and the corners are not an axis, the testing strategy, and every
-assumption.
+[**DESIGN.md**](DESIGN.md) is the technical reference: the
+characterization procedure, the numerical methods, the conventions the
+data obeys, the equations of every circuit block, the rationale for the
+search and corner strategies, the testing approach, and every assumption
+in one place.
 
 ---
 
-## Status
+## References
 
-Working DC characterization and gm/ID flow for the GF180MCU 3.3 V NFET
-and PFET, with body bias, the full capacitance matrix including overlap
-and junction terms, PDK mismatch, eight circuit topologies,
-design-space search, corner envelopes, and a browser interface.
-119 tests, 97 of which need no simulation data.
-
-Planned: AC-derived f_T, Monte Carlo validation of the mismatch model,
-flicker noise and gate resistance, temperature as an axis, more
-topologies (folded cascode, two-stage Miller), and lazy loading.
+1. F. Silveira, D. Flandre and P. G. A. Jespers, "A g<sub>m</sub>/I<sub>D</sub>
+   based methodology for the design of CMOS analog circuits and its
+   application to the synthesis of a silicon-on-insulator micropower
+   OTA," *IEEE J. Solid-State Circuits*, vol. 31, no. 9, pp. 1314–1319,
+   1996.
+2. P. G. A. Jespers and B. Murmann, *Systematic Design of Analog CMOS
+   Circuits Using Pre-Computed Lookup Tables*. Cambridge University
+   Press, 2017.
+3. M. J. M. Pelgrom, A. C. J. Duinmaijer and A. P. G. Welbers, "Matching
+   properties of MOS transistors," *IEEE J. Solid-State Circuits*,
+   vol. 24, no. 5, pp. 1433–1440, 1989.
+4. GlobalFoundries, *GF180MCU Open PDK*, model file `sm141064.spice`.
