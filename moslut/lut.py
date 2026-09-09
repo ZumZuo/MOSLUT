@@ -95,6 +95,13 @@ class MOSLUT:
         "csb_tot": ("csb", "capbs"),
     }
 
+    # The total gate capacitance is the intrinsic Cgg plus BOTH
+    # overlaps, and it is the right denominator for a transit
+    # frequency. It is assembled separately because it has three
+    # parts, not two. Cgbo is omitted: at 2.8e-20 F it is five orders
+    # below the others and it scales with length rather than width.
+    GATE_TOTAL = ("cgg", "cgso", "cgdo")
+
     # Thresholds used by compute_valid().
     #
     #   id_w_floor        : A/m. 1e-3 A/m == 1 nA/um. Below this the
@@ -306,10 +313,15 @@ class MOSLUT:
 
     @property
     def available_quantities(self):
+        extras = sorted(self.available_totals)
+
+        if "cgg_tot" in self.available_totals:
+            extras.append("ft")
+
         return tuple(
             list(self.primitives)
             + sorted(self.DERIVED_QUANTITIES)
-            + sorted(self.available_totals)
+            + extras
         )
 
     @property
@@ -321,11 +333,16 @@ class MOSLUT:
         partner, so a v0 database offers none of them.
         """
 
-        return {
+        totals = {
             name: parts
             for name, parts in self.TOTAL_CAPACITANCES.items()
             if all(part in self.primitives for part in parts)
         }
+
+        if all(part in self.primitives for part in self.GATE_TOTAL):
+            totals["cgg_tot"] = self.GATE_TOTAL
+
+        return totals
 
     def get(self, quantity):
         quantity = quantity.lower()
@@ -344,13 +361,21 @@ class MOSLUT:
             invalid="ignore",
         ):
             if quantity in self.available_totals:
-                intrinsic, extra = self.available_totals[quantity]
-
                 # Off-diagonal intrinsic terms carry a negative sign by
                 # convention; the physical capacitance is the sum of
-                # the two magnitudes.
-                values = np.abs(self.get(intrinsic)) + np.abs(
-                    self.get(extra)
+                # the magnitudes.
+                values = sum(
+                    np.abs(self.get(part))
+                    for part in self.available_totals[quantity]
+                )
+
+            elif quantity == "ft" and "cgg_tot" in self.available_totals:
+                total = self.get("cgg_tot")
+
+                values = np.where(
+                    total > 0,
+                    self.GM / (2.0 * np.pi * total),
+                    np.nan,
                 )
 
             elif quantity == "gm_id":
@@ -444,9 +469,19 @@ class MOSLUT:
         # VDS varies along axis 2 of (L, VSB, VDS, VGS).
         vds = self.VDS[None, None, :, None]
 
+        # The model's own saturation voltage is the honest boundary
+        # when the deck recorded it; vgsteff is the square-law proxy
+        # for databases that did not.
+        if "vdsat" in self.primitives:
+            boundary = self.VDSAT
+            criteria["saturation_from"] = "vdsat"
+        else:
+            boundary = self.VOV
+            criteria["saturation_from"] = "vov"
+
         vds_required = (
             np.maximum(
-                self.VOV,
+                boundary,
                 criteria["vov_floor"],
             )
             + criteria["saturation_margin"]
@@ -493,8 +528,10 @@ class MOSLUT:
     @property
     def valid(self):
         if self._valid is None:
-            mask, _ = self.compute_valid()
+            mask, criteria = self.compute_valid()
+
             self._valid = mask
+            self.valid_criteria = criteria
 
         return self._valid
 
@@ -629,13 +666,15 @@ class MOSLUT:
         )
 
         if quantity in self.available_totals:
-            intrinsic, extra = self.available_totals[quantity]
-
-            return abs(
-                self.lookup(intrinsic, L=L, VSB=VSB, VDS=VDS, VGS=VGS)
-            ) + abs(
-                self.lookup(extra, L=L, VSB=VSB, VDS=VDS, VGS=VGS)
+            return sum(
+                abs(self.lookup(part, L=L, VSB=VSB, VDS=VDS, VGS=VGS))
+                for part in self.available_totals[quantity]
             )
+
+        if quantity == "ft" and "cgg_tot" in self.available_totals:
+            total = self.lookup("cgg_tot", L=L, VSB=VSB, VDS=VDS, VGS=VGS)
+
+            return GM / (2.0 * np.pi * total) if total > 0 else np.nan
 
         if quantity == "id_w":
             return abs(ID) / self.W_eff
@@ -1174,6 +1213,8 @@ class MOSLUT:
 
             "gds_id": float(GDS / ID),
 
+            "ro": float(1.0 / GDS),
+
             "vstar": float(2.0 * ID / GM),
 
             "gm_w": float(GM / self.W_eff),
@@ -1200,6 +1241,24 @@ class MOSLUT:
         for quantity in self.primitives:
             result[quantity] = float(
                 accumulated[quantity]
+            )
+
+        # And the physical terminal capacitances, when the database
+        # carries the overlap and junction halves. Everything that
+        # advertises itself in available_quantities must be present
+        # here, or a plot that reads op[quantity] falls over.
+        for name, parts in self.available_totals.items():
+            result[name] = float(
+                sum(abs(accumulated[part]) for part in parts)
+            )
+
+        if "cgg_tot" in self.available_totals:
+            cgg_total = result["cgg_tot"]
+
+            result["ft"] = (
+                float(GM / (2.0 * np.pi * cgg_total))
+                if cgg_total > 0
+                else np.nan
             )
 
         return result

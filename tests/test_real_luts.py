@@ -134,8 +134,11 @@ def test_validity_mask_narrows_the_reachable_range(real_kit):
     assert narrow[0] > wide[0]
     assert narrow[1] < wide[1]
 
-    # Just over half the grid survives the default criteria.
-    assert 0.5 < lut.valid.mean() < 0.62
+    # About 62% of the grid survives. The boundary is the model's own
+    # vdsat, which sits below vgsteff in moderate inversion and so
+    # admits more points than the square-law proxy did (56%).
+    assert lut.valid_criteria["saturation_from"] == "vdsat"
+    assert 0.55 < lut.valid.mean() < 0.70
 
 
 # ----------------------------------------------------------------------
@@ -224,9 +227,10 @@ def test_reference_ota_matches_its_measured_operating_point(real_kit):
     )
 
     # Measured against the extended database, with current density
-    # normalized by effective width. The widths shift by well under a
-    # percent from the drawn-width figures, in opposite directions for
-    # the two device types. C_out and therefore GBW, SR and PM_est all sit a
+    # normalized by effective width and the input pair carrying its
+    # real body bias of V_tail. That last one is why V_icm sits at
+    # 1.14 V rather than 1.04 V: the pair's source is 0.3 V above a
+    # grounded bulk, and the threshold shift is a tenth of a volt. C_out and therefore GBW, SR and PM_est all sit a
     # little below the intrinsic-only figures, which is the point:
     # those were optimistic.
     expected = {
@@ -234,16 +238,18 @@ def test_reference_ota_matches_its_measured_operating_point(real_kit):
         "V_out_dc": 2.35978,
         "V_bias_tail": 0.817656,
         "Gm": 150.0e-6,
-        "Rout": 1.60394e6,
-        "Av": 240.591,
-        "GBW": 11.6892e6,
-        "SR": 9.79269e6,
-        "PM_est": 85.8524,
+        "Rout": 1.65022e6,
+        "Av": 247.533,
+        "GBW": 11.694e6,
+        "SR": 9.79675e6,
+        "PM_est": 85.875,
         "power": 66.0e-6,
-        "W_in": 14.9547e-6,
+        "W_in": 14.8694e-6,
         "W_load": 19.9729e-6,
         "W_tail": 20.1786e-6,
-        "C_out": 2.04234e-12,
+        "C_out": 2.04149e-12,
+        "V_icm": 1.14164,
+        "ICMR_min": 1.04164,
     }
 
     for key, value in expected.items():

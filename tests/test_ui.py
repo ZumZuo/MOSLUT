@@ -461,6 +461,15 @@ def test_private_attributes_are_not_reachable(server):
     assert status == 404
 
 
+def test_non_callable_attributes_are_not_reachable(server):
+    """A data attribute is not an action, and must not 500 with a trace."""
+
+    status, body = post(server, "session")
+
+    assert status == 404
+    assert "traceback" not in body
+
+
 def test_unknown_path_is_404(server):
     try:
         urllib.request.urlopen(server + "/secrets", timeout=30)

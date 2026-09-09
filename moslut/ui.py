@@ -1245,7 +1245,11 @@ class Handler(BaseHTTPRequestHandler):
 
         handler = getattr(api, action, None)
 
-        if handler is None or action.startswith("_"):
+        if (
+            handler is None
+            or action.startswith("_")
+            or not callable(handler)
+        ):
             self._send(
                 404,
                 json.dumps({"error": f"Unknown action '{action}'."}),

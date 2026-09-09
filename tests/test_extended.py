@@ -47,9 +47,13 @@ def test_extended_database_exposes_the_extras(extended_lut):
         assert quantity in extended_lut.present_optional
         assert quantity in extended_lut.available_quantities
 
+    # The four pairwise totals, plus the three-part gate total that
+    # feeds a transit frequency including both overlaps.
     assert set(extended_lut.available_totals) == set(
         extended_lut.TOTAL_CAPACITANCES
-    )
+    ) | {"cgg_tot"}
+
+    assert "ft" in extended_lut.available_quantities
 
 
 def test_total_capacitance_is_intrinsic_plus_overlap(extended_lut):
@@ -624,3 +628,204 @@ def test_length_geometry_is_indexed_by_the_l_axis(lut):
 
     assert lut.CGBO_L.shape == lut.L.shape
     assert np.allclose(lut.CGBO_L / lut.L_eff, CGBO_PER_L, rtol=1e-9)
+
+
+# ----------------------------------------------------------------------
+# Regressions from the review
+# ----------------------------------------------------------------------
+
+def test_totals_travel_with_the_gmid_result(extended_lut):
+    """
+    Everything available_quantities advertises must be present in a
+    lookup_by_gmid result, or a plot that reads op[quantity] crashes.
+    """
+
+    op = extended_lut.lookup_by_gmid(
+        12.0,
+        L=extended_lut.L[1],
+        VDS=extended_lut.VDS[2],
+    )
+
+    # Every advertised quantity, derived ones included: "ro" was
+    # advertised for a long time without being returned here.
+    for quantity in extended_lut.available_quantities:
+        assert quantity in op, quantity
+
+    # And every one of them is reachable through lookup() as well.
+    point = dict(
+        L=extended_lut.L[1],
+        VSB=extended_lut.VSB[1],
+        VDS=extended_lut.VDS[2],
+        VGS=extended_lut.VGS[25],
+    )
+
+    for quantity in extended_lut.available_quantities:
+        value = extended_lut.lookup(quantity, **point)
+
+        assert np.isfinite(value), quantity
+
+    assert op["cgd_tot"] == pytest.approx(
+        abs(op["cgd"]) + abs(op["cgdo"]),
+        rel=1e-12,
+    )
+
+
+def test_transit_frequency_with_overlap_is_below_the_intrinsic_estimate(
+    extended_lut,
+):
+    op = extended_lut.lookup_by_gmid(
+        12.0,
+        L=extended_lut.L[1],
+        VDS=extended_lut.VDS[2],
+    )
+
+    assert op["cgg_tot"] > op["cgg"]
+    assert op["ft"] < op["ft_est"]
+
+    assert op["ft"] == pytest.approx(
+        op["gm"] / (2.0 * np.pi * op["cgg_tot"]),
+        rel=1e-12,
+    )
+
+
+def test_plotting_every_advertised_quantity_does_not_crash(extended_lut):
+    import matplotlib
+
+    matplotlib.use("Agg")
+
+    import matplotlib.pyplot as plt
+
+    from moslut.plotting import plot_vs_gmid
+
+    for quantity in extended_lut.available_quantities:
+        fig, _ = plot_vs_gmid(
+            extended_lut,
+            quantity,
+            L_values=[extended_lut.L[1]],
+            VDS=extended_lut.VDS[2],
+            points=5,
+        )
+
+        plt.close(fig)
+
+
+def test_kit_overlap_is_not_counted_twice_on_an_extended_database(
+    extended_nfet_path, extended_pfet_path,
+):
+    from moslut.design import DesignKit
+
+    without = DesignKit(
+        nmos=MOSLUT.load(extended_nfet_path),
+        pmos=MOSLUT.load(extended_pfet_path),
+        VDD=3.3,
+    )
+
+    with_kit_value = DesignKit(
+        nmos=MOSLUT.load(extended_nfet_path),
+        pmos=MOSLUT.load(extended_pfet_path),
+        VDD=3.3,
+        cgdo_n=1.9e-10,
+        cgdo_p=1.9e-10,
+    )
+
+    def stage(kit):
+        return common_source(
+            kit,
+            device="n",
+            load="current_source",
+            ID=50e-6,
+            gm_id=12.0,
+            L=kit.nmos.L[1],
+            CL=1e-12,
+            gm_id_load=10.0,
+            L_load=kit.pmos.L[1],
+            V_out_dc=1.65,
+        )
+
+    a = stage(without)
+    b = stage(with_kit_value)
+
+    assert b["C_in"] == pytest.approx(a["C_in"], rel=1e-12)
+    assert any("ignored" in w for w in b["warnings"])
+
+
+def test_mirror_output_device_ratios_belong_to_its_own_bias(extended_kit):
+    from moslut.blocks import current_mirror
+
+    lut = extended_kit.nmos
+
+    mirror = current_mirror(
+        extended_kit,
+        device="n",
+        ID_in=20e-6,
+        gm_id=10.0,
+        L=lut.L[1],
+        ratio=2.0,
+        VDS_out=lut.VDS[-1],
+    )
+
+    m2 = mirror["devices"]["M2"]
+
+    assert m2["gm_gds"] == pytest.approx(m2["gm"] / m2["gds"], rel=1e-12)
+    assert m2["vstar"] == pytest.approx(2.0 * m2["ID"] / m2["gm"], rel=1e-12)
+    assert m2["id_w"] == pytest.approx(m2["ID"] / m2["W_eff"], rel=1e-12)
+
+
+def test_ota_input_pair_defaults_to_the_tail_body_bias(extended_kit):
+    from moslut.blocks import ota_5t
+
+    common = dict(
+        input_device="n",
+        ID_tail=20e-6,
+        CL=2e-12,
+        gm_id_in=15.0,
+        L_in=extended_kit.nmos.L[1],
+        gm_id_load=10.0,
+        L_load=extended_kit.pmos.L[1],
+        gm_id_tail=10.0,
+        L_tail=extended_kit.nmos.L[2],
+        V_tail=0.30,
+    )
+
+    default = ota_5t(extended_kit, **common)
+    own_well = ota_5t(extended_kit, VSB_in=0.0, **common)
+
+    # The default pair sees V_tail of body bias and says so.
+    assert default["devices"]["M1"]["VSB"] == pytest.approx(0.30)
+    assert any("equals V_tail" in a for a in default["assumptions"])
+
+    # Body effect raises the threshold, so VGS and the input common
+    # mode both rise.
+    assert default["devices"]["M1"]["VGS"] > own_well["devices"]["M1"]["VGS"]
+    assert default["V_icm"] > own_well["V_icm"]
+
+
+def test_follower_overrides_a_contradictory_body_bias(extended_kit):
+    from moslut.blocks import source_follower
+
+    lut = extended_kit.nmos
+
+    stage = source_follower(
+        extended_kit,
+        device="n",
+        ID=50e-6,
+        gm_id=12.0,
+        L=lut.L[1],
+        VDS=lut.VDS[3],
+        CL=1e-12,
+        VSB=0.4,
+        bulk_to_source=True,
+    )
+
+    assert stage["devices"]["M1"]["VSB"] == 0.0
+    assert any("re-sized at VSB=0" in w for w in stage["warnings"])
+
+
+def test_validity_uses_the_model_saturation_voltage_when_present(
+    extended_lut, lut,
+):
+    extended_lut.valid
+    lut.valid
+
+    assert extended_lut.valid_criteria["saturation_from"] == "vdsat"
+    assert lut.valid_criteria["saturation_from"] == "vov"

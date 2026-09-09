@@ -68,16 +68,12 @@ ABETA_PFET_03V3 = _PAIR_TO_SINGLE * _PAR_K_PFET_03V3 * 1e-6
 MISMATCH_DL = 1.5e-7   # m, subtracted from L
 MISMATCH_DW = -1.0e-7  # m, subtracted from W (so effectively added)
 
-# size() has already scaled these to the sized width.
-_ALREADY_SCALED = frozenset(
-    {
-        "gm",
-        "gds",
-        "ro",
-        "ID",
-        "W",
-    }
-)
+from .lut import MOSLUT
+
+# size() has already scaled these to the sized width. One source of
+# truth: a key added to the LUT's list must be refused here too, or
+# scale_to_width() would silently apply the width ratio twice to it.
+_ALREADY_SCALED = MOSLUT.SCALED_BY_SIZE
 
 # cgbo = CGBO * L_eff, so it is proportional to length and not to
 # width. Scaling it by a width ratio would be silently wrong.

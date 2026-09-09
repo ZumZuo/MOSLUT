@@ -217,7 +217,9 @@ def matched_current(
         # have opposite width offsets, so the effective ratio is the
         # one that equals the current-density ratio.
         "W_ratio_eff": float(p["W_eff"] / n["W_eff"]),
-        "cgg_ratio": float(p["cgg_w"] * p["W"] / (n["cgg_w"] * n["W"])),
+        "cgg_ratio": float(
+            p["cgg_w"] * p["W_eff"] / (n["cgg_w"] * n["W_eff"])
+        ),
         "ft_ratio": float(p["ft_est"] / n["ft_est"]),
         "gain_ratio": float(p["gm_gds"] / n["gm_gds"]),
         "area_ratio": float(p["W"] / n["W"]),

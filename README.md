@@ -29,7 +29,7 @@ ota = ota_5t(
 )
 
 print(ota["Av"], ota["GBW"], ota["PM_est"])
-# 240.6   11.69 MHz   85.9 deg
+# 247.5   11.69 MHz   85.9 deg
 ```
 
 ---

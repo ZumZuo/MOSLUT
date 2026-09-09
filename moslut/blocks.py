@@ -54,7 +54,17 @@ def _gmb(device):
 
 
 def _overlap(kit, which, W):
-    """Gate-drain overlap capacitance for a width, in F."""
+    """
+    Gate-drain overlap capacitance NOT already supplied by the LUT.
+
+    cap() adds the database's own cgdo when the deck recorded it. This
+    stand-in exists for databases that did not, so it must return zero
+    when the LUT carries the term -- otherwise a kit constant set out
+    of habit would count the overlap twice and double C_in.
+    """
+
+    if "cgdo" in getattr(kit.device(which), "present_optional", {}):
+        return 0.0
 
     return kit.constants(which)["cgdo"] * W
 
@@ -103,6 +113,41 @@ def _compliance_limits(kit, which, magnitude):
     )
 
 
+def _pair_body_bias(result, lut, V_tail, VSB_in, name):
+    """
+    Resolve a differential pair's body bias.
+
+    None means "bulk at the rail", which is the common case and gives
+    VSB = V_tail. A value means the caller knows better -- typically 0
+    for a pair in its own well. Either way the result is clipped to
+    the characterized VSB range with a warning.
+    """
+
+    if VSB_in is None:
+        VSB_in = V_tail
+
+        assume(
+            result,
+            f"{name} bulk is at the rail, so its body bias equals "
+            f"V_tail = {V_tail:.3f} V; pass VSB_in=0 for a pair in "
+            f"its own well",
+        )
+
+    ceiling = lut.VSB[-1]
+
+    if VSB_in > ceiling:
+        warn(
+            result,
+            f"{name} body bias {VSB_in:.3f} V exceeds the characterized "
+            f"ceiling of {ceiling:.3f} V; clipped, so the body effect "
+            f"is understated",
+        )
+
+        VSB_in = ceiling
+
+    return VSB_in
+
+
 def _note_capacitance_source(result, kit, which):
     """
     Say where the capacitance in this result came from.
@@ -122,6 +167,14 @@ def _note_capacitance_source(result, kit, which):
             "terminal capacitance includes the LUT's overlap and "
             "junction terms, so the Miller effect is modelled",
         )
+
+        if kit.constants(which)["cgdo"] != 0.0:
+            warn(
+                result,
+                "kit.cgdo is set but this database already carries the "
+                "overlap capacitance, so the kit value is ignored "
+                "rather than counted twice",
+            )
 
         return
 
@@ -258,15 +311,26 @@ def current_mirror(
     gm_out = lut.lookup("gm_w", **bias) * W_out_eff
     gds_out = lut.lookup("gds_w", **bias) * W_out_eff
 
+    # Everything that depends on the bias must be re-derived at the
+    # output bias; inheriting the input device's ratios would report
+    # its gm/gds for a device sitting at a quite different VDS.
     m_out = {
         **m_in,
         "W": W_out,
         "W_eff": W_out_eff,
         "VDS": VDS_out,
         "ID": ID_out,
+        "id": ID_out * m_in["W_char_eff"] / W_out_eff,
         "gm": gm_out,
         "gds": gds_out,
         "ro": 1.0 / gds_out,
+        "gm_id": gm_out / ID_out,
+        "gds_id": gds_out / ID_out,
+        "gm_gds": gm_out / gds_out,
+        "vstar": 2.0 * ID_out / gm_out,
+        "id_w": ID_out / W_out_eff,
+        "gm_w": gm_out / W_out_eff,
+        "gds_w": gds_out / W_out_eff,
     }
 
     result["devices"] = {"M1": m_in, "M2": m_out}
@@ -784,6 +848,27 @@ def source_follower(
             "requires the device to sit in its own well",
         )
 
+        if VSB != 0.0:
+            warn(
+                result,
+                f"VSB={VSB:.3f} V was given with bulk_to_source=True; a "
+                f"bulk tied to its source has no body bias, so the "
+                f"device was re-sized at VSB=0",
+            )
+
+            VSB = 0.0
+
+            m1 = lut.size(
+                ID=ID,
+                gm_id=gm_id,
+                L=L,
+                VDS=VDS,
+                VSB=0.0,
+                use_valid=use_valid,
+            )
+
+            result["devices"]["M1"] = m1
+
     # ------------------------------------------------------------------
     # Load conductance
     # ------------------------------------------------------------------
@@ -1136,7 +1221,7 @@ def ota_5t(
     gm_id_tail,
     L_tail,
     V_tail=None,
-    VSB_in=0.0,
+    VSB_in=None,
     C_out_extra=0.0,
     use_valid=False,
 ):
@@ -1207,6 +1292,12 @@ def ota_5t(
             f"VDS={VDS_in:g} V. Lower V_tail or reduce the load's "
             f"diode drop by lowering gm_id_load."
         )
+
+    # The pair's source is the tail node, V_tail above the rail, and
+    # its bulk is at the rail. That is a body bias of V_tail, and
+    # ignoring it moves VGS by over a tenth of a volt on this device.
+    # Pass VSB_in=0 explicitly for a pair in its own well.
+    VSB_in = _pair_body_bias(result, in_lut, V_tail, VSB_in, "input pair")
 
     m1 = in_lut.size(
         ID=ID_branch,
@@ -1411,7 +1502,7 @@ def telescopic_ota(
     gm_id_tail,
     L_tail,
     V_tail=None,
-    VSB_in=0.0,
+    VSB_in=None,
     C_out_extra=0.0,
     use_valid=False,
 ):
@@ -1501,6 +1592,8 @@ def telescopic_ota(
         VDS=V_tail,
         use_valid=use_valid,
     )
+
+    VSB_in = _pair_body_bias(result, in_lut, V_tail, VSB_in, "input pair")
 
     m_in = in_lut.size(
         ID=ID_branch,
