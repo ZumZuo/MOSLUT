@@ -10,6 +10,8 @@ Run from the repository root:
     python examples/compare_devices.py
 """
 
+from pathlib import Path
+
 import matplotlib.pyplot as plt
 import numpy as np
 
@@ -24,7 +26,9 @@ from moslut.design import DesignKit
 from moslut.plotting import plot_device_comparison
 
 
-DATA_DIR = "data"
+# Resolved against this file, not the working directory, so the
+# example runs from anywhere in the repository.
+DATA_DIR = Path(__file__).resolve().parents[1] / "data"
 
 L = 1.0e-6
 VDS = 1.2

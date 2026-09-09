@@ -1,276 +1,268 @@
-# MOS LUT
+# Analog IC Design
 
-**Lookup-table-based g<sub>m</sub>/I<sub>D</sub> design for the GF180MCU 3.3 V CMOS devices.**
+Analog integrated-circuit design on open process design kits — the
+GlobalFoundries GF180MCU 180 nm and SkyWater SKY130 130 nm processes —
+using an open tool chain of Xschem, ngspice, Magic, KLayout and Netgen.
 
-MOS LUT characterizes a transistor once with ngspice and stores the
-result as a dense multidimensional table. Design then proceeds in the
-g<sub>m</sub>/I<sub>D</sub> coordinate system — by inversion level and
-channel length rather than by gate voltage — with the table supplying
-every small-signal quantity the compact model knows. A Python library
-exposes device queries, circuit-block analysis, design-space search and
-process-corner envelopes; a browser interface exposes the same
-functionality without code.
-
-The method follows Silveira, Flandre and Jespers [1] and the systematic
-treatment in Jespers and Murmann [2]. The implementation is specific to
-GF180MCU in its characterization deck and its process constants, and
-general in everything else.
-
-```python
-from moslut import MOSLUT, DesignKit
-from moslut.blocks import ota_5t
-
-kit = DesignKit(
-    nmos=MOSLUT.load("data/gf180_nfet_3v3_typical.npz"),
-    pmos=MOSLUT.load("data/gf180_pfet_3v3_typical.npz"),
-    VDD=3.3,
-)
-
-ota = ota_5t(
-    kit,
-    ID_tail=20e-6, CL=2e-12,
-    gm_id_in=15.0,   L_in=1.0e-6,
-    gm_id_load=10.0, L_load=1.0e-6,
-    gm_id_tail=10.0, L_tail=2.0e-6,
-    V_tail=0.30,
-)
-
-ota["Av"], ota["GBW"], ota["PM_est"]
-# (247.5, 11.69e6, 85.9)
-```
-
----
+The repository holds the reusable tooling developed alongside the design
+work, the environment configuration needed to reproduce the flow, and,
+as they mature, the design projects themselves.
 
 ## Contents
 
-- [Overview](#overview)
-- [Installation](#installation)
-- [The browser interface](#the-browser-interface)
-- [Characterization](#characterization)
-- [Library](#library)
-- [Accuracy and scope](#accuracy-and-scope)
-- [Documentation](#documentation)
-- [References](#references)
+- [Repository layout](#repository-layout)
+- [Tools](#tools)
+- [Environment](#environment)
+  - [Prerequisites](#prerequisites)
+  - [Directory conventions](#directory-conventions)
+  - [Process design kits](#process-design-kits)
+  - [Entering the environment](#entering-the-environment)
+  - [Model includes](#model-includes)
+- [Projects](#projects)
 
 ---
 
-## Overview
+## Repository layout
 
-A transistor chosen by V<sub>GS</sub> is chosen before its trade-offs
-are visible. Choosing by g<sub>m</sub>/I<sub>D</sub> makes the
-trade-offs the input: transconductance efficiency against bandwidth,
-intrinsic gain against headroom, area against matching. The sizing
-procedure becomes
-
-> select g<sub>m</sub>/I<sub>D</sub> → select L → read I<sub>D</sub>/W from the table → compute W
-
-and a design question can be asked as it is naturally posed:
-
-> Which operating point gives g<sub>m</sub>/I<sub>D</sub> = 15 V⁻¹ at
-> L = 0.7 µm and V<sub>DS</sub> = 1.2 V, and how wide must the device
-> be to carry 100 µA?
-
-The databases cover both 3.3 V devices over channel length, body bias,
-drain voltage and gate voltage — 34 quantities on a (30, 7, 33, 331)
-grid — including the intrinsic charge-based capacitance matrix, the
-overlap and junction capacitances, the model's own saturation voltage,
-and the effective device geometry. Circuit blocks built on the tables
-report their assumptions alongside their results.
-
----
-
-## Installation
-
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -e ".[dev]"
-pytest
+```
+.
+├── tools/
+│   └── moslut/        gm/ID lookup-table design toolkit (installable)
+├── setup/             environment scripts and Xschem configuration
+├── projects/          design projects (to be added)
+└── README.md
 ```
 
-The package depends on NumPy, SciPy and Matplotlib only. The test
-suite constructs an analytic device model of its own and therefore
-passes without any simulation data present.
-
-Regenerating the databases requires ngspice and the GF180MCU PDK.
+Three trees are deliberately absent. Tool sources, the tool installation
+prefix and the PDKs are multi-gigabyte build products; they live outside
+the repository at a location the environment scripts point to, and are
+reproduced from the instructions below rather than committed.
 
 ---
 
-## The browser interface
+## Tools
+
+### moslut — g<sub>m</sub>/I<sub>D</sub> design from lookup tables
+
+[`tools/moslut`](tools/moslut/) characterizes a transistor once with
+ngspice and stores every quantity the compact model reports as a dense
+table over channel length, body bias, drain voltage and gate voltage.
+Design then proceeds by inversion level rather than by gate voltage,
+with circuit-block analysis, design-space search and process-corner
+envelopes built on the tables. A browser interface exposes all of it
+without code.
 
 ```bash
+pip install -e "tools/moslut[dev]"
+pytest tools/moslut
 moslut-ui
 ```
 
-serves a local page at `http://127.0.0.1:8765/` with seven panels:
+The [README](tools/moslut/README.md) is the introduction and the
+[design reference](tools/moslut/DESIGN.md) documents every method and
+assumption. The package is self-contained and may be split into its own
+repository with `git subtree split --prefix=tools/moslut`.
 
-| panel | function |
-|---|---|
-| Operating point | every quantity at a bias, specified by g<sub>m</sub>/I<sub>D</sub> or by V<sub>GS</sub> |
-| Size a device | current and inversion level → width, transconductance, output resistance, capacitances |
-| Circuit blocks | mirrors, common-source stages, followers, cascodes, two OTA topologies |
-| Plots | the standard g<sub>m</sub>/I<sub>D</sub> plot set and design-space maps |
-| NFET / PFET | comparison at matched bias |
-| Matching | shortest channel length meeting a mismatch budget |
-| Corners | worst-case envelope across process corners |
-
-The server is built on the Python standard library, binds to the
-loopback interface only, and reads the local databases. Results are
-typeset as symbols with subscripts, and every quantity is labelled with
-the width it refers to.
+The current databases characterize the GF180MCU 3.3 V devices.
 
 ---
 
-## Characterization
+## Environment
 
-The device is swept in ngspice under Xschem control: a two-dimensional
-DC sweep in V<sub>GS</sub> and V<sub>DS</sub>, nested inside loops over
-body bias and a geometric ladder of channel lengths, with one binary
-RAW plot appended per combination. The deck and the reasoning behind
-each saved quantity are given in [DESIGN.md §1](DESIGN.md#1-characterization).
+### Prerequisites
 
-The RAW output is converted with
+The flow was built and verified with:
+
+| tool | version | role |
+|---|---|---|
+| ngspice | 46 | simulation |
+| Xschem | 3.4.8 | schematic capture and netlisting |
+| Magic | — | layout and extraction |
+| KLayout | — | layout viewing and DRC |
+| Netgen | — | LVS |
+| Python | 3.14 | tooling; 3.9 or later is sufficient |
+
+Each is built from source into a private prefix so that it can be
+updated independently of the distribution. Distribution packages work
+where their versions are recent enough; ngspice in particular should be
+version 42 or later for correct BSIM4 instance-parameter reporting.
+
+### Directory conventions
+
+The environment is parameterized by a single root, `EDA_HOME`, which
+holds everything too large or too machine-specific to commit:
+
+```
+$EDA_HOME/
+├── Source/        tool and PDK source trees
+├── Install/       tool installation prefix
+├── PDKs/          installed PDKs: gf180mcuD/, sky130A/
+├── Launchers/     wrappers that source the environment before each tool
+└── logs/
+```
+
+`setup/env.sh` defaults `EDA_HOME` to `$HOME/IC_Design` and exports:
+
+| variable | value | purpose |
+|---|---|---|
+| `EDA_SRC` | `$EDA_HOME/Source` | source trees |
+| `EDA_PREFIX` | `$EDA_HOME/Install` | installation prefix; prepended to `PATH` |
+| `PDK_ROOT` | `$EDA_HOME/PDKs` | parent of the installed PDKs |
+| `PDK` | `gf180mcuD` or `sky130A` | the active process |
+
+To relocate the build trees, set `EDA_HOME` before sourcing the
+environment. Nothing else needs to change.
+
+### Process design kits
+
+Both PDKs are installed through [Open_PDKs](https://github.com/RTimothyEdwards/open_pdks),
+which normalizes the foundry data into a common layout under
+`$PDK_ROOT/<pdk>/libs.tech/<tool>/` and `libs.ref/`. The variant names
+`gf180mcuD` and `sky130A` are Open_PDKs' own.
+
+**GF180MCU.** Configure Open_PDKs for the D variant only, build, and
+install into `PDK_ROOT`:
 
 ```bash
-python scripts/characterize_nfet.py --float32
-python scripts/characterize_pfet.py --float32
+cd "$EDA_SRC/open-pdks"
+
+./configure \
+    --prefix="$EDA_PREFIX" \
+    --enable-gf180mcu-pdk \
+    --with-gf180mcu-variants=D \
+    --disable-sky130-pdk \
+    --disable-avalon-sc-gf180mcu
+
+make SHARED_PDKS_PATH="$PDK_ROOT"
+make install
 ```
 
-A binary sweep of roughly 800 MB becomes a 220 MB database in about fifteen
-seconds. All five process corners of a device are simulated and
-converted with a single command:
+The GF180MCU Xschem recipe in Open_PDKs has not always agreed with the
+layout of the upstream primitive-library repository, and a build may
+need its file-copy rules adjusted before the Xschem symbols and the
+model testbenches install. If the installation completes but Xschem
+cannot find `gf180mcu_fd_pr`, the staging installer can be invoked
+directly on the built tree:
 
 ```bash
-scripts/run_corners.sh nfet path/to/nfet_template.spice
+cd "$EDA_SRC/open-pdks/gf180mcu"
+
+../common/staging_install.py -std_format \
+    -source "$PWD/gf180mcuD" \
+    -finalpath "$PDK_ROOT/gf180mcuD" \
+    -variable PDKPATH \
+    -link_from none
 ```
+
+**SKY130.** The same procedure with the SKY130 options:
+
+```bash
+./configure \
+    --prefix="$EDA_PREFIX" \
+    --enable-sky130-pdk \
+    --disable-gf180mcu-pdk
+
+make SHARED_PDKS_PATH="$PDK_ROOT"
+make install
+```
+
+**Pre-built alternative.** Both PDKs are also distributed pre-built by the
+`ciel` package manager (formerly `volare`), which installs the same
+Open_PDKs layout into `PDK_ROOT` without a source build:
+
+```bash
+pip install ciel
+ciel ls-remote --pdk gf180mcu
+ciel enable --pdk gf180mcu <version>
+ciel enable --pdk sky130 <version>
+```
+
+This route was not used to build the present environment and is
+included as the reproducible option for a fresh machine. The resulting
+directory layout is compatible with the scripts here.
+
+A correct installation places the model files at:
+
+```
+$PDK_ROOT/gf180mcuD/libs.tech/ngspice/design.ngspice
+$PDK_ROOT/gf180mcuD/libs.tech/ngspice/sm141064.ngspice
+$PDK_ROOT/sky130A/libs.tech/combined/sky130.lib.spice
+```
+
+### Entering the environment
+
+```bash
+source setup/setup.sh
+```
+
+loads the common variables, the tool locations, and the PDK selected in
+a previous session (GF180MCU if none). The active PDK is switched with
+
+```bash
+pdk gf180      # GF180MCU, variant D
+pdk sky130     # SKY130, variant A
+pdk status
+```
+
+which exports `PDK`, the tool-specific configuration paths
+(`MAGIC_RC`, `NETGEN_SETUP`, `XSCHEM_PDK_ROOT`, `KLAYOUT_PATH`), and
+records the choice for the next shell. Launch tools through the wrappers
+in `$EDA_HOME/Launchers`, which source the environment first; the Xschem
+wrapper also loads `setup/xschemrc`, which in turn loads the active
+PDK's own Xschem configuration.
+
+Switching PDKs re-exports the variables in the current shell only. A
+tool that was already running continues to use the PDK it started with.
+
+### Model includes
+
+Each PDK's Xschem configuration defines a Tcl variable holding the path
+to its models. Schematics reference that variable rather than an
+absolute path, so they netlist correctly on any machine where the
+environment has been set up:
+
+| PDK | variable | model include |
+|---|---|---|
+| GF180MCU | `$::180MCU_MODELS` | `.include $::180MCU_MODELS/design.ngspice`<br>`.lib $::180MCU_MODELS/sm141064.ngspice typical` |
+| SKY130 | `$::SKYWATER_MODELS` | `.lib $::SKYWATER_MODELS/sky130.lib.spice tt` |
+
+The variable is expanded only if the `code_shown` element carrying the
+include has Tcl evaluation enabled:
+
+```
+format="tcleval( @value )"
+```
+
+Without it, the generated netlist contains the literal variable name and
+ngspice fails to find the models. GF180MCU corner sections are `typical`,
+`ff`, `ss`, `fs` and `sf`; SKY130 corners are `tt`, `ff`, `ss`, `sf` and
+`fs`.
+
+`design.ngspice` also sets the GF180MCU statistical switches. Both
+`sw_stat_global` and `sw_stat_mismatch` default to 0, so a nominal
+simulation is exactly that; set `sw_stat_mismatch=1` for Monte Carlo
+mismatch analysis.
 
 ---
 
-## Library
+## Projects
 
-| module | role |
-|---|---|
-| `moslut.lut` | `MOSLUT`: the characterized device, queried by bias or by g<sub>m</sub>/I<sub>D</sub> |
-| `moslut.design` | `DesignKit`; width scaling; diode-connected bias; mismatch and noise |
-| `moslut.blocks` | closed-form analysis of eight circuit topologies |
-| `moslut.search` | constrained sweeps, optimization and Pareto fronts |
-| `moslut.compare` | NFET against PFET at matched bias |
-| `moslut.corners` | process-corner envelopes |
-| `moslut.plotting` | the standard plot set |
-| `moslut.characterize` | RAW sweep to database |
-
-### Device queries
-
-```python
-nmos.lookup("gm", L=0.7e-6, VDS=1.2, VGS=0.85, VSB=0.2)
-
-op = nmos.lookup_by_gmid(15, L=0.7e-6, VDS=1.2)
-op["id_w"], op["gm_gds"], op["VGS"], op["ft"]
-
-dev = nmos.size(ID=100e-6, gm_id=15, L=1e-6, VDS=1.2)
-dev["W"], dev["W_eff"], dev["gm"], dev["ro"]
-```
-
-`lookup_by_gmid` solves for the gate voltage at each grid corner
-surrounding the request and interpolates the resulting operating points;
-it never interpolates the g<sub>m</sub>/I<sub>D</sub> ratio directly.
-Derived quantities are formed from interpolated primitives, so the
-returned operating point satisfies its own algebra.
-
-### Design-space search
-
-```python
-from moslut.search import optimize
-
-study = optimize(
-    evaluate,
-    variables={"gm_id_in": np.linspace(5, 25, 21), "L_in": kit.nmos.L},
-    constraints={"GBW": (10e6, None), "Av": (200.0, None)},
-    objective="W_in", sense="min",
-)
-```
-
-The search is exhaustive over the grid. When no design is feasible the
-error reports the pass count of each constraint individually.
-
-### Corners
-
-```python
-from moslut.corners import CornerSet, worst_case, print_worst_case
-
-corners = CornerSet.load("data", VDD=3.3)
-print_worst_case(worst_case(lambda kit: ota_5t(kit, ...), corners))
-```
-
-### Examples
+Design projects will be added under `projects/` as they are completed.
+Each follows one layout:
 
 ```
-examples/ota_5t.py            sizing, constrained search, Pareto front
-examples/current_mirror.py    systematic error and matching
-examples/compare_devices.py   NFET against PFET
-examples/standard_plots.py    the canonical g_m/I_D plot set
-examples/basic.py             lookup and sizing
+projects/<name>/
+├── README.md          purpose, specification, results
+├── schematics/        Xschem .sch and .sym files — the source
+├── scripts/           analysis and post-processing
+├── docs/              derivations, figures, reports
+├── exports/           curated figures and tables
+└── simulations/       generated: netlists, RAW files (not tracked)
 ```
 
----
-
-## Accuracy and scope
-
-Every block result carries a list of the approximations that applied to
-it. The principal ones:
-
-**Capacitance.** BSIM separates each terminal capacitance into an
-intrinsic charge-model part and an overlap or junction part. The
-intrinsic gate–drain term falls to ~10⁻¹⁹ F in saturation, so a table
-holding only the intrinsic matrix cannot represent Miller
-multiplication at all. Both parts are stored and combined; a
-first-generation database without the overlap terms still loads, and
-blocks built on it report their bandwidth figures as optimistic.
-
-**Effective width.** Current density and every per-width quantity are
-normalized by the effective width, which the PDK offsets from the drawn
-width by +20 nm for the NFET and −20 nm for the PFET. Sizing returns
-both widths.
-
-**Mismatch.** Threshold and current-factor coefficients are read from
-the PDK's statistical model rather than estimated, together with its
-effective mismatch area (L − 150 nm)(W + 100 nm). Mismatch describes
-random device-to-device variation only; systematic process variation is
-handled by corners.
-
-**Body effect.** A differential pair's source sits at the tail voltage
-above a grounded bulk, and the blocks apply that body bias by default.
-
-**Not modelled.** Flicker noise, gate resistance, a bias-dependent noise
-factor, temperature, and an AC-derived f<sub>T</sub>. Interpolation
-error is not bounded. Junction capacitance follows the deck's
-single-finger, unshared-diffusion layout.
-
-The complete list is in [DESIGN.md §16](DESIGN.md#16-assumptions-collected).
-
----
-
-## Documentation
-
-[**DESIGN.md**](DESIGN.md) is the technical reference: the
-characterization procedure, the numerical methods, the conventions the
-data obeys, the equations of every circuit block, the rationale for the
-search and corner strategies, the testing approach, and every assumption
-in one place.
-
----
-
-## References
-
-1. F. Silveira, D. Flandre and P. G. A. Jespers, "A g<sub>m</sub>/I<sub>D</sub>
-   based methodology for the design of CMOS analog circuits and its
-   application to the synthesis of a silicon-on-insulator micropower
-   OTA," *IEEE J. Solid-State Circuits*, vol. 31, no. 9, pp. 1314–1319,
-   1996.
-2. P. G. A. Jespers and B. Murmann, *Systematic Design of Analog CMOS
-   Circuits Using Pre-Computed Lookup Tables*. Cambridge University
-   Press, 2017.
-3. M. J. M. Pelgrom, A. C. J. Duinmaijer and A. P. G. Welbers, "Matching
-   properties of MOS transistors," *IEEE J. Solid-State Circuits*,
-   vol. 24, no. 5, pp. 1433–1440, 1989.
-4. GlobalFoundries, *GF180MCU Open PDK*, model file `sm141064.spice`.
+`schematics/` is the source of truth. `simulations/` is generated by
+Xschem, holds files that are large and that carry absolute paths, and
+is excluded from version control; it is recreated by opening the
+schematic and netlisting. The Xschem configuration in `setup/xschemrc`
+directs netlists to the sibling `simulations/` directory automatically
+when a schematic is opened from `schematics/`.

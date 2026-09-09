@@ -7,7 +7,7 @@ Start it with
 
 or
 
-    python -m moslut.ui --data data --port 8765
+    python -m moslut.ui --port 8765
 
 and it opens a page that drives the same library the examples use:
 operating-point lookup, device sizing, circuit blocks, plots, device
@@ -1297,8 +1297,23 @@ class Handler(BaseHTTPRequestHandler):
             )
 
 
-def serve(data_dir="data", port=8765, VDD=3.3, open_browser=True):
+def default_data_dir():
+    """
+    Where the databases are unless told otherwise.
+
+    The package's own data/ directory, resolved against this file, so
+    that `moslut-ui` finds them from any working directory -- the
+    repository root included, where a bare "data" would not exist.
+    """
+
+    return Path(__file__).resolve().parents[1] / "data"
+
+
+def serve(data_dir=None, port=8765, VDD=3.3, open_browser=True):
     """Start the interface and block until interrupted."""
+
+    if data_dir is None:
+        data_dir = default_data_dir()
 
     session = Session(data_dir, VDD=VDD)
 
@@ -1340,7 +1355,14 @@ def main(argv=None):
         description="Browser interface for the MOS LUT toolkit.",
     )
 
-    parser.add_argument("--data", default="data")
+    parser.add_argument(
+        "--data",
+        default=None,
+        help=(
+            "directory holding the gf180_*_3v3_<corner>.npz databases "
+            "(default: the package's own data/ directory)"
+        ),
+    )
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--vdd", type=float, default=3.3)
     parser.add_argument(

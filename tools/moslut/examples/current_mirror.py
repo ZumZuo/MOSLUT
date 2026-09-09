@@ -20,6 +20,8 @@ Run from the repository root:
     python examples/current_mirror.py
 """
 
+from pathlib import Path
+
 import matplotlib.pyplot as plt
 import numpy as np
 
@@ -28,7 +30,9 @@ from moslut.blocks import current_mirror
 from moslut.design import DesignKit, choose_length_for_matching
 
 
-DATA_DIR = "data"
+# Resolved against this file, not the working directory, so the
+# example runs from anywhere in the repository.
+DATA_DIR = Path(__file__).resolve().parents[1] / "data"
 
 ID_IN = 20e-6
 RATIO = 2.0

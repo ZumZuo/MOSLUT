@@ -1,0 +1,33 @@
+# Xschem configuration for the design environment.
+#
+# The PDK supplies its own xschemrc, which defines the model-path
+# variables the schematics rely on:
+#
+#     GF180MCU   $::180MCU_MODELS
+#     SKY130     $::SKYWATER_MODELS
+#
+# XSCHEM_PDK_ROOT is set by setup/pdks/<pdk>.sh, so switching PDKs
+# switches which one is loaded.
+
+source $::env(XSCHEM_PDK_ROOT)/xschemrc
+
+# When a schematic is opened from a project's schematics/ directory,
+# direct netlists and simulation output to the sibling simulations/
+# directory. That directory is gitignored: everything in it is
+# generated and carries absolute paths.
+set load_file_postprocess {
+    set sch_file [file normalize [xschem get schname]]
+    set sch_dir  [file dirname $sch_file]
+
+    if {[file tail $sch_dir] eq "schematics"} {
+        set project_dir [file dirname $sch_dir]
+        set netlist_dir [file join $project_dir simulations]
+
+        if {![file isdirectory $netlist_dir]} {
+            file mkdir $netlist_dir
+        }
+
+        set netlist_dir $netlist_dir
+        puts "Xschem simulation directory: $netlist_dir"
+    }
+}

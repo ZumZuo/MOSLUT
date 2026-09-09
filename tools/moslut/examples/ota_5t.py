@@ -13,6 +13,8 @@ Run from the repository root:
     python examples/ota_5t.py
 """
 
+from pathlib import Path
+
 import matplotlib.pyplot as plt
 import numpy as np
 
@@ -23,7 +25,9 @@ from moslut.plotting import plot_gmid_length_map, plot_pareto
 from moslut.search import optimize, pareto_front
 
 
-DATA_DIR = "data"
+# Resolved against this file, not the working directory, so the
+# example runs from anywhere in the repository.
+DATA_DIR = Path(__file__).resolve().parents[1] / "data"
 
 CL = 2e-12
 
