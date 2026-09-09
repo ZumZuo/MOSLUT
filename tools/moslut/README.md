@@ -2,6 +2,8 @@
 
 **Lookup-table-based g<sub>m</sub>/I<sub>D</sub> design for the GF180MCU 3.3 V CMOS devices.**
 
+Disclaimer: Although the lookup table generation was mostly by Ziad Elgendy, the rest of this utility has been made by ChatGPT+Claude andit's validity on actual designs hasn't been tested yet.
+
 MOS LUT characterizes a transistor once with ngspice and stores the
 result as a dense multidimensional table. Design then proceeds in the
 g<sub>m</sub>/I<sub>D</sub> coordinate system — by inversion level and
