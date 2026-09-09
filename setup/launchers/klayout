@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+#
+# KLayout, with the active PDK's layer properties and DRC decks on
+# KLAYOUT_PATH.
+#
+# A KLayout built in place needs its own build directory on the
+# library path; a packaged KLayout does not, and the export is
+# harmless there.
+
+SETUP_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+source "$SETUP_DIR/setup.sh"
+
+if [ -d "$EDA_SRC/klayout/bin-release" ]; then
+    export LD_LIBRARY_PATH="$EDA_SRC/klayout/bin-release${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
+
+exec "$KLAYOUT_BIN" "$@"

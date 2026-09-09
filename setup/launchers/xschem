@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+#
+# Xschem, started against the active PDK.
+#
+# SETUP_DIR is resolved from this script's own location, so the
+# launchers work from any checkout without editing.
+
+SETUP_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+source "$SETUP_DIR/setup.sh"
+
+exec "$XSCHEM_BIN" --rcfile "$SETUP_DIR/xschemrc" "$@"

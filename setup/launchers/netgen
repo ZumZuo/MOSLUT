@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+#
+# Netgen, with the active PDK's LVS setup available as $NETGEN_SETUP.
+
+SETUP_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+source "$SETUP_DIR/setup.sh"
+
+exec "$NETGEN_BIN" "$@"

@@ -15,18 +15,19 @@ export EDA_PREFIX="$EDA_HOME/Install"
 export PDK_ROOT="$EDA_HOME/PDKs"
 export EDA_LOGS="$EDA_HOME/logs"
 
-# Launchers and the local tool prefix go first so that a tool built
-# here shadows a distribution package of the same name.
+# The directory holding this script, so the launchers and the per-PDK
+# files are found wherever the repository is checked out.
+_SETUP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# The launchers and the local tool prefix go first, so that a tool
+# built here shadows a distribution package of the same name. Both are
+# removed first, so re-sourcing this file does not lengthen PATH.
 PATH=$(echo "$PATH" | awk -v RS=: -v ORS=: \
-    '$0 != ENVIRON["EDA_HOME"]"/Launchers" && \
-     $0 != ENVIRON["EDA_PREFIX"]"/bin"')
-export PATH="$EDA_HOME/Launchers:$EDA_PREFIX/bin:${PATH%:}"
+    -v L="$_SETUP_DIR/launchers" -v B="$EDA_PREFIX/bin" \
+    '$0 != L && $0 != B && $0 != ""')
+export PATH="$_SETUP_DIR/launchers:$EDA_PREFIX/bin:${PATH%:}"
 
 export PKG_CONFIG_PATH="$EDA_PREFIX/lib/pkgconfig:$EDA_PREFIX/lib64/pkgconfig"
-
-# The directory holding this script, so the per-PDK files are found
-# wherever the repository is checked out.
-_SETUP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # pdk -- select the active process design kit for this shell.
 #

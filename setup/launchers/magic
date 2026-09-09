@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+#
+# Magic, started against the active PDK's technology file.
+
+SETUP_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+source "$SETUP_DIR/setup.sh"
+
+exec "$MAGIC_BIN" -rcfile "$MAGIC_RC" "$@"
