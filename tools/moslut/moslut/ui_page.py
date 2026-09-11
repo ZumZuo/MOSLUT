@@ -256,6 +256,49 @@ PAGE = r"""<!doctype html>
   .chip.on { background: var(--mint-mid); color: var(--green-deep); border-color: var(--mint-mid); }
 
   .muted { color: var(--muted); font-style: italic; }
+
+  .secnote {
+    margin: -4px 0 7px;
+    font-size: 13.5px;
+    font-style: italic;
+    color: var(--muted);
+  }
+
+  details.fold {
+    margin-top: 16px;
+    border-top: 1px solid var(--mint-line);
+    padding-top: 9px;
+  }
+
+  details.fold summary {
+    cursor: pointer;
+    font-size: 16px;
+    font-style: italic;
+    color: var(--green);
+    list-style: none;
+    padding-left: 15px;
+    position: relative;
+  }
+
+  details.fold summary::-webkit-details-marker { display: none; }
+
+  details.fold summary::before {
+    content: "\u25B8";
+    position: absolute;
+    left: 0;
+    color: var(--mint-mid);
+  }
+
+  details.fold[open] summary::before { content: "\u25BE"; }
+
+  details.fold summary .count {
+    color: var(--mint-mid);
+    font-size: 13px;
+    font-style: normal;
+  }
+
+  details.fold summary .count::before { content: "("; }
+  details.fold summary .count::after  { content: ")"; }
   .spinner { color: var(--muted); font-style: italic; }
 
   footer {
@@ -457,6 +500,22 @@ function rows(list) {
   }).join("")}</table>`;
 }
 
+function sections(list) {
+  if (!list || !list.length) return '<p class="muted">nothing to show</p>';
+
+  return list.map(sec => {
+    const note = sec.note ? `<p class="secnote">${sec.note}</p>` : "";
+    const body = note + rows(sec.rows);
+
+    if (sec.collapsed) {
+      return `<details class="fold"><summary>${sec.title}
+        <span class="count">${sec.rows.length}</span></summary>${body}</details>`;
+    }
+
+    return `<h3>${sec.title}</h3>${body}`;
+  }).join("");
+}
+
 function messages(result) {
   let html = "";
 
@@ -598,7 +657,7 @@ async function runOp() {
       `<p class="muted">${r.device}: gm/ID reachable here is
        ${r.gmid_range[0].toFixed(3)} to ${r.gmid_range[1].toFixed(3)} 1/V</p>` +
       (r.note ? `<div class="note">${r.note}</div>` : "") +
-      rows(r.rows);
+      sections(r.sections);
   } catch (e) { fail("op-out", e); }
 }
 
@@ -607,10 +666,8 @@ async function runSize() {
   try {
     const r = await api("size", readForm("size-form"));
     el("size-out").innerHTML =
-      "<h3>Headline</h3>" + rows(r.headline) +
-      "<h3>Everything</h3>" +
       (r.note ? `<div class="note">${r.note}</div>` : "") +
-      rows(r.rows);
+      sections(r.sections);
   } catch (e) { fail("size-out", e); }
 }
 

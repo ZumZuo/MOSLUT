@@ -65,6 +65,20 @@ def server(api):
     server.server_close()
 
 
+def flatten(result):
+    """All rows of a sectioned result, keyed by quantity."""
+
+    return {
+        row["key"]: row
+        for sec in result["sections"]
+        for row in sec["rows"]
+    }
+
+
+def titles(result):
+    return [sec["title"] for sec in result["sections"]]
+
+
 def post(base, action, payload=None):
     request = urllib.request.Request(
         f"{base}/api/{action}",
@@ -223,7 +237,7 @@ def test_operating_point_by_gmid(api):
         }
     )
 
-    keys = {row["key"] for row in result["rows"]}
+    keys = set(flatten(result))
 
     assert {"VGS", "id_w", "gm_gds", "cgdo"} <= keys
 
@@ -244,10 +258,10 @@ def test_operating_point_by_vgs(api):
         }
     )
 
-    assert any(row["key"] == "gm_id" for row in result["rows"])
+    assert "gm_id" in flatten(result)
 
 
-def test_size_reports_both_widths_and_physical_caps(api):
+def test_size_reports_both_widths_and_their_offset(api):
     lut = api.session.lut("nfet")
 
     result = api.size(
@@ -260,22 +274,19 @@ def test_size_reports_both_widths_and_physical_caps(api):
         }
     )
 
-    headline = {
-        (row["key"], row["at"]): row["value"]
-        for row in result["headline"]
-    }
+    rows = flatten(result)
 
-    assert ("W", "drawn") in headline
-    assert ("W_eff", "") in headline
-    assert ("cgd", "at this width") in headline
+    assert rows["W"]["at"] == "drawn"
+    assert rows["W"]["value"].endswith("um")
+    assert rows["W_eff"]["value"].endswith("um")
 
-    # The drawn-to-effective offset is stated outright rather than
-    # left to be spotted in the last digits.
-    assert headline[("W_offset", "drawn - effective")].endswith("nm")
+    # Stated outright rather than left to be spotted in the last digits.
+    assert rows["W_offset"]["value"].endswith("nm")
+    assert rows["W_offset"]["raw"] == pytest.approx(lut.dW, rel=1e-9)
 
-    # Formatted, not raw floats.
-    for row in result["headline"]:
-        assert "e-" not in row["value"]
+    # Formatted throughout, never a raw float.
+    for row in rows.values():
+        assert "e-" not in row["value"], row["key"]
 
 
 @pytest.mark.parametrize("name", BLOCK_ORDER)
@@ -572,13 +583,91 @@ def test_every_key_a_block_returns_has_a_label(api):
         assert "_" not in row["label"], row["key"]
 
 
-def test_size_marks_only_the_unscaled_entries(api):
+def test_size_reports_everything_at_the_sized_width(api):
     """
-    A size() result mixes two widths. ID, gm, gds and ro belong to the
-    sized device; the lower-case id, gmb and the capacitances are still
-    at the characterization width, and reading one for the other is a
-    real mistake.
+    A sizing result is about one device. Quantities inherited at the
+    characterization width are scaled here rather than reported raw:
+    a drain current of 1.87 uA beside a request for 100 uA is not
+    information.
     """
+
+    lut = api.session.lut("nfet")
+
+    ID = 100e-6
+
+    result = api.size(
+        {
+            "device": "nfet",
+            "ID": ID * 1e6,
+            "gm_id": 12.0,
+            "L": lut.L[1] * 1e6,
+            "VDS": lut.VDS[2],
+        }
+    )
+
+    rows = flatten(result)
+
+    # The lower-case id is gone entirely; there is one current, and it
+    # is the one that was asked for.
+    assert "id" not in rows
+    assert rows["ID"]["raw"] == pytest.approx(ID, rel=1e-9)
+
+    sized = api.session.lut("nfet").size(
+        ID=ID,
+        gm_id=12.0,
+        L=lut.L[1],
+        VDS=lut.VDS[2],
+    )
+
+    ratio = sized["W_eff"] / lut.W_eff
+
+    # Capacitance and charge are scaled by the width ratio.
+    assert rows["qg"]["raw"] == pytest.approx(
+        sized["qg"] * ratio,
+        rel=1e-9,
+    )
+
+    # Nothing is annotated any more, because nothing is at the wrong
+    # width.
+    assert not any(row["at"].startswith("at W") for row in rows.values())
+
+
+def test_size_groups_and_folds_the_bulk(api):
+    lut = api.session.lut("nfet")
+
+    result = api.size(
+        {
+            "device": "nfet",
+            "ID": 100.0,
+            "gm_id": 12.0,
+            "L": lut.L[1] * 1e6,
+            "VDS": lut.VDS[2],
+        }
+    )
+
+    names = titles(result)
+
+    assert names[:3] == ["Geometry", "Bias", "Operating point"]
+    assert "Design ratios" in names
+    assert "Capacitance" in names
+
+    folded = {
+        sec["title"] for sec in result["sections"] if sec["collapsed"]
+    }
+
+    # The 16-entry matrix and the charges are reference material, not
+    # a sizing readout.
+    assert "Intrinsic charge matrix" in folded
+    assert "Terminal charges" in folded
+
+    # The sections a designer reads are open.
+    for sec in result["sections"]:
+        if sec["title"] in ("Geometry", "Operating point", "Capacitance"):
+            assert not sec["collapsed"]
+
+
+def test_size_capacitance_section_is_physical(api):
+    """The headline capacitances include overlap, not just intrinsic."""
 
     lut = api.session.lut("nfet")
 
@@ -592,23 +681,24 @@ def test_size_marks_only_the_unscaled_entries(api):
         }
     )
 
-    marked = {
-        row["key"]
-        for row in result["rows"]
-        if row["at"].startswith("at W")
+    by_section = {sec["title"]: sec for sec in result["sections"]}
+
+    physical = {
+        row["key"]: row["raw"]
+        for row in by_section["Capacitance"]["rows"]
     }
 
-    # Scaled to the sized device, so never marked.
-    assert not ({"ID", "gm", "gds", "ro", "W", "W_eff"} & marked)
+    intrinsic = {
+        row["key"]: row["raw"]
+        for row in by_section["Intrinsic charge matrix"]["rows"]
+    }
 
-    # Inherited at the characterization width, so always marked.
-    assert {"id", "gmb", "cgg", "cgd", "qg"} <= marked
-
-    # Ratios and densities are width-independent either way.
-    assert not ({"gm_id", "id_w", "gm_gds", "vstar"} & marked)
+    # In saturation the intrinsic gate-drain term is negligible while
+    # the physical one is not.
+    assert physical["cgd"] > 10.0 * abs(intrinsic["cgd"])
 
 
-def test_size_note_explains_the_two_currents(api):
+def test_size_note_states_the_scaling_that_was_applied(api):
     lut = api.session.lut("nfet")
 
     result = api.size(
@@ -623,38 +713,16 @@ def test_size_note_explains_the_two_currents(api):
 
     note = result["note"]
 
-    assert "does not equal ID" in note
+    assert "at the sized width" in note
     assert f"{lut.W * 1e6:.3f} um" in note
 
 
-def test_the_two_currents_really_do_differ_by_the_width_ratio(api):
-    lut = api.session.lut("nfet")
+def test_operating_point_folds_the_absolute_values(api):
+    """
+    No width has been chosen, so the ratios and densities are the
+    answer and the absolute values are reference material.
+    """
 
-    result = api.size(
-        {
-            "device": "nfet",
-            "ID": 100.0,
-            "gm_id": 12.0,
-            "L": lut.L[1] * 1e6,
-            "VDS": lut.VDS[2],
-        }
-    )
-
-    values = {
-        row["key"]: row["raw"]
-        for row in result["rows"]
-        if row["raw"] is not None
-    }
-
-    sized = {row["key"]: row["raw"] for row in result["headline"]}
-
-    assert values["ID"] / values["id"] == pytest.approx(
-        sized["W_eff"] / lut.W_eff,
-        rel=1e-9,
-    )
-
-
-def test_operating_point_states_which_width_it_is_at(api):
     lut = api.session.lut("nfet")
 
     result = api.operating_point(
@@ -667,13 +735,24 @@ def test_operating_point_states_which_width_it_is_at(api):
         }
     )
 
-    note = result["note"]
+    open_sections = [
+        sec["title"] for sec in result["sections"] if not sec["collapsed"]
+    ]
 
-    assert f"{lut.W * 1e6:.3f} um" in note
-    assert "width-independent" in note
+    assert "Design ratios" in open_sections
+    assert "Per-width densities" in open_sections
 
-    # One note for the whole table, since nothing here is scaled.
-    assert not any(row["at"] for row in result["rows"])
+    absolute = [
+        sec for sec in result["sections"] if sec["collapsed"]
+    ]
+
+    assert len(absolute) == 1
+    assert f"{lut.W * 1e6:.3f} um" in absolute[0]["title"]
+
+    # The absolute current lives there, not in an open section.
+    assert {"id", "gm", "cgg"} <= {
+        row["key"] for row in absolute[0]["rows"]
+    }
 
 
 def test_small_voltages_get_a_prefix_not_four_decimals():

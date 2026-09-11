@@ -466,7 +466,7 @@ gm/ID reachable at every bracketing corner is 0.3157 to 27.9 1/V.
 device at L = 1 µm, V<sub>DS</sub> = 1.2 V the range is 0.32–27.9 V⁻¹ for
 the NFET and 0.44–27.1 V⁻¹ for the PFET.
 
-### 8.3 Memoization
+### 8.3 Memorization
 
 Corner solutions are cached on (g<sub>m</sub>/I<sub>D</sub>, l, vsb, vds,
 use_valid). A design sweep re-requests fixed load and tail devices many

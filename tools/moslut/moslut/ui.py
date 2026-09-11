@@ -441,6 +441,7 @@ def _build_labels():
         "cgg_w": f"{_sub('C', 'gg')}/W",
 
         # Frequency and dynamics
+        "ft": _sub("f", "T"),
         "ft_est": _sub("f", "T,est"),
         "ft_in": _sub("f", "T,in"),
         "GBW": "GBW",
@@ -498,6 +499,8 @@ def _build_labels():
         "gain_ratio": f"{_sub('g', 'm')}/{_sub('g', 'ds')} ratio",
         "ft_ratio": f"{_sub('f', 'T')} ratio",
         "cgg_ratio": f"{_sub('C', 'gg')} ratio",
+        "cgg_tot": _sub("C", "gg"),
+        "qinv": _sub("Q", "inv"),
         "gm_mismatch_rel": "Solver residual",
     }
 
@@ -566,7 +569,7 @@ _SI_UNITS = {
     "cgdo": "F", "cgso": "F", "capbd": "F", "capbs": "F",
     "cgd_tot": "F", "cgs_tot": "F", "cdb_tot": "F", "csb_tot": "F",
     "GBW": "Hz", "f_3db": "Hz", "f_p_mirror": "Hz", "f_p2": "Hz",
-    "ft_est": "Hz", "ft_in": "Hz",
+    "ft": "Hz", "ft_est": "Hz", "ft_in": "Hz",
     "power": "W", "area": "m2", "SR": "V/s",
     "qg": "C", "qd": "C", "qs": "C", "qb": "C", "qinv": "C",
     "vn_in": "V/rtHz", "vn_out": "V/rtHz",
@@ -768,6 +771,61 @@ def tabulate(mapping, skip=(), annotate=None):
 
 
 # ----------------------------------------------------------------------
+# Grouping
+#
+# A flat dump of every quantity buries the handful a designer is
+# actually reading. These helpers split a result into titled sections
+# and push the bulk -- the full charge matrix, the terminal charges --
+# behind a fold.
+# ----------------------------------------------------------------------
+
+def section(title, rows, *, collapsed=False, note=None):
+    return {
+        "title": title,
+        "rows": rows,
+        "collapsed": collapsed,
+        "note": note,
+    }
+
+
+def _present(mapping, keys):
+    """Keep only the keys a given database actually carries."""
+
+    return [key for key in keys if key in mapping]
+
+
+def at_width(sized, quantity):
+    """
+    A size() entry expressed at the sized width.
+
+    The four quantities size() already rescaled are returned as they
+    are; everything else is inherited at the characterization width
+    and is scaled here.
+    """
+
+    if quantity in MOSLUT.SCALED_BY_SIZE:
+        return sized[quantity]
+
+    return scale_to_width(sized, quantity)
+
+
+def physical_capacitance(sized, terminal):
+    """
+    Terminal capacitance at the sized width, overlap included.
+
+    Prefers the database's own total when it has one, so the value is
+    the physical capacitance rather than the intrinsic half.
+    """
+
+    total = f"{terminal}_tot"
+
+    if total in sized:
+        return scale_to_width(sized, total)
+
+    return cap(sized, terminal)
+
+
+# ----------------------------------------------------------------------
 # Request handling
 # ----------------------------------------------------------------------
 
@@ -878,17 +936,57 @@ class Api:
             use_valid=use_valid,
         )
 
+        def rows_for(keys):
+            return tabulate(
+                [(key, result[key], "") for key in _present(result, keys)]
+            )
+
+        # No width has been chosen here, so the width-independent
+        # quantities are the answer and the absolute ones are only
+        # meaningful once a device is sized. The latter are folded away.
+        sections = [
+            section("Bias", rows_for(("L", "VGS", "VDS", "VSB"))),
+            section(
+                "Design ratios",
+                rows_for(
+                    ("gm_id", "gm_gds", "gds_id", "gmb_gm", "vstar")
+                ),
+                note="independent of width",
+            ),
+            section(
+                "Per-width densities",
+                rows_for(("id_w", "gm_w", "gds_w", "cgg_w")),
+                note="independent of width",
+            ),
+            section(
+                "Headroom",
+                rows_for(("vth", "vov", "vdsat", "vdseff")),
+            ),
+            section("Speed", rows_for(("ft", "ft_est"))),
+            section(
+                f"Absolute values at W = {lut.W * 1e6:.3f} um",
+                rows_for(
+                    ("id", "gm", "gds", "gmb", "ro", "isub")
+                    + tuple(
+                        f"c{row}{column}"
+                        for row in "gdsb"
+                        for column in "gdsb"
+                    )
+                    + ("cgdo", "cgso", "capbd", "capbs")
+                    + ("qg", "qd", "qs", "qb", "qinv")
+                ),
+                collapsed=True,
+                note=(
+                    "the characterized device, not a sized one -- use "
+                    "Size a device for a real width"
+                ),
+            ),
+        ]
+
         return {
-            "rows": tabulate(result),
+            "sections": [s for s in sections if s["rows"]],
             "gmid_range": [low, high],
             "device": lut.model,
-            "note": (
-                f"Absolute quantities -- id, gm, gds, gmb and the "
-                f"capacitances -- are for the characterized device at "
-                f"W = {lut.W * 1e6:.3f} um. The ratios and densities "
-                f"(gm/ID, id_w, gm_gds, vstar) are width-independent. "
-                f"Use Size a device for a real width."
-            ),
         }
 
     def size(self, payload):
@@ -906,50 +1004,138 @@ class Api:
             use_valid=bool(payload.get("use_valid")),
         )
 
-        # Physical capacitances at the sized width, which is what a
-        # designer actually wants out of a sizing run.
-        physical = [
-            (name, cap(sized, name), "at this width")
-            for name in ("cgg", "cgs", "cgd", "cdb", "csb")
-            if name in sized
-        ]
+        # Every number below is at the sized width. The quantities
+        # size() inherits at the characterization width are scaled
+        # here rather than reported raw, because a current of 1.87 uA
+        # next to a request for 100 uA is not information.
+        def scaled(quantity):
+            return at_width(sized, quantity)
 
-        # Everything size() inherited from lookup_by_gmid is still at
-        # the characterization width; only these four were rescaled.
-        scaled = {"ID", "gm", "gds", "ro", "W", "W_eff"}
-
-        at_char_width = {
-            key: f"at W = {lut.W * 1e6:.3f} um"
-            for key in sized
-            if key in lut.primitives and key not in scaled
-        }
-
-        headline = [
+        geometry = [
             ("W", sized["W"], "drawn"),
             ("W_eff", sized["W_eff"], ""),
             ("W_offset", sized["W"] - sized["W_eff"], "drawn - effective"),
             ("L", sized["L"], ""),
-            ("ID", sized["ID"], ""),
-            ("VGS", sized["VGS"], ""),
-            ("gm", sized["gm"], ""),
-            ("gds", sized["gds"], ""),
-            ("ro", sized["ro"], ""),
-            ("gm_gds", sized["gm_gds"], ""),
-            ("vstar", sized["vstar"], ""),
-            *physical,
+            ("nf", sized.get("nf", 1.0), ""),
+            ("area", sized["W"] * sized["L"], ""),
         ]
 
+        bias = [
+            (key, sized[key], "")
+            for key in _present(sized, ("VGS", "VDS", "VSB"))
+        ]
+
+        operating = [
+            ("ID", sized["ID"], ""),
+            ("gm", sized["gm"], ""),
+            ("gds", sized["gds"], ""),
+            ("gmb", scaled("gmb"), ""),
+            ("ro", sized["ro"], ""),
+        ]
+
+        ratios = [
+            (key, sized[key], "")
+            for key in _present(
+                sized,
+                ("gm_id", "gm_gds", "gds_id", "gmb_gm", "vstar", "id_w"),
+            )
+        ]
+
+        headroom = [
+            (key, sized[key], "")
+            for key in _present(sized, ("vth", "vov", "vdsat", "vdseff"))
+        ]
+
+        capacitance = [
+            (terminal, physical_capacitance(sized, terminal), "")
+            for terminal in _present(
+                sized, ("cgg", "cgs", "cgd", "cdb", "csb")
+            )
+        ]
+
+        speed = [
+            (key, sized[key], "")
+            for key in _present(sized, ("ft", "ft_est"))
+        ]
+
+        matrix = [
+            (f"c{row}{column}", scaled(f"c{row}{column}"), "")
+            for row in "gdsb"
+            for column in "gdsb"
+            if f"c{row}{column}" in sized
+        ]
+
+        extrinsic = [
+            (key, scaled(key), "")
+            for key in _present(
+                sized, ("cgdo", "cgso", "capbd", "capbs")
+            )
+        ]
+
+        charges = [
+            (key, scaled(key), "")
+            for key in _present(sized, ("qg", "qd", "qs", "qb", "qinv"))
+        ]
+
+        leakage = [
+            (key, scaled(key), "")
+            for key in _present(sized, ("isub",))
+        ]
+
+        sections = [
+            section("Geometry", tabulate(geometry)),
+            section("Bias", tabulate(bias)),
+            section("Operating point", tabulate(operating)),
+            section(
+                "Design ratios",
+                tabulate(ratios),
+                note="independent of width",
+            ),
+            section("Headroom", tabulate(headroom)),
+            section(
+                "Capacitance",
+                tabulate(capacitance),
+                note=(
+                    "physical values: intrinsic plus overlap or "
+                    "junction"
+                    if any(f"{t}_tot" in sized for t in ("cgd", "cgs"))
+                    else "intrinsic only; this database has no overlap "
+                    "terms"
+                ),
+            ),
+            section("Speed", tabulate(speed)),
+            section(
+                "Intrinsic charge matrix",
+                tabulate(matrix),
+                collapsed=True,
+            ),
+        ]
+
+        if extrinsic:
+            sections.append(
+                section(
+                    "Overlap and junction",
+                    tabulate(extrinsic),
+                    collapsed=True,
+                )
+            )
+
+        sections.append(
+            section("Terminal charges", tabulate(charges), collapsed=True)
+        )
+
+        if leakage:
+            sections.append(
+                section("Leakage", tabulate(leakage), collapsed=True)
+            )
+
         return {
-            "headline": tabulate(headline),
-            "rows": tabulate(sized, annotate=at_char_width),
+            "sections": [s for s in sections if s["rows"]],
             "note": (
-                f"ID, gm, gds and ro are at the sized width. "
-                f"Everything marked below is still at the "
-                f"characterization width of {lut.W * 1e6:.3f} um -- "
-                f"including the lower-case id, which is why it does "
-                f"not equal ID. Scale them with "
-                f"moslut.design.scale_to_width(), or read the "
-                f"already-scaled capacitances in the headline above."
+                f"Every value is at the sized width. The device was "
+                f"characterized at {lut.W * 1e6:.3f} um and the "
+                f"per-width quantities have been scaled by "
+                f"{sized['W_eff'] / lut.W_eff:.4g}x."
             ),
         }
 
