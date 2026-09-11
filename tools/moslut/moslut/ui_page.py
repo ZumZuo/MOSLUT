@@ -128,6 +128,13 @@ PAGE = r"""<!doctype html>
     padding-bottom: 7px;
   }
 
+  .panel h4 {
+    margin: 14px 0 6px;
+    font-size: 15px;
+    font-weight: normal;
+    color: var(--green);
+  }
+
   .panel h3 {
     margin: 20px 0 8px;
     font-size: 16px;
@@ -682,10 +689,15 @@ async function runBlock() {
 
     const r = await api("block", {block: name, values, corner});
 
-    let html = `<h3>${r.topology}</h3>` + rows(r.rows);
+    let html = `<p class="muted">${r.topology}</p>` + sections(r.sections);
 
-    for (const [instance, table] of Object.entries(r.devices)) {
-      html += `<h3>${instance}</h3>` + rows(table);
+    const devices = Object.entries(r.devices);
+
+    if (devices.length) {
+      html += `<details class="fold" open><summary>Devices
+        <span class="count">${devices.length}</span></summary>` +
+        devices.map(([instance, table]) =>
+          `<h4>${instance}</h4>` + rows(table)).join("") + `</details>`;
     }
 
     el("block-out").innerHTML = html + messages(r);
@@ -711,14 +723,23 @@ async function runCompare() {
   busy("cmp-out");
   try {
     const r = await api("compare", readForm("cmp-form"));
-    el("cmp-out").innerHTML =
-      "<h3>Matched sizing</h3>" + rows(r.summary) +
-      "<h3>Quantity by quantity</h3>" +
+    const table = list =>
       `<table><tr><th>quantity</th><th>NFET</th><th>PFET</th><th>N/P</th></tr>` +
-      r.rows.map(x =>
+      list.map(x =>
         `<tr><td class="key">${x.label || x.key}</td><td>${x.nfet}</td>
          <td>${x.pfet}</td><td class="num">${x.ratio}</td></tr>`).join("") +
       `</table>`;
+
+    el("cmp-out").innerHTML =
+      "<h3>Matched sizing</h3>" + rows(r.summary) +
+      r.groups.map(sec => {
+        if (sec.collapsed) {
+          return `<details class="fold"><summary>${sec.title}
+            <span class="count">${sec.rows.length}</span></summary>` +
+            table(sec.rows) + `</details>`;
+        }
+        return `<h3>${sec.title}</h3>` + table(sec.rows);
+      }).join("");
   } catch (e) { fail("cmp-out", e); }
 }
 
@@ -752,14 +773,23 @@ async function runCorners() {
         <b>scripts/run_corners.sh</b> to get a real envelope.</div>`;
     }
 
-    html +=
-      `<table><tr><th>metric</th><th>min</th><th>at</th><th>nominal</th>
-       <th>max</th><th>at</th><th>spread</th></tr>` +
-      r.rows.map(x =>
-        `<tr><td class="key">${x.label || x.key}</td><td>${x.min}</td>
-         <td class="muted">${x.min_corner}</td><td>${x.nominal}</td>
-         <td>${x.max}</td><td class="muted">${x.max_corner}</td>
-         <td class="num">${x.spread}</td></tr>`).join("") + `</table>`;
+    html += r.sections.map(sec => {
+      const body =
+        `<table><tr><th>metric</th><th>min</th><th>at</th><th>nominal</th>
+         <th>max</th><th>at</th><th>spread</th></tr>` +
+        sec.rows.map(x =>
+          `<tr><td class="key">${x.label || x.key}</td><td>${x.min}</td>
+           <td class="muted">${x.min_corner}</td><td>${x.nominal}</td>
+           <td>${x.max}</td><td class="muted">${x.max_corner}</td>
+           <td class="num">${x.spread}</td></tr>`).join("") + `</table>`;
+
+      if (sec.collapsed) {
+        return `<details class="fold"><summary>${sec.title}
+          <span class="count">${sec.rows.length}</span></summary>${body}</details>`;
+      }
+
+      return `<h3>${sec.title}</h3>${body}`;
+    }).join("");
 
     const failed = Object.entries(r.failures);
 

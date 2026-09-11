@@ -496,6 +496,9 @@ def _build_labels():
         "load": "Load",
         "body_effect_loss": "Body-effect loss",
         "W_ratio": "W ratio",
+        "gm_gds_out": f"{_sub('g', 'm')}/{_sub('g', 'ds')} out",
+        "W_load_cas": _sub("W", "load,cas"),
+        "L_load_cas": _sub("L", "load,cas"),
         "gain_ratio": f"{_sub('g', 'm')}/{_sub('g', 'ds')} ratio",
         "ft_ratio": f"{_sub('f', 'T')} ratio",
         "cgg_ratio": f"{_sub('C', 'gg')} ratio",
@@ -572,7 +575,7 @@ _SI_UNITS = {
     "ft": "Hz", "ft_est": "Hz", "ft_in": "Hz",
     "power": "W", "area": "m2", "SR": "V/s",
     "qg": "C", "qd": "C", "qs": "C", "qb": "C", "qinv": "C",
-    "vn_in": "V/rtHz", "vn_out": "V/rtHz",
+    "vn_in": "V/\u221aHz", "vn_out": "V/\u221aHz",
 }
 
 _VOLT_KEYS = {
@@ -601,11 +604,11 @@ _RATIO_KEYS = {
 #
 # 1 A/m is exactly 1 uA/um, which is why id_w scales by one.
 _NORMALIZED = {
-    "id_w": (1.0, "uA/um"),
+    "id_w": (1.0, "\u00b5A/\u00b5m"),
     # 1 S/m is exactly 1 uS/um, the same identity as A/m == uA/um.
-    "gm_w": (1.0, "uS/um"),
-    "gds_w": (1.0, "uS/um"),
-    "cgg_w": (1e9, "fF/um"),
+    "gm_w": (1.0, "\u00b5S/\u00b5m"),
+    "gds_w": (1.0, "\u00b5S/\u00b5m"),
+    "cgg_w": (1e9, "fF/\u00b5m"),
     "gm_id": (1.0, "1/V"),
     "gds_id": (1.0, "1/V"),
     "gm_gds": (1.0, ""),
@@ -639,7 +642,7 @@ def _engineering(value, unit, digits=4):
 
     prefixes = [
         (1e12, "T"), (1e9, "G"), (1e6, "M"), (1e3, "k"),
-        (1.0, ""), (1e-3, "m"), (1e-6, "u"), (1e-9, "n"),
+        (1.0, ""), (1e-3, "m"), (1e-6, "\u00b5"), (1e-9, "n"),
         (1e-12, "p"), (1e-15, "f"), (1e-18, "a"), (1e-21, "z"),
     ]
 
@@ -689,19 +692,19 @@ def format_value(key, value):
         return f"{value * 100:.3f} %"
 
     if base == "area":
-        return f"{value * 1e12:.3f} um2"
+        return f"{value * 1e12:.3f} \u00b5m\u00b2"
 
     if base == "PM_est":
         return f"{value:.1f} deg"
 
     # Slew rate is conventionally quoted per microsecond.
     if base == "SR":
-        return f"{value / 1e6:.4g} V/us"
+        return f"{value / 1e6:.4g} V/\u00b5s"
 
     unit = _SI_UNITS.get(base)
 
     if unit == "m2":
-        return f"{value * 1e12:.3f} um2"
+        return f"{value * 1e12:.3f} \u00b5m\u00b2"
 
     if unit:
         return _engineering(
@@ -778,6 +781,98 @@ def tabulate(mapping, skip=(), annotate=None):
 # and push the bulk -- the full charge matrix, the terminal charges --
 # behind a fold.
 # ----------------------------------------------------------------------
+
+# A block result is one flat namespace covering gain, frequency, bias,
+# headroom, currents, capacitance, geometry and matching. Grouping it
+# is what makes a forty-row OTA readout scannable. The order is the
+# order a designer reads in: what the stage does, then how fast, then
+# where it sits, then what it costs.
+#
+# Blocks and corner envelopes share this vocabulary, so one table
+# serves both.
+RESULT_GROUPS = (
+    ("Gain", (
+        "Av", "Av_db", "Av_ideal_load", "gain_boost",
+        "Gm", "G_out", "Rout", "g_out", "r_out", "R",
+        "gm", "gmb", "gds", "ro",
+        "gm_in", "gm_out", "gm_cas", "gmb_cas",
+        "gds_in", "gds_out", "gds_load",
+        "ro_in", "ro_cas", "ro_out", "R_up", "R_down",
+        "gm_id", "gm_gds", "gds_id", "gmb_gm", "gm_gds_out",
+    )),
+    ("Per-width densities", (
+        "id_w", "gm_w", "gds_w", "cgg_w",
+    )),
+    ("Frequency", (
+        "GBW", "f_3db", "f_p_mirror", "f_p2", "SR", "PM_est",
+        "ft", "ft_est", "ft_in",
+    )),
+    ("Bias", (
+        "VGS", "VDS", "VSB", "VSB_cas", "VDS_in", "VDS_out",
+        "V_out_dc", "V_in_dc", "V_out", "V_in", "V_node", "V_drain",
+        "V_tail", "V_icm", "V_diode", "V_drop", "V_drop_load",
+        "V_bias_tail", "V_bias_cas", "V_shift", "V_gs",
+        "bias_residual",
+    )),
+    ("Headroom and swing", (
+        "V_out_min", "V_out_max", "output_swing", "swing",
+        "ICMR_min", "ICMR_max", "ICMR",
+        "V_stack", "V_stack_required", "V_headroom_spare",
+        "V_headroom_in", "output_compliance",
+        "vstar", "vov", "vth", "vdsat", "vdseff",
+        "V_diff_linear",
+    )),
+    ("Current and power", (
+        "ID", "ID_in", "ID_out", "ID_out_ideal", "ID_tail",
+        "ID_branch", "ratio", "m_out", "mirror_error", "power",
+    )),
+    ("Capacitance", (
+        "C_out", "C_in", "C_x", "C_mirror", "CL",
+    )),
+    ("Geometry", (
+        "W", "W_eff", "W_unit", "W_in", "W_out",
+        "W_in_eff", "W_out_eff", "W_load", "W_tail", "W_cas",
+        "W_load_cas",
+        "L", "L_in", "L_load", "L_tail", "L_cas", "L_load_cas",
+        "nf", "area",
+    )),
+    ("Mismatch and noise", (
+        "sigma_id_rel", "sigma_offset", "sigma_vth_in",
+        "sigma_vth_out", "vn_in", "vn_out", "body_effect_loss",
+    )),
+)
+
+
+def classify(keys):
+    """
+    Split result keys into ordered groups.
+
+    Returns (title, keys, collapsed) triples. Anything the table does
+    not name falls into a final folded group, so a quantity added to a
+    block later still appears rather than vanishing.
+    """
+
+    available = list(keys)
+    taken = set()
+
+    groups = []
+
+    for title, members in RESULT_GROUPS:
+        present = [
+            key for key in members if key in available
+        ]
+
+        if present:
+            groups.append((title, present, False))
+            taken.update(present)
+
+    leftover = [key for key in available if key not in taken]
+
+    if leftover:
+        groups.append(("Other", leftover, True))
+
+    return groups
+
 
 def section(title, rows, *, collapsed=False, note=None):
     return {
@@ -1178,12 +1273,41 @@ class Api:
             for instance, device in result.get("devices", {}).items()
         }
 
+        scalars = {
+            key: value
+            for key, value in result.items()
+            if key
+            not in {"topology", "devices", "warnings", "assumptions"}
+            and isinstance(value, (int, float))
+            and not isinstance(value, bool)
+        }
+
+        sections = [
+            section(
+                title,
+                tabulate([(key, scalars[key], "") for key in keys]),
+                collapsed=collapsed,
+            )
+            for title, keys, collapsed in classify(scalars)
+        ]
+
+        # Anything non-numeric the block reported, such as the load
+        # type, would be dropped by the grouping otherwise.
+        labels = {
+            key: value
+            for key, value in result.items()
+            if isinstance(value, str) and key != "topology"
+        }
+
+        if labels:
+            sections.insert(
+                0,
+                section("Configuration", tabulate(labels)),
+            )
+
         return {
             "topology": result.get("topology", name),
-            "rows": tabulate(
-                result,
-                skip={"topology", "devices", "warnings", "assumptions"},
-            ),
+            "sections": sections,
             "devices": devices,
             "warnings": result.get("warnings", []),
             "assumptions": result.get("assumptions", []),
@@ -1203,20 +1327,35 @@ class Api:
             VDS=VDS,
         )
 
-        rows = []
-
-        for quantity in compare_module.DEFAULT_QUANTITIES:
+        def row_for(quantity):
             entry = comparison[quantity]
 
-            rows.append(
-                {
-                    "key": quantity,
-                    "label": display_label(quantity),
-                    "nfet": format_value(quantity, entry["nfet"]),
-                    "pfet": format_value(quantity, entry["pfet"]),
-                    "ratio": f"{entry['ratio']:.4f}",
-                }
+            return {
+                "key": quantity,
+                "label": display_label(quantity),
+                "nfet": format_value(quantity, entry["nfet"]),
+                "pfet": format_value(quantity, entry["pfet"]),
+                "ratio": f"{entry['ratio']:.4f}",
+            }
+
+        rows = [
+            row_for(quantity)
+            for quantity in compare_module.DEFAULT_QUANTITIES
+        ]
+
+        # The same grouping the block and corner tables use, so the
+        # eight quantities read as densities, gain and bias rather than
+        # as an undifferentiated list.
+        groups = [
+            section(
+                title,
+                [row_for(key) for key in keys],
+                collapsed=collapsed,
             )
+            for title, keys, collapsed in classify(
+                compare_module.DEFAULT_QUANTITIES
+            )
+        ]
 
         matched = compare_module.matched_current(
             kit,
@@ -1237,7 +1376,11 @@ class Api:
             ]
         )
 
-        return {"rows": rows, "summary": summary}
+        return {
+            "rows": rows,
+            "groups": groups,
+            "summary": summary,
+        }
 
     def matching(self, payload):
         kit = self.session.kit(payload.get("corner"))
@@ -1253,11 +1396,11 @@ class Api:
 
         table = [
             {
-                "L": f"{row['L'] * 1e6:.4f} um",
-                "W": f"{row['W'] * 1e6:.3f} um",
+                "L": f"{row['L'] * 1e6:.4f} \u00b5m",
+                "W": f"{row['W'] * 1e6:.3f} \u00b5m",
                 "sigma": f"{row['sigma_id_rel'] * 100:.3f} %",
                 "gain": f"{row['gm_gds']:.0f}",
-                "area": f"{row['area'] * 1e12:.2f} um2",
+                "area": f"{row['area'] * 1e12:.2f} \u00b5m\u00b2",
             }
             for row in chosen["table"]
         ]
@@ -1291,33 +1434,41 @@ class Api:
             corner_set,
         )
 
-        rows = []
+        envelope = summary["envelope"]
 
-        for key, entry in summary["envelope"].items():
+        def row_for(key):
+            entry = envelope[key]
             spread = entry["spread_rel"]
 
-            rows.append(
-                {
-                    "key": key,
-                    "label": display_label(key),
-                    "min": format_value(key, entry["min"]),
-                    "min_corner": entry["min_corner"],
-                    "nominal": format_value(key, entry["nominal"]),
-                    "max": format_value(key, entry["max"]),
-                    "max_corner": entry["max_corner"],
-                    "spread": (
-                        f"{spread * 100:.1f} %"
-                        if np.isfinite(spread)
-                        else "-"
-                    ),
-                }
+            return {
+                "key": key,
+                "label": display_label(key),
+                "min": format_value(key, entry["min"]),
+                "min_corner": entry["min_corner"],
+                "nominal": format_value(key, entry["nominal"]),
+                "max": format_value(key, entry["max"]),
+                "max_corner": entry["max_corner"],
+                "spread": (
+                    f"{spread * 100:.1f} %"
+                    if np.isfinite(spread)
+                    else "-"
+                ),
+            }
+
+        sections = [
+            section(
+                title,
+                [row_for(key) for key in keys],
+                collapsed=collapsed,
             )
+            for title, keys, collapsed in classify(envelope)
+        ]
 
         return {
             "topology": summary["topology"],
             "corners": list(summary["corners"]),
             "nominal": summary["nominal_corner"],
-            "rows": rows,
+            "sections": sections,
             "failures": summary["failures"],
         }
 

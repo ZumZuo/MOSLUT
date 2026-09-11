@@ -104,7 +104,7 @@ def test_format_value_uses_engineering_units():
     assert format_value("C_out", 2.04e-12) == "2.04 pF"
     assert format_value("GBW", 1.169e7) == "11.69 MHz"
     assert format_value("VGS", 0.8419) == "0.8419 V"
-    assert format_value("SR", 9.79e6) == "9.79 V/us"
+    assert format_value("SR", 9.79e6) == "9.79 V/µs"
     assert format_value("PM_est", 85.5) == "85.5 deg"
     assert format_value("mirror_error", 0.0612) == "6.120 %"
 
@@ -115,10 +115,10 @@ def test_normalized_quantities_get_readable_units():
     1 uA/um and 1 S/m is exactly 1 uS/um, so those two scale by one.
     """
 
-    assert format_value("id_w", 0.67258) == "0.67258 uA/um"
-    assert format_value("gm_w", 10.089) == "10.089 uS/um"
-    assert format_value("gds_w", 0.028401) == "0.028401 uS/um"
-    assert format_value("cgg_w", 2.2035e-9) == "2.2035 fF/um"
+    assert format_value("id_w", 0.67258) == "0.67258 µA/µm"
+    assert format_value("gm_w", 10.089) == "10.089 µS/µm"
+    assert format_value("gds_w", 0.028401) == "0.028401 µS/µm"
+    assert format_value("cgg_w", 2.2035e-9) == "2.2035 fF/µm"
     assert format_value("gds_id", 0.042227) == "0.042227 1/V"
     assert format_value("gm_gds", 355.22) == "355.22"
 
@@ -132,8 +132,8 @@ def test_widths_keep_enough_digits_to_separate_drawn_from_effective():
     drawn = format_value("W", 1.48687e-4)
     effective = format_value("W_eff", 1.48667e-4)
 
-    assert drawn == "148.687 um"
-    assert effective == "148.667 um"
+    assert drawn == "148.687 µm"
+    assert effective == "148.667 µm"
     assert drawn != effective
 
     assert format_value("W_offset", 2e-8) == "20 nm"
@@ -147,12 +147,12 @@ def test_very_small_capacitances_still_get_a_prefix():
 def test_format_value_handles_labelled_keys():
     """Headline tables use keys like 'W (drawn)'."""
 
-    assert format_value("W (drawn)", 1.48687e-4) == "148.687 um"
+    assert format_value("W (drawn)", 1.48687e-4) == "148.687 µm"
     assert format_value("cgg (sized)", 3.3e-13) == "330 fF"
 
     # The comparison summary labels this way so the unit still resolves.
-    assert format_value("W (nfet, drawn)", 2.3161e-5) == "23.161 um"
-    assert format_value("gm (shared)", 5e-4) == "500 uS"
+    assert format_value("W (nfet, drawn)", 2.3161e-5) == "23.161 µm"
+    assert format_value("gm (shared)", 5e-4) == "500 µS"
 
 
 def test_format_value_survives_awkward_input():
@@ -277,8 +277,8 @@ def test_size_reports_both_widths_and_their_offset(api):
     rows = flatten(result)
 
     assert rows["W"]["at"] == "drawn"
-    assert rows["W"]["value"].endswith("um")
-    assert rows["W_eff"]["value"].endswith("um")
+    assert rows["W"]["value"].endswith("µm")
+    assert rows["W_eff"]["value"].endswith("µm")
 
     # Stated outright rather than left to be spotted in the last digits.
     assert rows["W_offset"]["value"].endswith("nm")
@@ -306,9 +306,18 @@ def test_every_block_runs_from_its_own_defaults(api, name):
     result = api.block({"block": name, "values": values})
 
     assert result["topology"]
-    assert result["rows"]
+    assert result["sections"]
     assert isinstance(result["warnings"], list)
     assert isinstance(result["assumptions"], list)
+
+    # Grouping must not drop a quantity: the catch-all is folded, not
+    # discarded, and nothing reaches the page unlabelled.
+    for sec in result["sections"]:
+        assert sec["rows"]
+
+        for row in sec["rows"]:
+            assert row["label"]
+            assert "_" not in row["label"]
 
 
 def test_unknown_block_is_rejected(api):
@@ -336,8 +345,8 @@ def test_compare_returns_both_devices_and_a_ratio(api):
     assert ("W_ratio", "effective, P/N") in summary
 
     # The same symbol appears twice, distinguished by its qualifier.
-    assert summary[("W", "NFET, drawn")].endswith("um")
-    assert summary[("W", "PFET, drawn")].endswith("um")
+    assert summary[("W", "NFET, drawn")].endswith("µm")
+    assert summary[("W", "PFET, drawn")].endswith("µm")
     assert summary[("gm", "identical by construction")].endswith("S")
 
     # Every quantity gets a typeset symbol, never a raw identifier.
@@ -361,7 +370,7 @@ def test_matching_returns_a_trade_table(api):
 
     assert result["headline"]
     assert len(result["table"]) == len(lut.L)
-    assert result["table"][0]["L"].endswith("um")
+    assert result["table"][0]["L"].endswith("µm")
 
 
 @pytest.mark.parametrize(
@@ -415,8 +424,12 @@ def test_corners_reports_an_envelope(api):
     )
 
     assert result["corners"] == ["typical"]
-    assert result["rows"]
+    assert result["sections"]
     assert result["failures"] == {}
+
+    for sec in result["sections"]:
+        for row in sec["rows"]:
+            assert {"min", "max", "nominal", "spread"} <= set(row)
 
 
 def test_missing_databases_give_a_useful_message(tmp_path):
@@ -504,7 +517,7 @@ def test_tabulate_annotates_without_breaking_the_unit_lookup():
     assert rows[0]["at"] == "at W = 2.800 um"
 
     # The value still formats from the base key.
-    assert rows[0]["value"] == "1.87 uA"
+    assert rows[0]["value"] == "1.87 µA"
 
 
 def test_tabulate_accepts_the_list_form_for_repeated_keys():
@@ -519,7 +532,7 @@ def test_tabulate_accepts_the_list_form_for_repeated_keys():
 
     assert [row["label"] for row in rows] == ["W", "W"]
     assert [row["at"] for row in rows] == ["NFET, drawn", "PFET, drawn"]
-    assert rows[0]["value"].endswith("um")
+    assert rows[0]["value"].endswith("µm")
 
 
 def test_display_labels_are_symbols_with_subscripts():
@@ -574,7 +587,7 @@ def test_every_key_a_block_returns_has_a_label(api):
         }
     )
 
-    for row in result["rows"]:
+    for row in flatten(result).values():
         assert row["label"], row["key"]
 
         # No label is a bare snake_case identifier: an underscore
@@ -785,3 +798,98 @@ def test_page_has_no_javascript_style_css_escapes():
     # nothing to escape wrongly.
     assert 'content: "▸";' in style
     assert 'content: "▾";' in style
+
+
+# ----------------------------------------------------------------------
+# Grouping
+# ----------------------------------------------------------------------
+
+def test_classify_orders_groups_and_keeps_everything():
+    from moslut.ui import classify
+
+    keys = ["power", "Av", "GBW", "W_in", "V_out_dc", "not_a_real_key"]
+
+    groups = classify(keys)
+
+    titles = [title for title, _, _ in groups]
+
+    # Gain first, then frequency, then where it sits, then what it costs.
+    assert titles.index("Gain") < titles.index("Frequency")
+    assert titles.index("Frequency") < titles.index("Bias")
+
+    # Nothing is lost: the unrecognised key lands in a folded catch-all.
+    assert ("Other", ["not_a_real_key"], True) in groups
+
+    placed = [key for _, members, _ in groups for key in members]
+    assert sorted(placed) == sorted(keys)
+
+
+@pytest.mark.parametrize("name", BLOCK_ORDER)
+def test_no_block_quantity_falls_into_the_catch_all(api, name):
+    """
+    Every quantity a block reports has a home. A key in "Other" means
+    the grouping table needs extending, not that the reader should
+    hunt for it.
+    """
+
+    lut = api.session.lut("nfet")
+
+    values = {f["name"]: f["default"] for f in BLOCK_FORMS[name]}
+
+    for key in list(values):
+        if key.startswith("L") and isinstance(values[key], (int, float)):
+            values[key] = lut.L[1] * 1e6
+
+    result = api.block({"block": name, "values": values})
+
+    assert "Other" not in titles(result)
+
+
+def test_corner_envelope_is_grouped_like_a_block(api):
+    lut = api.session.lut("nfet")
+
+    result = api.corners(
+        {
+            "block": "ota_5t",
+            "values": {
+                "input_device": "nfet", "ID_tail": 20.0, "CL": 2.0,
+                "gm_id_in": 15.0, "L_in": lut.L[1] * 1e6,
+                "gm_id_load": 10.0, "L_load": lut.L[1] * 1e6,
+                "gm_id_tail": 10.0, "L_tail": lut.L[2] * 1e6,
+                "V_tail": 0.30,
+            },
+        }
+    )
+
+    names = [sec["title"] for sec in result["sections"]]
+
+    assert "Gain" in names
+    assert "Other" not in names
+
+
+def test_compare_quantities_are_grouped(api):
+    lut = api.session.lut("nfet")
+
+    result = api.compare(
+        {
+            "gm_id": 10.0,
+            "L": lut.L[1] * 1e6,
+            "VDS": lut.VDS[2],
+            "ID": 50.0,
+        }
+    )
+
+    names = [sec["title"] for sec in result["groups"]]
+
+    assert "Per-width densities" in names
+    assert "Other" not in names
+
+    # The flat list is still there for anything that wants it.
+    assert len(result["rows"]) == sum(
+        len(sec["rows"]) for sec in result["groups"]
+    )
+
+
+def test_area_uses_a_squared_sign():
+    assert format_value("area", 1.1e-10) == "110.000 µm²"
+    assert "um2" not in format_value("area", 1.1e-10)
