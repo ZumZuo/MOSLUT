@@ -767,3 +767,21 @@ def test_small_voltages_get_a_prefix_not_four_decimals():
     # Bias voltages stay in volts, where four decimals is right.
     assert format_value("VGS", 0.7377) == "0.7377 V"
     assert format_value("V_out_dc", 2.3598) == "2.3598 V"
+
+
+def test_page_has_no_javascript_style_css_escapes():
+    """
+    CSS escapes are \\25B8; the \\u25B8 form is JavaScript's. CSS reads
+    the \\u as a literal "u", so the hex digits render as text.
+    """
+
+    from moslut.ui_page import PAGE
+
+    style = PAGE[PAGE.index("<style>"):PAGE.index("</style>")]
+
+    assert "\\u" not in style
+
+    # The disclosure markers are literal characters, so there is
+    # nothing to escape wrongly.
+    assert 'content: "▸";' in style
+    assert 'content: "▾";' in style

@@ -276,20 +276,21 @@ PAGE = r"""<!doctype html>
     font-style: italic;
     color: var(--green);
     list-style: none;
-    padding-left: 15px;
-    position: relative;
+    display: flex;
+    align-items: baseline;
+    gap: 7px;
   }
 
   details.fold summary::-webkit-details-marker { display: none; }
 
   details.fold summary::before {
-    content: "\u25B8";
-    position: absolute;
-    left: 0;
+    content: "▸";
     color: var(--mint-mid);
+    font-style: normal;
+    flex: none;
   }
 
-  details.fold[open] summary::before { content: "\u25BE"; }
+  details.fold[open] summary::before { content: "▾"; }
 
   details.fold summary .count {
     color: var(--mint-mid);
