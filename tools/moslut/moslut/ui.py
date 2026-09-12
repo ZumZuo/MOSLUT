@@ -30,6 +30,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
+import re
+
 import numpy as np
 
 from . import blocks as blocks_module
@@ -330,6 +332,53 @@ class Session:
 # writes: V_GS, g_m/I_D, C_gd, W_eff. These render as HTML, so the
 # subscripts are real.
 # ----------------------------------------------------------------------
+
+# Symbols that may appear inside prose -- assumptions, warnings,
+# notes -- and should be set with a real subscript there too. An
+# explicit list rather than a pattern, because "use_valid" and
+# "scale_to_width" also contain underscores and must be left alone.
+_PROSE_SYMBOLS = (
+    "ICMR_max", "ICMR_min", "GBW",
+    "V_DS", "V_GS", "V_SB", "V_TH", "V_D", "V_G", "V_S", "V_B",
+    "V_tail", "V_out", "V_in", "V_diff,lin", "V_dsat", "V_ov",
+    "VSB_in", "VSB_cas", "VDS_in", "VDS_out",
+    "C_out", "C_in", "C_gd", "C_gs", "C_gg", "C_db", "C_sb",
+    "R_out", "G_m", "g_m", "g_ds", "g_mb", "r_o",
+    "I_D", "I_out", "I_in", "I_tail", "f_3dB", "f_T", "A_mis",
+    "W_eff", "L_eff", "A_VT", "PM_est", "SR",
+)
+
+# Longest first, so V_DS is matched before V_D.
+_PROSE_PATTERN = re.compile(
+    "(?<![A-Za-z0-9_])("
+    + "|".join(
+        re.escape(symbol)
+        for symbol in sorted(_PROSE_SYMBOLS, key=len, reverse=True)
+    )
+    + ")(?![A-Za-z0-9_])"
+)
+
+
+def typeset(text):
+    """
+    Render the symbols in a sentence with real subscripts.
+
+    Applied to assumptions, warnings and notes, which are written once
+    in the library and read both in a terminal and on the page.
+    """
+
+    def replace(match):
+        symbol = match.group(1)
+
+        if "_" not in symbol:
+            return symbol
+
+        base, subscript = symbol.split("_", 1)
+
+        return _sub(base, subscript)
+
+    return _PROSE_PATTERN.sub(replace, text)
+
 
 def _sub(base, subscript):
     return f"{base}<sub>{subscript}</sub>"
@@ -879,7 +928,7 @@ def section(title, rows, *, collapsed=False, note=None):
         "title": title,
         "rows": rows,
         "collapsed": collapsed,
-        "note": note,
+        "note": typeset(note) if note else None,
     }
 
 
@@ -1153,6 +1202,13 @@ class Api:
             for key in _present(sized, ("ft", "ft_est"))
         ]
 
+        # The folds are far from the note at the top, so each states
+        # the width again. Everything here is scaled, not raw.
+        at_this_width = (
+            f"at the sized width, W_eff = "
+            f"{sized['W_eff'] * 1e6:.3f} \u00b5m"
+        )
+
         matrix = [
             (f"c{row}{column}", scaled(f"c{row}{column}"), "")
             for row in "gdsb"
@@ -1203,6 +1259,7 @@ class Api:
                 "Intrinsic charge matrix",
                 tabulate(matrix),
                 collapsed=True,
+                note=at_this_width,
             ),
         ]
 
@@ -1212,21 +1269,32 @@ class Api:
                     "Overlap and junction",
                     tabulate(extrinsic),
                     collapsed=True,
+                    note=at_this_width,
                 )
             )
 
         sections.append(
-            section("Terminal charges", tabulate(charges), collapsed=True)
+            section(
+                "Terminal charges",
+                tabulate(charges),
+                collapsed=True,
+                note=at_this_width,
+            )
         )
 
         if leakage:
             sections.append(
-                section("Leakage", tabulate(leakage), collapsed=True)
+                section(
+                    "Leakage",
+                    tabulate(leakage),
+                    collapsed=True,
+                    note=at_this_width,
+                )
             )
 
         return {
             "sections": [s for s in sections if s["rows"]],
-            "note": (
+            "note": typeset(
                 f"Every value is at the sized width. The device was "
                 f"characterized at {lut.W * 1e6:.3f} um and the "
                 f"per-width quantities have been scaled by "
@@ -1256,6 +1324,8 @@ class Api:
 
         result = getattr(blocks_module, name)(kit, **values)
 
+        roles = result.get("device_roles", {})
+
         devices = {
             instance: tabulate(
                 [
@@ -1271,6 +1341,19 @@ class Api:
                 ]
             )
             for instance, device in result.get("devices", {}).items()
+        }
+
+        # A result listing M1, M3 and M5 for a five-transistor OTA has
+        # to say where M2 and M4 went.
+        device_labels = {
+            instance: {
+                "instances": roles.get(instance, {}).get(
+                    "instances", instance
+                ),
+                "role": roles.get(instance, {}).get("role", ""),
+                "count": roles.get(instance, {}).get("count", 1),
+            }
+            for instance in devices
         }
 
         scalars = {
@@ -1309,8 +1392,13 @@ class Api:
             "topology": result.get("topology", name),
             "sections": sections,
             "devices": devices,
-            "warnings": result.get("warnings", []),
-            "assumptions": result.get("assumptions", []),
+            "device_labels": device_labels,
+            "warnings": [
+                typeset(text) for text in result.get("warnings", [])
+            ],
+            "assumptions": [
+                typeset(text) for text in result.get("assumptions", [])
+            ],
         }
 
     def compare(self, payload):
@@ -1396,13 +1484,41 @@ class Api:
 
         table = [
             {
-                "L": f"{row['L'] * 1e6:.4f} \u00b5m",
-                "W": f"{row['W'] * 1e6:.3f} \u00b5m",
-                "sigma": f"{row['sigma_id_rel'] * 100:.3f} %",
+                "L": f"{row['L'] * 1e6:.4f}",
+                "W": f"{row['W'] * 1e6:.3f}",
+                "sigma": f"{row['sigma_id_rel'] * 100:.3f}",
                 "gain": f"{row['gm_gds']:.0f}",
-                "area": f"{row['area'] * 1e12:.2f} \u00b5m\u00b2",
+                "area": f"{row['area'] * 1e12:.2f}",
             }
             for row in chosen["table"]
+        ]
+
+        # Bare column names left the reader guessing which width, and
+        # what "gain" and "sigma" referred to.
+        columns = [
+            {"key": "L", "label": display_label("L"), "unit": "\u00b5m"},
+            {
+                "key": "W",
+                "label": display_label("W"),
+                "unit": "\u00b5m",
+                "note": "drawn",
+            },
+            {
+                "key": "sigma",
+                "label": display_label("sigma_id_rel"),
+                "unit": "%",
+            },
+            {
+                "key": "gain",
+                "label": display_label("gm_gds"),
+                "unit": "",
+            },
+            {
+                "key": "area",
+                "label": display_label("area"),
+                "unit": "\u00b5m\u00b2",
+                "note": "per device",
+            },
         ]
 
         return {
@@ -1415,6 +1531,13 @@ class Api:
                 ]
             ),
             "table": table,
+            "columns": columns,
+            "note": typeset(
+                f"Sized at the requested current and gm/ID, so W "
+                f"follows from the table and the gate area depends on "
+                f"L alone. Mismatch is the single-device \u03c3(I_D)/I_D; "
+                f"a matched pair is \u221a2 worse."
+            ),
         }
 
     def corners(self, payload):

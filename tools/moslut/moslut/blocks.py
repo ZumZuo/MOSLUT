@@ -113,6 +113,28 @@ def _compliance_limits(kit, which, magnitude):
     )
 
 
+def _roles(result, mapping):
+    """
+    Say what each sized device is, and how many of it there are.
+
+    A result that lists M1, M3 and M5 for a five-transistor OTA leaves
+    the reader to work out where M2 and M4 went. They are the matched
+    partners of M1 and M3: identical by construction, so only one of
+    each is sized, and the reported area already counts both.
+    """
+
+    result["device_roles"] = {
+        instance: {
+            "instances": instances,
+            "role": role,
+            "count": count,
+        }
+        for instance, (instances, role, count) in mapping.items()
+    }
+
+    return result
+
+
 def _pair_body_bias(result, lut, V_tail, VSB_in, name):
     """
     Resolve a differential pair's body bias.
@@ -197,17 +219,17 @@ def _note_capacitance_source(result, kit, which):
 def _single_pole_note(result):
     assume(
         result,
-        "single dominant pole: f_3db = 1/(2*pi*Rout*C_out) and "
-        "GBW = Gm/(2*pi*C_out)",
+        "single dominant pole:  f_3dB = 1 / (2\u03c0 \u00b7 R_out \u00b7 C_out)  and  GBW = G_m / (2\u03c0 \u00b7 C_out)",
     )
 
 
 def _mismatch_note(result):
     assume(
         result,
-        "mismatch uses the GF180MCU PDK's own Pelgrom coefficients "
-        "and its effective area (L-150nm)*(W+100nm); it covers random "
-        "device-to-device spread only, not global process corners",
+        "mismatch uses the GF180MCU PDK's own Pelgrom coefficients over "
+        "its effective area  A_mis = (L \u2212 150 nm)(W + 100 nm);  it "
+        "covers random device-to-device spread only, not global process "
+        "corners",
     )
 
 
@@ -334,6 +356,14 @@ def current_mirror(
     }
 
     result["devices"] = {"M1": m_in, "M2": m_out}
+
+    _roles(
+        result,
+        {
+            "M1": ("M1", "input, diode-connected", 1),
+            "M2": ("M2", "output", 1),
+        },
+    )
 
     ID_out_ideal = ratio * ID_in
 
@@ -475,6 +505,8 @@ def diode_load(
     )
 
     result["devices"] = {"M": m}
+
+    _roles(result, {"M": ("M", "diode-connected load", 1)})
 
     gmb = _gmb(m)
 
@@ -630,8 +662,13 @@ def common_source(
 
     result["devices"] = {"M1": m1}
 
+    roles = {"M1": ("M1", "driver", 1)}
+
     if m_load is not None:
         result["devices"]["MLOAD"] = m_load
+        roles["MLOAD"] = ("MLOAD", f"{load.replace('_', ' ')} load", 1)
+
+    _roles(result, roles)
 
     # ------------------------------------------------------------------
     # Gain, in LUT-native ratio form
@@ -839,6 +876,8 @@ def source_follower(
 
     result["devices"] = {"M1": m1}
 
+    _roles(result, {"M1": ("M1", "follower", 1)})
+
     gmb = 0.0 if bulk_to_source else _gmb(m1)
 
     if bulk_to_source:
@@ -891,6 +930,12 @@ def source_follower(
         result["devices"]["MTAIL"] = m_tail
 
         G_load = m_tail["gds"]
+
+        result["device_roles"]["MTAIL"] = {
+            "instances": "MTAIL",
+            "role": "tail current source",
+            "count": 1,
+        }
 
     else:
         assume(
@@ -999,6 +1044,10 @@ def differential_pair(
 
     result["devices"] = {"M1": m1}
 
+    # Both halves are identical by construction, so one sizing covers
+    # the pair; the reported area counts both.
+    _roles(result, {"M1": ("M1, M2", "matched pair", 2)})
+
     s_vth = sigma_vth(
         kit,
         device=device,
@@ -1045,7 +1094,7 @@ def differential_pair(
 
     assume(
         result,
-        "V_diff_linear = sqrt(2)*V* is the square-law linear-range "
+        "V_diff,lin = \u221a2 \u00b7 V* is the square-law linear-range "
         "estimate, optimistic in weak inversion",
     )
 
@@ -1126,6 +1175,14 @@ def cascode_stage(
     )
 
     result["devices"] = {"M1": m_in, "M2": m_cas}
+
+    _roles(
+        result,
+        {
+            "M1": ("M1", "input transconductor", 1),
+            "M2": ("M2", "cascode", 1),
+        },
+    )
 
     ro_in = m_in["ro"]
     ro_cas = m_cas["ro"]
@@ -1319,6 +1376,18 @@ def ota_5t(
 
     result["devices"] = {"M1": m1, "M3": m3, "M5": m5}
 
+    # M2 and M4 are the matched partners of M1 and M3. Only one of
+    # each pair is sized because they are identical by construction;
+    # the reported area counts both.
+    _roles(
+        result,
+        {
+            "M1": ("M1, M2", "input pair, matched", 2),
+            "M3": ("M3, M4", "mirror load, matched", 2),
+            "M5": ("M5", "tail current source", 1),
+        },
+    )
+
     # ------------------------------------------------------------------
     # Small signal
     # ------------------------------------------------------------------
@@ -1470,8 +1539,8 @@ def ota_5t(
 
     assume(
         result,
-        "ICMR_max uses the square-law saturation boundary "
-        "V_D >= V_G - V_TH with the LUT's bias-dependent vth",
+        "ICMR_max uses the square-law saturation boundary  "
+        "V_D \u2265 V_G \u2212 V_TH,  with the LUT's bias-dependent V_TH",
     )
 
     _note_capacitance_source(result, kit, input_device)
@@ -1651,6 +1720,19 @@ def telescopic_ota(
         "M4": m_load,
         "M5": m_tail,
     }
+
+    # Every branch device is half of a matched pair; only the tail is
+    # single. The reported area counts both halves of each.
+    _roles(
+        result,
+        {
+            "M1": ("M1, M1'", "input pair, matched", 2),
+            "M2": ("M2, M2'", "input cascodes, matched", 2),
+            "M3": ("M3, M3'", "load cascodes, matched", 2),
+            "M4": ("M4, M4'", "load pair, matched", 2),
+            "M5": ("M5", "tail current source", 1),
+        },
+    )
 
     # ------------------------------------------------------------------
     # Two boosted stacks in parallel

@@ -370,7 +370,21 @@ def test_matching_returns_a_trade_table(api):
 
     assert result["headline"]
     assert len(result["table"]) == len(lut.L)
-    assert result["table"][0]["L"].endswith("µm")
+
+    # Units live in the column headers now, so the cells are bare
+    # numbers and the columns carry the symbol, unit and qualifier.
+    assert result["table"][0]["L"].replace(".", "").isdigit()
+
+    columns = {c["key"]: c for c in result["columns"]}
+
+    assert set(columns) == {"L", "W", "sigma", "gain", "area"}
+    assert columns["L"]["unit"] == "µm"
+    assert columns["W"]["note"] == "drawn"
+    assert columns["area"]["unit"] == "µm²"
+
+    # "sigma" and "gain" were bare words; they now name what they are.
+    assert "sub" in columns["sigma"]["label"]
+    assert "sub" in columns["gain"]["label"]
 
 
 @pytest.mark.parametrize(
@@ -893,3 +907,134 @@ def test_compare_quantities_are_grouped(api):
 def test_area_uses_a_squared_sign():
     assert format_value("area", 1.1e-10) == "110.000 µm²"
     assert "um2" not in format_value("area", 1.1e-10)
+
+
+# ----------------------------------------------------------------------
+# Saying what a number refers to
+# ----------------------------------------------------------------------
+
+def test_folded_sizing_sections_state_their_width(api):
+    """
+    The folds sit far below the note at the top of the tab. Each one
+    repeats the width so a reader who scrolls straight to the charge
+    matrix is not left guessing.
+    """
+
+    lut = api.session.lut("nfet")
+
+    result = api.size(
+        {
+            "device": "nfet",
+            "ID": 100.0,
+            "gm_id": 12.0,
+            "L": lut.L[1] * 1e6,
+            "VDS": lut.VDS[2],
+        }
+    )
+
+    folded = [sec for sec in result["sections"] if sec["collapsed"]]
+
+    assert folded
+
+    for sec in folded:
+        assert sec["note"], sec["title"]
+        assert "sized width" in sec["note"]
+
+
+def test_blocks_name_their_matched_pairs(api):
+    """
+    A five-transistor OTA that lists M1, M3 and M5 must say that M2
+    and M4 are their matched partners.
+    """
+
+    lut = api.session.lut("nfet")
+
+    result = api.block(
+        {
+            "block": "ota_5t",
+            "values": {
+                "input_device": "nfet", "ID_tail": 20.0, "CL": 2.0,
+                "gm_id_in": 15.0, "L_in": lut.L[1] * 1e6,
+                "gm_id_load": 10.0, "L_load": lut.L[1] * 1e6,
+                "gm_id_tail": 10.0, "L_tail": lut.L[2] * 1e6,
+                "V_tail": 0.30,
+            },
+        }
+    )
+
+    labels = result["device_labels"]
+
+    assert labels["M1"]["instances"] == "M1, M2"
+    assert labels["M3"]["instances"] == "M3, M4"
+    assert labels["M5"]["instances"] == "M5"
+
+    assert labels["M1"]["count"] == 2
+    assert labels["M5"]["count"] == 1
+
+    for meta in labels.values():
+        assert meta["role"]
+
+
+@pytest.mark.parametrize("name", BLOCK_ORDER)
+def test_every_sized_device_has_a_role(api, name):
+    lut = api.session.lut("nfet")
+
+    values = {f["name"]: f["default"] for f in BLOCK_FORMS[name]}
+
+    for key in list(values):
+        if key.startswith("L") and isinstance(values[key], (int, float)):
+            values[key] = lut.L[1] * 1e6
+
+    result = api.block({"block": name, "values": values})
+
+    assert set(result["device_labels"]) == set(result["devices"])
+
+    for meta in result["device_labels"].values():
+        assert meta["role"]
+        assert meta["instances"]
+
+
+def test_prose_symbols_are_typeset_but_identifiers_are_not():
+    from moslut.ui import typeset
+
+    assert typeset("f_3dB = 1 / (2π · R_out · C_out)") == (
+        "f<sub>3dB</sub> = 1 / (2π · R<sub>out</sub> · C<sub>out</sub>)"
+    )
+
+    assert typeset("pass VSB_in=0") == "pass VSB<sub>in</sub>=0"
+
+    # Python identifiers contain underscores too and must survive.
+    for text in (
+        "use moslut.design.scale_to_width()",
+        "pass use_valid=True",
+        "see sigma_id_rel",
+        "run scripts/run_corners.sh",
+    ):
+        assert typeset(text) == text
+
+
+def test_block_prose_reaches_the_page_typeset(api):
+    lut = api.session.lut("nfet")
+
+    result = api.block(
+        {
+            "block": "ota_5t",
+            "values": {
+                "input_device": "nfet", "ID_tail": 20.0, "CL": 2.0,
+                "gm_id_in": 15.0, "L_in": lut.L[1] * 1e6,
+                "gm_id_load": 10.0, "L_load": lut.L[1] * 1e6,
+                "gm_id_tail": 10.0, "L_tail": lut.L[2] * 1e6,
+                "V_tail": 0.30,
+            },
+        }
+    )
+
+    joined = " ".join(result["assumptions"])
+
+    # The single-pole assumption is an equation, set as one.
+    assert "f<sub>3dB</sub>" in joined
+    assert "2π" in joined
+
+    # And no assumption still reads as source code.
+    assert "2*pi" not in joined
+    assert "sqrt(" not in joined

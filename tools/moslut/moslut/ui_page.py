@@ -135,6 +135,20 @@ PAGE = r"""<!doctype html>
     color: var(--green);
   }
 
+  .panel h4 .role {
+    color: var(--muted);
+    font-style: italic;
+    font-size: 13.5px;
+    margin-left: 8px;
+  }
+
+  .panel h4 .role::before { content: "\2014  "; }
+
+  /* Assumptions and warnings carry equations; give them room to
+     breathe and keep the symbols from crowding. */
+  .note ul li, .warn ul li { margin-bottom: 4px; line-height: 1.55; }
+  .note sub, .warn sub { font-size: 0.72em; }
+
   .panel h3 {
     margin: 20px 0 8px;
     font-size: 16px;
@@ -211,6 +225,11 @@ PAGE = r"""<!doctype html>
     font-style: italic;
     border-bottom: 1px solid var(--mint-line);
   }
+
+  th .unit { color: var(--mint-mid); font-style: italic; }
+  th .at   { color: var(--muted); font-size: 12.5px; opacity: 0.8; }
+  th .at::before { content: "("; }
+  th .at::after  { content: ")"; }
 
   td.key { color: var(--muted); width: 40%; }
   td.key .at { color: var(--muted); font-style: italic; font-size: 13px; opacity: 0.85; }
@@ -696,8 +715,13 @@ async function runBlock() {
     if (devices.length) {
       html += `<details class="fold" open><summary>Devices
         <span class="count">${devices.length}</span></summary>` +
-        devices.map(([instance, table]) =>
-          `<h4>${instance}</h4>` + rows(table)).join("") + `</details>`;
+        devices.map(([instance, table]) => {
+          const meta = (r.device_labels || {})[instance] || {};
+          const role = meta.role
+            ? `<span class="role">${meta.role}</span>` : "";
+          return `<h4>${meta.instances || instance}${role}</h4>` +
+                 rows(table);
+        }).join("") + `</details>`;
     }
 
     el("block-out").innerHTML = html + messages(r);
@@ -747,13 +771,18 @@ async function runMatch() {
   busy("match-out");
   try {
     const r = await api("matching", readForm("match-form"));
+    const head = r.columns.map(c =>
+      `<th>${c.label}${c.unit ? ` <span class="unit">[${c.unit}]</span>` : ""}` +
+      `${c.note ? `<span class="at"> ${c.note}</span>` : ""}</th>`).join("");
+
     el("match-out").innerHTML =
       "<h3>Shortest length that meets the budget</h3>" + rows(r.headline) +
       "<h3>The whole trade</h3>" +
-      `<table><tr><th>L</th><th>W</th><th>sigma</th><th>gain</th><th>area</th></tr>` +
+      (r.note ? `<div class="note">${r.note}</div>` : "") +
+      `<table><tr>${head}</tr>` +
       r.table.map(x =>
-        `<tr><td>${x.L}</td><td>${x.W}</td><td>${x.sigma}</td>
-         <td class="num">${x.gain}</td><td>${x.area}</td></tr>`).join("") +
+        `<tr>` + r.columns.map(c =>
+          `<td class="num">${x[c.key]}</td>`).join("") + `</tr>`).join("") +
       `</table>`;
   } catch (e) { fail("match-out", e); }
 }
@@ -772,6 +801,9 @@ async function runCorners() {
         every spread below is zero by construction. Build the others with
         <b>scripts/run_corners.sh</b> to get a real envelope.</div>`;
     }
+
+    html += `<div class="note">Spread is
+      (max &minus; min) as a fraction of the nominal corner.</div>`;
 
     html += r.sections.map(sec => {
       const body =

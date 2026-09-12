@@ -719,7 +719,7 @@ def choose_length_for_matching(
     best = min(row["sigma_id_rel"] for row in table)
 
     raise ValueError(
-        f"No length reaches sigma(ID)/ID <= "
+        f"No length reaches  \u03c3(I_D)/I_D \u2264 "
         f"{sigma_id_rel_target:.4g}. The best available is "
         f"{best:.4g} at L={max(table, key=lambda r: r['L'])['L'] * 1e6:.4f} um. "
         f"Increase the target, raise ID, or lower gm/ID."
@@ -806,8 +806,8 @@ def check_saturation(result, device, VDS_actual, name):
     if VDS_actual < vstar:
         warn(
             result,
-            f"{name}: VDS = {VDS_actual:.3f} V is below "
-            f"V* = {vstar:.3f} V; the device is not in strong "
+            f"{name}:  V_DS = {VDS_actual:.3f} V  is below  "
+            f"V* = {vstar:.3f} V;  the device is not in strong "
             f"saturation and its gds is unreliable",
         )
 
@@ -831,12 +831,23 @@ def print_design(result, *, file=None):
     if devices:
         emit("Devices")
 
+        roles = result.get("device_roles", {})
+
         for name, device in devices.items():
+            role = roles.get(name, {})
+
+            # A block that sizes one half of a matched pair has to say
+            # so, or the reader wonders where M2 went.
             emit(
-                f"  {name:<6} W = {device['W'] * 1e6:8.3f} um  "
-                f"L = {device['L'] * 1e6:6.3f} um  "
-                f"gm/ID = {device['gm_id']:5.1f}  "
-                f"VGS = {device['VGS']:.3f} V  "
+                f"  {role.get('instances', name)}"
+                + (f"   {role['role']}" if role.get("role") else "")
+            )
+
+            emit(
+                f"    W = {device['W'] * 1e6:8.3f} um   "
+                f"L = {device['L'] * 1e6:6.3f} um   "
+                f"gm/ID = {device['gm_id']:5.1f}   "
+                f"VGS = {device['VGS']:.3f} V   "
                 f"V* = {device['vstar']:.3f} V"
             )
 
