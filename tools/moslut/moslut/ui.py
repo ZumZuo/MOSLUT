@@ -299,7 +299,10 @@ class Session:
                         ("VGS", lut.VGS),
                     )
                 },
-                "quantities": list(lut.available_quantities),
+                "quantities": (
+                    list(lut.available_quantities)
+                    + list(SIZING_QUANTITIES)
+                ),
                 "extended": bool(lut.present_optional),
                 "L_values": [float(v) for v in lut.L],
             }
@@ -610,9 +613,9 @@ _SI_UNITS = {
     "gm": "S", "gds": "S", "gmb": "S", "Gm": "S", "G_out": "S",
     "gm_out": "S", "gds_out": "S", "g_out": "S", "gm_in": "S",
     "gm_cas": "S", "gmb_cas": "S", "gds_in": "S", "gds_load": "S",
-    "ro": "ohm", "Rout": "ohm", "r_out": "ohm", "R": "ohm",
-    "ro_in": "ohm", "ro_cas": "ohm", "ro_out": "ohm",
-    "R_up": "ohm", "R_down": "ohm",
+    "ro": "\u03a9", "Rout": "\u03a9", "r_out": "\u03a9", "R": "\u03a9",
+    "ro_in": "\u03a9", "ro_cas": "\u03a9", "ro_out": "\u03a9",
+    "R_up": "\u03a9", "R_down": "\u03a9",
     "C_out": "F", "C_in": "F", "CL": "F", "C_x": "F", "C_mirror": "F",
     "cgg": "F", "cgd": "F", "cgs": "F", "cgb": "F",
     "cdg": "F", "cdd": "F", "cds": "F", "cdb": "F",
@@ -1023,6 +1026,596 @@ def _figure_to_png(fig):
     plt.close(fig)
 
     return base64.b64encode(buffer.getvalue()).decode("ascii")
+
+
+# ----------------------------------------------------------------------
+# Figure extraction
+#
+# The page redraws a figure from the series behind it, so a plot can be
+# hovered, read off and zoomed instead of being a flat raster. Anything
+# built from artists that do not survive the trip -- the contour maps --
+# reports None, and the caller keeps the PNG.
+# ----------------------------------------------------------------------
+
+_MATH_SYMBOLS = {
+    "mu": "\u03bc",
+    "Omega": "\u03a9",
+    "sigma": "\u03c3",
+    "Sigma": "\u03a3",
+    "pi": "\u03c0",
+    "Delta": "\u0394",
+    "lambda": "\u03bb",
+    "times": "\u00d7",
+    "cdot": "\u00b7",
+    "infty": "\u221e",
+}
+
+
+def _math_to_html(text):
+    """
+    The subset of mathtext the labels use, as HTML the page can show.
+
+    Labels are written for matplotlib -- "$g_m/I_D$ [1/V]" -- and the
+    browser has to render the same thing beside an axis it drew itself.
+    """
+
+    if not text:
+        return ""
+
+    out = (
+        str(text)
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+    )
+
+    out = re.sub(r"\\sqrt\{([^{}]*)\}", "\u221a(\\1)", out)
+    out = re.sub(r"\\(?:mathrm|mathit|text)\{([^{}]*)\}", r"\1", out)
+    out = out.replace("\\,", "\u2009").replace("\\ ", " ")
+
+    out = re.sub(
+        r"\\([A-Za-z]+) ?",
+        lambda m: _MATH_SYMBOLS.get(m.group(1), m.group(1)),
+        out,
+    )
+
+    out = re.sub(r"_\{([^{}]*)\}", r"<sub>\1</sub>", out)
+    out = re.sub(r"\^\{([^{}]*)\}", r"<sup>\1</sup>", out)
+    out = re.sub(r"_(\w)", r"<sub>\1</sub>", out)
+    out = re.sub(r"\^([\w*])", r"<sup>\1</sup>", out)
+
+    return out.replace("$", "")
+
+
+_DASH_PATTERNS = {
+    "-": "",
+    "solid": "",
+    "--": "6 4",
+    "dashed": "6 4",
+    ":": "1.5 3.5",
+    "dotted": "1.5 3.5",
+    "-.": "7 3 1.5 3",
+    "dashdot": "7 3 1.5 3",
+}
+
+
+def _series_label(label):
+    """
+    A legend entry as the page can show it.
+
+    Matplotlib names unlabelled artists "_child0", which stay unnamed.
+    Anything else may carry the same mathtext as an axis label, since a
+    legend now names the quantity it belongs to.
+    """
+
+    label = str(label or "")
+
+    return "" if label.startswith("_") else _math_to_html(label)
+
+
+def _series_values(values):
+    """
+    JSON has no NaN, and the response is dumped with allow_nan=False.
+
+    A gap in a sweep -- a gm/ID target the solver could not reach --
+    becomes null, and the page lifts the pen there rather than drawing
+    a line across it.
+    """
+
+    return [
+        float(value) if np.isfinite(value) else None
+        for value in np.asarray(values, dtype=float).ravel()
+    ]
+
+
+def _figure_to_chart(fig):
+    """
+    Describe a figure as series the page can redraw, or None.
+
+    Axes sharing a position are a twinx pair, so they collapse into one
+    panel with a second y scale, which is how plot_device_comparison
+    puts the NFET/PFET ratio beside the curves.
+    """
+
+    from matplotlib.collections import PathCollection
+    from matplotlib.colors import to_hex
+
+    grouped = {}
+    order = []
+
+    for ax in fig.axes:
+        key = tuple(round(value, 5) for value in ax.get_position().bounds)
+
+        if key not in grouped:
+            grouped[key] = []
+            order.append(key)
+
+        grouped[key].append(ax)
+
+    panels = []
+
+    for key in order:
+        axes = grouped[key]
+        base = axes[0]
+
+        series = []
+
+        for index, ax in enumerate(axes):
+            if "linear" != ax.get_xscale() or "linear" != ax.get_yscale():
+                return None
+
+            for collection in ax.collections:
+                if not isinstance(collection, PathCollection):
+                    return None
+
+            side = "y2" if index else "y"
+
+            for line in ax.get_lines():
+                x = np.asarray(line.get_xdata(), dtype=float)
+
+                if x.size == 0:
+                    continue
+
+                series.append({
+                    "kind": "line",
+                    "axis": side,
+                    "label": _series_label(line.get_label()),
+                    "color": to_hex(line.get_color()),
+                    "dash": _DASH_PATTERNS.get(str(line.get_linestyle()), ""),
+                    "x": _series_values(x),
+                    "y": _series_values(line.get_ydata()),
+                })
+
+            for collection in ax.collections:
+                offsets = np.asarray(collection.get_offsets(), dtype=float)
+
+                if offsets.size == 0:
+                    continue
+
+                faces = collection.get_facecolor()
+
+                series.append({
+                    "kind": "points",
+                    "axis": side,
+                    "label": _series_label(collection.get_label()),
+                    "color": to_hex(faces[0]) if len(faces) else "#1f77b4",
+                    "x": _series_values(offsets[:, 0]),
+                    "y": _series_values(offsets[:, 1]),
+                })
+
+        if not series:
+            return None
+
+        panels.append({
+            "title": _math_to_html(base.get_title()),
+            "xlabel": _math_to_html(base.get_xlabel()),
+            "ylabel": _math_to_html(base.get_ylabel()),
+            "y2label": (
+                _math_to_html(axes[1].get_ylabel())
+                if len(axes) > 1
+                else ""
+            ),
+            "series": series,
+        })
+
+    return {"panels": panels} if panels else None
+
+
+# ----------------------------------------------------------------------
+# Plot sizing
+#
+# A lookup_by_gmid() result describes the device that was
+# characterized -- one fixed width -- so ro, gm and the capacitances it
+# reports belong to that device. A plot drawn straight from it is
+# therefore pinned to the simulation geometry, which is not usually the
+# device anyone is designing.
+#
+# Wrapping the LUT rescales each lookup on its way out, so a plot can
+# be drawn for a current or a width the user picked instead. Intensive
+# quantities -- the ratios, the voltages, the per-width values and fT --
+# are unaffected by construction and are left alone.
+# ----------------------------------------------------------------------
+
+# Conductances and currents. Capacitances and terminal charges are
+# recognised by name, so a database carrying more of them needs no
+# change here.
+_WIDTH_PROPORTIONAL = frozenset({"gm", "gds", "gmb", "id", "isub"})
+
+
+def _width_exponent(quantity):
+    """
+    The power of the width ratio a lookup quantity scales with.
+
+    Returns 1 for the extensive quantities, -1 for ro, and 0 for
+    everything that does not move with device width.
+    """
+
+    if quantity == "ro":
+        return -1
+
+    if quantity in _WIDTH_PROPORTIONAL:
+        return 1
+
+    # cgbo is CGBO * L_eff: proportional to length, not to width.
+    if quantity.endswith("_w") or quantity == "cgbo":
+        return 0
+
+    return 1 if quantity[:1] in ("c", "q") else 0
+
+
+class SizedDevice:
+    """
+    A LUT that reports its extensive quantities for a chosen device.
+
+    Give it either a drain current or a drawn width. At a fixed current
+    the width follows the bias, so the ratio is recomputed at every
+    point of a sweep; at a fixed width it is constant.
+
+    Everything else -- the axes, the valid mask, the device type --
+    passes through to the wrapped LUT untouched.
+    """
+
+    def __init__(self, lut, ID=None, W=None):
+        if (ID is None) == (W is None):
+            raise ValueError(
+                "Size a plot by exactly one of a current or a width."
+            )
+
+        self._lut = lut
+        self._ID = ID
+        self._W = W
+
+    def __getattr__(self, name):
+        if name == "_lut":
+            raise AttributeError(name)
+
+        return getattr(self._lut, name)
+
+    @property
+    def available_quantities(self):
+        """The table's own, plus the ones sizing brings into being."""
+
+        return tuple(self._lut.available_quantities) + SIZING_QUANTITIES
+
+    def _rescale(self, op):
+        reference = self._lut.W_eff
+
+        actual = self._width_at(op.get("id_w"))
+
+        # An undetermined width makes the extensive quantities
+        # undetermined with it. Multiplying by NaN says so, and leaves
+        # every intensive quantity -- which has no width in it -- alone.
+        ratio = (
+            actual / reference
+            if np.isfinite(actual) and actual > 0 and reference > 0
+            else np.nan
+        )
+
+        sized = {
+            key: (
+                value * ratio ** _width_exponent(key)
+                if _width_exponent(key)
+                else value
+            )
+            for key, value in op.items()
+        }
+
+        sized["W_eff"] = float(actual)
+        sized["W"] = float(actual + self._lut.dW)
+        sized["W_char"] = float(self._lut.W)
+        sized["W_char_eff"] = float(reference)
+        sized["ID"] = float(abs(sized["id"]))
+
+        return sized
+
+    def _width_at(self, id_w):
+        """
+        The effective width this reports on, at one operating point.
+
+        At a fixed width that is simply the drawn width less the
+        process offset. At a fixed current it is the width that carries
+        it, which id_w -- current per effective width -- gives directly;
+        where no positive current density exists, no width does either.
+        """
+
+        if self._W is not None:
+            return self._W - self._lut.dW
+
+        if id_w is None or not np.isfinite(id_w) or id_w <= 0:
+            return np.nan
+
+        return self._ID / id_w
+
+    def _ratio_at(self, **point):
+        """
+        Width ratio at one operating point.
+
+        lookup() answers with a bare number rather than an operating
+        point, so the width has to be found with a lookup of its own.
+        """
+
+        reference = self._lut.W_eff
+
+        actual = self._width_at(
+            None if self._W is not None
+            else self._lut.lookup("id_w", **point)
+        )
+
+        if not np.isfinite(actual) or actual <= 0 or reference <= 0:
+            return np.nan
+
+        return actual / reference
+
+    def _sized_value(self, quantity, **point):
+        """
+        W, W_eff and ID for the device being reported on.
+
+        These describe the sizing itself rather than the table, so they
+        are not quantities the LUT can be asked for: they are worked
+        out here from the width the bias implies.
+        """
+
+        reference = self._lut.W_eff
+        actual = reference * self._ratio_at(**point)
+
+        if quantity == "W_eff":
+            return actual
+
+        if quantity == "W":
+            return actual + self._lut.dW
+
+        return abs(self._lut.lookup("id_w", **point)) * actual
+
+    def lookup_by_gmid(self, *args, **kwargs):
+        return self._rescale(self._lut.lookup_by_gmid(*args, **kwargs))
+
+    def lookup(self, quantity, **point):
+        if quantity in SIZING_QUANTITIES:
+            return self._sized_value(quantity, **point)
+
+        value = self._lut.lookup(quantity, **point)
+
+        power = _width_exponent(str(quantity).lower())
+
+        if not power:
+            return value
+
+        return value * self._ratio_at(**point) ** power
+
+
+class SizedKit:
+    """
+    A DesignKit whose devices are sized like SizedDevice.
+
+    plot_device_comparison() reaches for both LUTs through the kit, so
+    the kit has to hand back sized devices for the comparison to be
+    drawn at the same current or width as the single-device plots.
+    """
+
+    def __init__(self, kit, ID=None, W=None):
+        self._kit = kit
+        self._ID = ID
+        self._W = W
+
+    def __getattr__(self, name):
+        if name == "_kit":
+            raise AttributeError(name)
+
+        value = getattr(self._kit, name)
+
+        if isinstance(value, MOSLUT):
+            return SizedDevice(value, ID=self._ID, W=self._W)
+
+        return value
+
+    def device(self, name):
+        return SizedDevice(
+            self._kit.device(name),
+            ID=self._ID,
+            W=self._W,
+        )
+
+
+# What the plot form shows when the x axis is the swept variable
+# itself rather than a quantity read off it.
+SWEEP_ON_X = "the swept variable"
+
+# Quantities that describe a sized device rather than the
+# characterized one, so they exist only once a sizing mode is chosen.
+SIZING_QUANTITIES = ("W", "W_eff", "ID")
+
+
+def _check_quantities(lut, names):
+    """
+    Reject a quantity the table cannot report, before any sweeping.
+
+    Without this a missing key reads as "not finite" at every point,
+    and the chart arrives blank with nothing to say why.
+    """
+
+    available = set(lut.available_quantities)
+
+    for name in names:
+        if name is None or name in available:
+            continue
+
+        if name in SIZING_QUANTITIES:
+            raise ValueError(
+                f"'{name}' describes a sized device, so it only exists "
+                f"once 'Report for' is set to a current or a width."
+            )
+
+        raise ValueError(
+            f"'{name}' is not a quantity this database carries."
+        )
+
+
+def _bound(value):
+    """One end of an axis window; blank means as far as the data goes."""
+
+    if value is None or str(value).strip() == "":
+        return None
+
+    try:
+        return float(value)
+
+    except ValueError:
+        raise ValueError(f"'{value}' is not a number.") from None
+
+
+def _lengths_from(value):
+    """
+    Lengths in metres, from a list or from typed text.
+
+    The form lets lengths be typed -- "1.2, 1.775, 2" -- rather than
+    picked from a fixed set, so this accepts free text. Empty entries
+    are ignored; anything that is not a positive number is reported,
+    because a typo the plot silently dropped would be worse than one
+    it complained about.
+    """
+
+    if value is None or value == "":
+        return []
+
+    parts = (
+        re.split(r"[,;]+", value)
+        if isinstance(value, str)
+        else list(value)
+    )
+
+    lengths = []
+
+    for part in parts:
+        text = str(part).strip()
+
+        if not text:
+            continue
+
+        try:
+            micron = float(text)
+
+        except ValueError:
+            raise ValueError(
+                f"'{text}' is not a length in microns."
+            ) from None
+
+        if micron <= 0:
+            raise ValueError(
+                f"Lengths must be positive; got '{text}'."
+            )
+
+        lengths.append(micron * 1e-6)
+
+    return lengths
+
+
+def _panels_from(payload):
+    """
+    One entry per chart, each naming what it carries.
+
+    The plot form sends "panels". A payload carrying the older flat
+    "quantities" and "layout" -- a scripted call, or a page from
+    before the panel editor -- is expanded into the same shape so
+    there is a single path below.
+    """
+
+    panels = payload.get("panels")
+
+    if panels:
+        described = []
+
+        for panel in panels:
+            quantities = [
+                name
+                for name in (panel.get("quantities") or [])
+                if name
+            ]
+
+            if not quantities:
+                continue
+
+            entry = {
+                "quantities": quantities,
+                "L_values": _lengths_from(panel.get("L_values")) or None,
+            }
+
+            # Left blank, a chart follows the axis chosen for the
+            # figure; the key is only set where it departs from it.
+            chosen = panel.get("x_quantity")
+
+            if chosen not in (None, ""):
+                entry["x_quantity"] = (
+                    None if chosen == SWEEP_ON_X else chosen
+                )
+
+            window = (
+                _bound(panel.get("x_min")),
+                _bound(panel.get("x_max")),
+            )
+
+            if any(bound is not None for bound in window):
+                entry["x_range"] = window
+
+            described.append(entry)
+
+        if described:
+            return described
+
+    quantities = [
+        name
+        for name in (
+            payload.get("quantities")
+            or [payload.get("quantity", "gm_gds")]
+        )
+        if name
+    ] or ["gm_gds"]
+
+    if (payload.get("layout") or "overlaid") == "stacked":
+        return [
+            {"quantities": [quantity], "L_values": None}
+            for quantity in quantities
+        ]
+
+    return [{"quantities": quantities, "L_values": None}]
+
+
+def _sizing_from(payload):
+    """
+    The plot form's sizing choice, as keyword arguments.
+
+    An empty mapping means the plot is drawn for the characterized
+    device, which is what the LUT reports on its own.
+    """
+
+    mode = str(payload.get("size_by") or "as characterised")
+
+    if mode == "current":
+        return {"ID": abs(float(payload.get("ID_at", 10.0))) * 1e-6}
+
+    if mode == "width":
+        return {"W": abs(float(payload.get("W_at", 10.0))) * 1e-6}
+
+    return {}
 
 
 class Api:
@@ -1604,42 +2197,60 @@ class Api:
 
         kit = self.session.kit(payload.get("corner"))
         device = payload.get("device", "nfet")
-        lut = kit.device(device)
 
-        quantity = payload.get("quantity", "gm_gds")
+        # Without a sizing choice the plot describes the characterized
+        # device, which is what the LUT reports on its own.
+        sizing = _sizing_from(payload)
+
+        if sizing:
+            kit = SizedKit(kit, **sizing)
+
+        lut = kit.device(device)
 
         VDS = float(payload.get("VDS", 1.2))
         VSB = float(payload.get("VSB") or 0.0)
 
-        lengths = payload.get("L_values") or [0.28, 0.5, 1.0, 2.0]
-        lengths = [float(value) * 1e-6 for value in lengths]
+        lengths = _lengths_from(payload.get("L_values")) or [
+            0.28e-6, 0.5e-6, 1.0e-6, 2.0e-6
+        ]
 
-        if kind == "vs_gmid":
-            fig, _ = plotting.plot_vs_gmid(
-                lut, quantity, L_values=lengths, VDS=VDS, VSB=VSB
-            )
+        # The form sends one entry per chart, each naming the
+        # quantities it carries and, where it departs from the default,
+        # its own lengths.
+        panels = _panels_from(payload)
 
-        elif kind == "vs_vgs":
-            fig, _ = plotting.plot_vs_vgs(
-                lut, quantity, L_values=lengths, VDS=VDS, VSB=VSB
-            )
+        quantity = panels[0]["quantities"][0]
 
-        elif kind == "vs_length":
-            fig, _ = plotting.plot_vs_length(
+        # Blank, or the placeholder the form shows, leaves the swept
+        # variable on the x axis.
+        x_quantity = payload.get("x_quantity") or ""
+
+        if x_quantity in ("", SWEEP_ON_X):
+            x_quantity = None
+
+        x_range = (_bound(payload.get("x_min")), _bound(payload.get("x_max")))
+
+        requested = [x_quantity]
+
+        for panel in panels:
+            requested.extend(panel["quantities"])
+
+            if "x_quantity" in panel:
+                requested.append(panel["x_quantity"])
+
+        _check_quantities(lut, requested)
+
+        if kind in ("vs_gmid", "vs_vgs", "vs_length", "body_bias"):
+            fig, _ = plotting.plot_panels(
                 lut,
-                quantity,
-                gm_id=float(payload.get("gm_id", 10.0)),
-                VDS=VDS,
-                VSB=VSB,
-            )
-
-        elif kind == "body_bias":
-            fig, _ = plotting.plot_body_bias(
-                lut,
-                quantity,
-                gm_id=float(payload.get("gm_id", 10.0)),
+                panels,
+                kind=kind,
                 L_values=lengths,
                 VDS=VDS,
+                VSB=VSB,
+                gm_id=float(payload.get("gm_id", 10.0)),
+                x_quantity=x_quantity,
+                x_range=x_range,
             )
 
         elif kind == "gmid_length_map":
@@ -1663,7 +2274,10 @@ class Api:
                 f"{', '.join(PLOT_KINDS)}."
             )
 
-        return {"png": _figure_to_png(fig)}
+        # Extracted before the PNG: _figure_to_png closes the figure.
+        chart = _figure_to_chart(fig)
+
+        return {"png": _figure_to_png(fig), "chart": chart}
 
 
 class Handler(BaseHTTPRequestHandler):

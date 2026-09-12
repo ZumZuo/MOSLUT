@@ -1,5 +1,7 @@
 # MOS LUT — Design Reference
 
+Disclaimer: Although the lookup table generation was mostly done by Ziad Elgendy, the rest of this utility has been made by ChatGPT+Claude andit's validity on actual designs hasn't been tested yet.
+
 This document describes the methods implemented in MOS LUT: how the
 devices are characterized, how the resulting tables are stored and
 queried, the equations behind each circuit block, and the assumptions

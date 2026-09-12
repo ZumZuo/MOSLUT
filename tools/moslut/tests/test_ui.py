@@ -100,7 +100,7 @@ def post(base, action, payload=None):
 
 def test_format_value_uses_engineering_units():
     assert format_value("gm", 1.5e-3) == "1.5 mS"
-    assert format_value("ro", 1.6e6) == "1.6 Mohm"
+    assert format_value("ro", 1.6e6) == "1.6 M\u03a9"
     assert format_value("C_out", 2.04e-12) == "2.04 pF"
     assert format_value("GBW", 1.169e7) == "11.69 MHz"
     assert format_value("VGS", 0.8419) == "0.8419 V"

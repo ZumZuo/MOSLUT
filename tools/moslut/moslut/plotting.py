@@ -2,132 +2,381 @@ import numpy as np
 import matplotlib.pyplot as plt
 
 
-def _quantity_label(quantity, lut=None):
+# ----------------------------------------------------------------------
+# Units
+#
+# Quantities are held in SI and shown in whatever prefix their own
+# numbers call for, so a 31 MOhm output resistance reads as 31 MOhm
+# rather than as 31000 kOhm. The prefix is picked once per axis, from
+# the data that ended up on it, which keeps every tick in one unit.
+#
+# A few units are conventional rather than derived -- an analog
+# designer reads slew rate in V/us and area in um^2 whatever the
+# magnitude -- and those keep a fixed scale.
+# ----------------------------------------------------------------------
+
+_SI_PREFIXES = (
+    (1e12, "T"),
+    (1e9, "G"),
+    (1e6, "M"),
+    (1e3, "k"),
+    (1.0, ""),
+    (1e-3, "m"),
+    # Trailing space: mathtext reads "\muS" as one unknown command.
+    (1e-6, "\\mu "),
+    (1e-9, "n"),
+    (1e-12, "p"),
+    (1e-15, "f"),
+    (1e-18, "a"),
+)
+
+# SI unit of each quantity. These are the ones that get a prefix.
+_UNITS = {
+    "ro": "\\Omega",
+    "Rout": "\\Omega",
+
+    "cgg": "F",
+    "C_out": "F",
+    "C_in": "F",
+    "CL": "F",
+
+    "ft": "Hz",
+    "ft_est": "Hz",
+    "GBW": "Hz",
+    "f_3db": "Hz",
+    "f_p_mirror": "Hz",
+    "f_p2": "Hz",
+
+    "Gm": "S",
+    "power": "W",
+
+    "ID": "A",
+    "ID_tail": "A",
+    "ID_branch": "A",
+
+    "W": "m",
+    "W_in": "m",
+    "W_out": "m",
+    "W_load": "m",
+    "W_tail": "m",
+    "L": "m",
+    "L_in": "m",
+    "L_load": "m",
+
+    "vstar": "V",
+    "vov": "V",
+    "VGS": "V",
+    "sigma_offset": "V",
+    "output_swing": "V",
+    "swing": "V",
+    "V_diff_linear": "V",
+
+    "vn_in": "V/\\sqrt{Hz}",
+}
+
+# Stored per metre, read per micron: the numerator takes the prefix.
+_PER_MICRON = {
+    "id_w": "A",
+    "gm_w": "S",
+    "gds_w": "S",
+    "cgg_w": "F",
+}
+
+# Fixed scale and unit, written as a finished label fragment.
+_FIXED = {
+    "SR": (1e-6, "V/$\\mu$s"),
+    "area": (1e12, "$\\mu$m$^2$"),
+    "sigma_id_rel": (1e2, "%"),
+    "mirror_error": (1e2, "%"),
+    "gm_id": (1.0, "1/V"),
+    "gm_id_in": (1.0, "1/V"),
+    "gds_id": (1.0, "1/V"),
+    "Av": (1.0, "V/V"),
+    "Av_ideal_load": (1.0, "V/V"),
+    "Av_db": (1.0, "dB"),
+    "PM_est": (1.0, "deg"),
+}
+
+_SYMBOLS = {
+    "gm_id": "$g_m/I_D$",
+    "gm_id_in": "$g_m/I_D$",
+    "gm_gds": "$g_m/g_{ds}$",
+    "gds_id": "$g_{ds}/I_D$",
+    "id_w": "$I_D/W$",
+    "gm_w": "$g_m/W$",
+    "gds_w": "$g_{ds}/W$",
+    "cgg_w": "$C_{gg}/W$",
+    "ro": "$r_o$",
+    "vstar": "$V^*$",
+    "vov": "$V_{ov}$",
+    "cgg": "$C_{gg}$",
+    "gmb_gm": "$g_{mb}/g_m$",
+    "ft_est": "$f_{T,est}$",
+    "ft": "$f_T$",
+
+    # Block- and search-level keys.
+    "Av": "$A_v$",
+    "Av_db": "$A_v$",
+    "Av_ideal_load": "$A_v$",
+    "Gm": "$G_m$",
+    "GBW": "GBW",
+    "f_3db": "$f_{3dB}$",
+    "f_p_mirror": "$f_{p,mirror}$",
+    "f_p2": "$f_{p2}$",
+    "SR": "SR",
+    "PM_est": "PM",
+    "power": "$P$",
+    "ID": "$I_D$",
+    "ID_tail": "$I_{tail}$",
+    "ID_branch": "$I_{branch}$",
+    "Rout": "$R_{out}$",
+    "C_out": "$C_{out}$",
+    "C_in": "$C_{in}$",
+    "CL": "$C_L$",
+    "W": "$W$",
+    "W_in": "$W_{in}$",
+    "W_out": "$W_{out}$",
+    "W_load": "$W_{load}$",
+    "W_tail": "$W_{tail}$",
+    "L": "$L$",
+    "L_in": "$L_{in}$",
+    "L_load": "$L_{load}$",
+    "area": "area",
+    "sigma_offset": "$\\sigma_{OS}$",
+    "sigma_id_rel": "$\\sigma(I_D)/I_D$",
+    "mirror_error": "mirror error",
+    "vn_in": "$v_{n,in}$",
+    "output_swing": "output swing",
+    "swing": "output swing",
+    "V_diff_linear": "$V_{diff,lin}$",
+}
+
+
+# The capacitance matrix, the overlap and junction terms, and the
+# terminal charges: every one of them is extensive and belongs on an
+# axis of its own, so they are named and given a unit here rather than
+# falling through to the raw database key.
+_CAPACITANCES = (
+    "cgg", "cgd", "cgs", "cgb",
+    "cdg", "cdd", "cds", "cdb",
+    "csg", "csd", "css", "csb",
+    "cbg", "cbd", "cbs", "cbb",
+    "cgdo", "cgso", "capbd", "capbs",
+    "cgg_tot", "cgd_tot", "cgs_tot", "cdb_tot", "csb_tot",
+)
+
+_CHARGES = ("qg", "qd", "qs", "qb", "qinv")
+
+
+def _capacitance_symbol(name):
+    if name.startswith("cap"):
+        # capbd is the bd junction capacitance.
+        return "$C_{j," + name[3:] + "}$"
+
+    stem = name[1:]
+
+    if stem.endswith("_tot"):
+        stem = stem[:-4] + ",tot"
+
+    elif stem.endswith("o"):
+        # cgdo is the gate-drain overlap term.
+        stem = stem[:-1] + ",ov"
+
+    return "$C_{" + stem + "}$"
+
+
+_UNITS.update({name: "F" for name in _CAPACITANCES})
+_UNITS.update({name: "C" for name in _CHARGES})
+
+_UNITS.update({
+    "vth": "V",
+    "vdsat": "V",
+    "vdseff": "V",
+    "gm": "S",
+    "gds": "S",
+    "gmb": "S",
+    "id": "A",
+    "isub": "A",
+})
+
+_SYMBOLS.update({
+    name: _capacitance_symbol(name) for name in _CAPACITANCES
+})
+
+_SYMBOLS.update({
+    name: "$Q_{" + name[1:] + "}$" for name in _CHARGES
+})
+
+_SYMBOLS.update({
+    "vth": "$V_{th}$",
+    "vdsat": "$V_{dsat}$",
+    "vdseff": "$V_{ds,eff}$",
+    "gm": "$g_m$",
+    "gds": "$g_{ds}$",
+    "gmb": "$g_{mb}$",
+    "id": "$I_D$",
+    "isub": "$I_{sub}$",
+})
+
+
+def _unit_text(quantity, prefix=""):
+    """The bracketed unit for a label, or "" for a bare ratio."""
+
+    if quantity in _UNITS:
+        return "$\\mathrm{" + prefix + _UNITS[quantity] + "}$"
+
+    if quantity in _PER_MICRON:
+        return (
+            "$\\mathrm{" + prefix + _PER_MICRON[quantity] + "/\\mu m}$"
+        )
+
+    if quantity in _FIXED:
+        return _FIXED[quantity][1]
+
+    return ""
+
+
+def _is_prefixed(quantity):
+    """Whether a quantity takes an SI prefix chosen from its data."""
+
+    return quantity in _UNITS or quantity in _PER_MICRON
+
+
+def _si_prefix(quantity, values):
+    """
+    Factor and prefix for one axis, chosen from the data on it.
+
+    The largest value sets the prefix, so the top of the axis reads in
+    whole units and everything below it stays in the same one.
+    """
+
+    if not _is_prefixed(quantity):
+        return 1.0, ""
+
+    magnitudes = [
+        abs(float(value))
+        for value in np.asarray(values, dtype=float).ravel()
+        if np.isfinite(value) and value != 0.0
+    ]
+
+    if not magnitudes:
+        return 1.0, ""
+
+    peak = max(magnitudes)
+
+    for scale, prefix in _SI_PREFIXES:
+        if peak >= scale:
+            return 1.0 / scale, prefix
+
+    return 1.0, ""
+
+
+def _quantity_label(quantity, lut=None, prefix=""):
     if quantity == "VGS":
-        if lut is not None and lut.device_type == "pfet":
-            return "$V_{SG}$ [V]"
-        return "$V_{GS}$ [V]"
+        symbol = (
+            "$V_{SG}$"
+            if lut is not None and lut.device_type == "pfet"
+            else "$V_{GS}$"
+        )
 
-    labels = {
-        "gm_id": "$g_m/I_D$ [1/V]",
-        "gm_gds": "$g_m/g_{ds}$",
-        "gds_id": "$g_{ds}/I_D$ [1/V]",
-        "id_w": "$I_D/W$ [$\\mu$A/$\\mu$m]",
-        "gm_w": "$g_m/W$ [mS/$\\mu$m]",
-        "gds_w": "$g_{ds}/W$ [mS/$\\mu$m]",
-        "ro": "$r_o$ [$k\\Omega$]",
-        "vstar": "$V^*$ [V]",
-        "vov": "$V_{ov}$ [V]",
-        "cgg": "$C_{gg}$ [fF]",
-        "cgg_w": "$C_{gg}/W$ [fF/$\\mu$m]",
-        "gmb_gm": "$g_{mb}/g_m$",
-        "ft_est": "$f_{T,est}$ [GHz]",
-        "ft": "$f_T$ [GHz]",
+    else:
+        symbol = _SYMBOLS.get(quantity, quantity)
 
-        # Block- and search-level keys.
-        "Av": "$A_v$ [V/V]",
-        "Av_db": "$A_v$ [dB]",
-        "Av_ideal_load": "$A_v$ [V/V]",
-        "Gm": "$G_m$ [mS]",
-        "GBW": "GBW [MHz]",
-        "f_3db": "$f_{3dB}$ [MHz]",
-        "f_p_mirror": "$f_{p,mirror}$ [MHz]",
-        "f_p2": "$f_{p2}$ [MHz]",
-        "SR": "SR [V/$\\mu$s]",
-        "PM_est": "PM [deg]",
-        "power": "$P$ [$\\mu$W]",
-        "ID": "$I_D$ [$\\mu$A]",
-        "ID_tail": "$I_{tail}$ [$\\mu$A]",
-        "ID_branch": "$I_{branch}$ [$\\mu$A]",
-        "Rout": "$R_{out}$ [$M\\Omega$]",
-        "C_out": "$C_{out}$ [fF]",
-        "C_in": "$C_{in}$ [fF]",
-        "CL": "$C_L$ [fF]",
-        "W": "$W$ [$\\mu$m]",
-        "W_in": "$W_{in}$ [$\\mu$m]",
-        "W_out": "$W_{out}$ [$\\mu$m]",
-        "W_load": "$W_{load}$ [$\\mu$m]",
-        "W_tail": "$W_{tail}$ [$\\mu$m]",
-        "L": "$L$ [$\\mu$m]",
-        "L_in": "$L_{in}$ [$\\mu$m]",
-        "L_load": "$L_{load}$ [$\\mu$m]",
-        "area": "area [$\\mu m^2$]",
-        "sigma_offset": "$\\sigma_{OS}$ [mV]",
-        "sigma_id_rel": "$\\sigma(I_D)/I_D$ [%]",
-        "mirror_error": "mirror error [%]",
-        "vn_in": "$v_{n,in}$ [nV/$\\sqrt{Hz}$]",
-        "output_swing": "output swing [V]",
-        "swing": "output swing [V]",
-        "gm_id_in": "$g_m/I_D$ [1/V]",
-    }
+    unit = _unit_text(quantity, prefix)
 
-    return labels.get(quantity, quantity)
+    return f"{symbol} [{unit}]" if unit else symbol
 
 
-def _axis_label(key, lut=None):
+def _axis_label(key, lut=None, prefix=""):
     """
     Axis label for any LUT, block or search key.
 
     Falls back to the raw key so a user-defined metric still plots.
     """
 
-    return _quantity_label(key, lut)
+    return _quantity_label(key, lut, prefix)
 
 
 def _display_value(quantity, value):
-    scales = {
-        # A/m -> uA/um
-        "id_w": 1.0,
+    """
+    Value in the unit an axis is built from, before any SI prefix.
 
-        # S/m -> mS/um
-        "gm_w": 1e-3,
-        "gds_w": 1e-3,
+    Prefixed quantities stay in SI here: the prefix cannot be chosen
+    until the whole axis is known, so it is applied afterwards.
+    """
 
-        # ohm -> kohm
-        "ro": 1e-3,
+    if quantity in _PER_MICRON:
+        # Per metre -> per micron. The prefix lands on the numerator.
+        return value * 1e-6
 
-        # F -> fF
-        "cgg": 1e15,
+    if quantity in _FIXED:
+        return value * _FIXED[quantity][0]
 
-        # F/m -> fF/um
-        "cgg_w": 1e9,
+    return value
 
-        # Hz -> GHz
-        "ft": 1e-9,
-        "ft_est": 1e-9,
 
-        # Block- and search-level keys. Note ft_est stays in GHz while
-        # the block bandwidths are in MHz: separate keys, no conflict.
-        "Gm": 1e3,           # S -> mS
-        "GBW": 1e-6,         # Hz -> MHz
-        "f_3db": 1e-6,
-        "f_p_mirror": 1e-6,
-        "f_p2": 1e-6,
-        "SR": 1e-6,          # V/s -> V/us
-        "power": 1e6,        # W -> uW
-        "ID": 1e6,           # A -> uA
-        "ID_tail": 1e6,
-        "ID_branch": 1e6,
-        "Rout": 1e-6,        # ohm -> Mohm
-        "C_out": 1e15,       # F -> fF
-        "C_in": 1e15,
-        "CL": 1e15,
-        "W": 1e6,            # m -> um
-        "W_in": 1e6,
-        "W_out": 1e6,
-        "W_load": 1e6,
-        "W_tail": 1e6,
-        "L": 1e6,
-        "L_in": 1e6,
-        "L_load": 1e6,
-        "area": 1e12,        # m^2 -> um^2
-        "sigma_offset": 1e3,  # V -> mV
-        "sigma_id_rel": 1e2,  # -> %
-        "mirror_error": 1e2,
-        "vn_in": 1e9,        # V/rtHz -> nV/rtHz
-    }
+def _scaled(quantity, values):
+    """Data and prefix for an axis that has not been drawn yet."""
 
-    return value * scales.get(quantity, 1.0)
+    array = np.asarray(values, dtype=float)
+    factor, prefix = _si_prefix(quantity, array)
+
+    return array * factor, prefix
+
+
+def _rescale_axis(ax, quantity, lut=None, which="y"):
+    """
+    Put a drawn axis into the prefix its data calls for, and label it.
+
+    Rescaling after the fact keeps every plot function free of unit
+    handling: it draws in SI and this decides how to read it. Anything
+    positioned in data coordinates afterwards -- an annotation, say --
+    has to be placed once this has run.
+    """
+
+    index = 1 if which == "y" else 0
+
+    lines = ax.get_lines()
+    collections = list(ax.collections)
+
+    values = []
+
+    for line in lines:
+        values.extend(line.get_ydata() if index else line.get_xdata())
+
+    for collection in collections:
+        offsets = np.asarray(collection.get_offsets(), dtype=float)
+
+        if offsets.size:
+            values.extend(offsets[:, index])
+
+    factor, prefix = _si_prefix(quantity, values)
+
+    if factor != 1.0:
+        for line in lines:
+            if index:
+                line.set_ydata(np.asarray(line.get_ydata(), float) * factor)
+            else:
+                line.set_xdata(np.asarray(line.get_xdata(), float) * factor)
+
+        for collection in collections:
+            offsets = np.asarray(collection.get_offsets(), dtype=float)
+
+            if offsets.size:
+                offsets[:, index] = offsets[:, index] * factor
+                collection.set_offsets(offsets)
+
+        ax.relim()
+        ax.autoscale_view()
+
+    label = _quantity_label(quantity, lut, prefix)
+
+    if index:
+        ax.set_ylabel(label)
+    else:
+        ax.set_xlabel(label)
+
+    return prefix
 
 
 def _op_value(op, quantity):
@@ -151,6 +400,679 @@ def _body_bias_label(lut):
     return "$V_{SB}$ [V]"
 
 
+def _unit_group(quantity):
+    """
+    The set of quantities a y axis can hold at once.
+
+    Two quantities may share an axis when they are read in the same
+    unit: V* against Vth is the usual case, ro against Cgg is not.
+    """
+
+    if quantity in _UNITS:
+        return ("si", _UNITS[quantity])
+
+    if quantity in _PER_MICRON:
+        return ("per_micron", _PER_MICRON[quantity])
+
+    if quantity in _FIXED:
+        return ("fixed", _FIXED[quantity][1])
+
+    return ("bare", "")
+
+
+def _reading(op, quantity):
+    """One quantity off an operating point, NaN where it does not exist."""
+
+    try:
+        value = _op_value(op, quantity)
+
+    except (KeyError, ValueError, ZeroDivisionError):
+        return np.nan
+
+    if not np.isfinite(value):
+        return np.nan
+
+    return _display_value(quantity, value)
+
+
+def _sweep_curves(
+    lut,
+    quantities,
+    *,
+    kind,
+    L_values,
+    VDS,
+    VSB,
+    gm_id,
+    gm_id_min,
+    gm_id_max,
+    points,
+    VSB_values,
+    show_grid_points,
+    use_valid,
+    L_sweep=None,
+):
+    """
+    Sweep once and read every quantity off each operating point.
+
+    One lookup carries the whole operating point, so drawing several
+    quantities costs the table no more work than drawing one.
+
+    L_values is the curve family -- one curve per length -- except for
+    kind="vs_length", where length is the x axis and L_sweep carries
+    the samples instead.
+
+    Returns the x-axis label and a list of curves, each carrying its
+    own x values and one y list per quantity. A point the solver could
+    not reach is dropped; a quantity that does not exist at a point it
+    did reach becomes NaN, so one missing quantity never shifts the
+    others against the x axis.
+    """
+
+    def walk(x_values, operating_point, label, family=0):
+        x = []
+        columns = {quantity: [] for quantity in quantities}
+
+        for value in x_values:
+            try:
+                op = operating_point(value)
+
+            except (ValueError, ZeroDivisionError):
+                # No operating point here at all.
+                continue
+
+            x.append(value)
+
+            for quantity in quantities:
+                columns[quantity].append(_reading(op, quantity))
+
+        return {
+            "label": label,
+            "x": x,
+            "values": columns,
+            "family": family,
+            "kind": "line",
+        }
+
+    if kind == "vs_gmid":
+        sweep = np.linspace(gm_id_min, gm_id_max, points)
+
+        return "$g_m/I_D$ [1/V]", [
+            walk(
+                sweep,
+                lambda value, L=L: lut.lookup_by_gmid(
+                    value, L=L, VDS=VDS, VSB=VSB, use_valid=use_valid
+                ),
+                f"L = {L * 1e6:.3f} um",
+                family,
+            )
+            for family, L in enumerate(L_values)
+        ]
+
+    if kind == "body_bias":
+        sweep = (
+            np.linspace(lut.VSB[0], lut.VSB[-1], 100)
+            if VSB_values is None
+            else np.asarray(VSB_values, dtype=float)
+        )
+
+        return _body_bias_label(lut), [
+            walk(
+                sweep,
+                lambda value, L=L: lut.lookup_by_gmid(
+                    gm_id, L=L, VDS=VDS, VSB=value, use_valid=use_valid
+                ),
+                f"L = {L * 1e6:.3f} um",
+                family,
+            )
+            for family, L in enumerate(L_values)
+        ]
+
+    if kind == "vs_vgs":
+        # lookup() answers one quantity at a time and has no operating
+        # point to hand back, so the readings are gathered by hand.
+        curves = []
+
+        for L in L_values:
+            columns = {quantity: [] for quantity in quantities}
+
+            for VGS in lut.VGS:
+                for quantity in quantities:
+                    if quantity == "VGS":
+                        columns[quantity].append(VGS)
+                        continue
+
+                    try:
+                        value = lut.lookup(
+                            quantity, L=L, VSB=VSB, VDS=VDS, VGS=VGS
+                        )
+
+                    except (ValueError, ZeroDivisionError, KeyError):
+                        value = np.nan
+
+                    columns[quantity].append(
+                        _display_value(quantity, value)
+                        if np.isfinite(value)
+                        else np.nan
+                    )
+
+            curves.append({
+                "label": f"L = {L * 1e6:.3f} um",
+                "x": list(lut.VGS),
+                "values": columns,
+                "family": len(curves),
+                "kind": "line",
+            })
+
+        return _gate_voltage_label(lut), curves
+
+    if kind == "vs_length":
+        # Length is the x axis here, not a curve family, so it has a
+        # sweep of its own rather than reading L_values.
+        sweep = (
+            np.geomspace(lut.L[0], lut.L[-1], points)
+            if L_sweep is None
+            else np.asarray(L_sweep, dtype=float)
+        )
+
+        def at_length(value):
+            return lut.lookup_by_gmid(
+                gm_id, L=value, VDS=VDS, VSB=VSB, use_valid=use_valid
+            )
+
+        curves = [walk(sweep, at_length, "")]
+
+        if show_grid_points:
+            grid = walk(lut.L, at_length, "")
+            grid["kind"] = "points"
+            curves.append(grid)
+
+        # The axis is read in microns; the sweep is in metres.
+        for curve in curves:
+            curve["x"] = [value * 1e6 for value in curve["x"]]
+
+        return "$L$ [$\\mu$m]", curves
+
+    raise ValueError(
+        f"Unknown plot '{kind}'. Available: vs_gmid, vs_vgs, "
+        f"body_bias, vs_length."
+    )
+
+
+def _clip_to_range(curves, low, high):
+    """
+    Keep only the samples whose x lies in the window.
+
+    The bounds are read in the unit the axis ends up labelled in, so
+    this runs after the x prefix has been settled. Either bound may be
+    None, meaning "as far as the data goes".
+    """
+
+    for curve in curves:
+        keep = [
+            index
+            for index, value in enumerate(curve["x"])
+            if value is not None
+            and np.isfinite(value)
+            and (low is None or value >= low)
+            and (high is None or value <= high)
+        ]
+
+        curve["x"] = [curve["x"][index] for index in keep]
+        curve["values"] = {
+            quantity: [column[index] for index in keep]
+            for quantity, column in curve["values"].items()
+        }
+
+    return curves
+
+
+def _curves(
+    lut,
+    quantities,
+    *,
+    kind,
+    L_values,
+    VDS,
+    VSB,
+    gm_id,
+    gm_id_min,
+    gm_id_max,
+    points,
+    VSB_values,
+    show_grid_points,
+    use_valid,
+    L_sweep=None,
+    x_quantity=None,
+    x_range=None,
+):
+    """
+    Sweep once, and decide what the x axis reads.
+
+    Without x_quantity the x axis is the swept variable itself, which
+    is the usual gm/ID, VGS, VSB or length plot. With it, the sweep
+    still drives the operating point but both axes read quantities off
+    it -- ID against VGS, ro against ID -- which is a parametric curve
+    and may double back on itself.
+
+    Returns the x label, the x quantity (None when the sweep itself is
+    on the axis) and the curves.
+    """
+
+    low, high = x_range or (None, None)
+
+    # Narrowing the sweep beats filtering it afterwards: the same
+    # number of samples then lands inside the window that was asked
+    # for. Only gm/ID has bounds that are ours to move.
+    if x_quantity is None and kind == "vs_gmid":
+        if low is not None:
+            gm_id_min = max(gm_id_min, low)
+
+        if high is not None:
+            gm_id_max = min(gm_id_max, high)
+
+        if not gm_id_max > gm_id_min:
+            raise ValueError(
+                "That leaves no gm/ID range to sweep."
+            )
+
+    # The x quantity has to be read off the same operating points, so
+    # it joins the sweep and is dropped from the panel afterwards.
+    wanted = list(quantities)
+
+    if x_quantity is not None and x_quantity not in wanted:
+        wanted.append(x_quantity)
+
+    xlabel, curves = _sweep_curves(
+        lut,
+        wanted,
+        kind=kind,
+        L_values=L_values,
+        VDS=VDS,
+        VSB=VSB,
+        gm_id=gm_id,
+        gm_id_min=gm_id_min,
+        gm_id_max=gm_id_max,
+        points=points,
+        VSB_values=VSB_values,
+        show_grid_points=show_grid_points,
+        use_valid=use_valid,
+        L_sweep=L_sweep,
+    )
+
+    if x_quantity is not None:
+        for curve in curves:
+            curve["x"] = list(curve["values"][x_quantity])
+
+    for curve in curves:
+        curve["values"] = {
+            quantity: curve["values"][quantity] for quantity in quantities
+        }
+
+    if x_quantity is not None:
+        # A parametric x that does not exist cannot be placed on the
+        # axis at all, unlike a missing y which simply breaks the line.
+        _clip_to_range(curves, None, None)
+
+    return xlabel, x_quantity, curves
+
+
+def _draw_panel(ax, lut, quantities, curves):
+    """
+    Draw every quantity of one panel over its shared sweep.
+
+    Quantities read in the same unit share a scale; a second unit moves
+    to a twin axis on the right. A third has nowhere left to go and
+    asks for a panel of its own.
+
+    Returns the axes actually used, primary first.
+    """
+
+    palette = plt.rcParams["axes.prop_cycle"].by_key()["color"]
+    dashes = ("-", "--", ":", "-.")
+
+    lines = [curve for curve in curves if curve["kind"] == "line"]
+
+    # With one curve family there is nothing for colour to say about
+    # the family, so it distinguishes the quantities instead; with
+    # several, colour carries the family and a dash carries the
+    # quantity. A marker set always matches the line it samples.
+    single_family = len(lines) == 1
+
+    def draw(target, group, factor):
+        for quantity in group:
+            index = quantities.index(quantity)
+
+            for curve in curves:
+                y = [value * factor for value in curve["values"][quantity]]
+
+                if len(quantities) == 1:
+                    label = curve["label"]
+
+                elif single_family:
+                    label = _SYMBOLS.get(quantity, quantity)
+
+                else:
+                    label = (
+                        f"{_SYMBOLS.get(quantity, quantity)}, "
+                        f"{curve['label']}"
+                    )
+
+                colour = palette[
+                    (index if single_family else curve["family"])
+                    % len(palette)
+                ]
+
+                if curve["kind"] == "points":
+                    target.scatter(curve["x"], y, color=colour, s=18)
+                    continue
+
+                target.plot(
+                    curve["x"],
+                    y,
+                    "-" if single_family else dashes[index % len(dashes)],
+                    color=colour,
+                    label=label if curve["label"] or len(quantities) > 1
+                    else None,
+                )
+
+    def scale_for(group):
+        values = [
+            value
+            for quantity in group
+            for curve in curves
+            for value in curve["values"][quantity]
+        ]
+
+        return _si_prefix(group[0], values)
+
+    def label_for(target, group, prefix):
+        if len(group) == 1:
+            target.set_ylabel(_quantity_label(group[0], lut, prefix))
+            return
+
+        symbols = ", ".join(
+            _SYMBOLS.get(quantity, quantity) for quantity in group
+        )
+        unit = _unit_text(group[0], prefix)
+
+        target.set_ylabel(f"{symbols} [{unit}]" if unit else symbols)
+
+    groups = []
+
+    for quantity in quantities:
+        key = _unit_group(quantity)
+
+        for group in groups:
+            if group["key"] == key:
+                group["quantities"].append(quantity)
+                break
+
+        else:
+            groups.append({"key": key, "quantities": [quantity]})
+
+    if len(groups) > 2:
+        raise ValueError(
+            "One panel holds one or two units, but "
+            + ", ".join(
+                "/".join(group["quantities"]) for group in groups
+            )
+            + f" are read in {len(groups)} different ones. Give them a "
+            "panel each."
+        )
+
+    groups[0]["ax"] = ax
+
+    if len(groups) == 2:
+        groups[1]["ax"] = ax.twinx()
+
+    for group in groups:
+        factor, prefix = scale_for(group["quantities"])
+
+        draw(group["ax"], group["quantities"], factor)
+        label_for(group["ax"], group["quantities"], prefix)
+
+    return [group["ax"] for group in groups]
+
+
+def plot_panels(
+    lut,
+    panels,
+    *,
+    kind="vs_gmid",
+    L_values=None,
+    L_sweep=None,
+    VDS,
+    VSB=0.0,
+    gm_id=None,
+    gm_id_min=5.0,
+    gm_id_max=25.0,
+    points=200,
+    VSB_values=None,
+    show_grid_points=True,
+    use_valid=False,
+    x_quantity=None,
+    x_range=None,
+):
+    """
+    Stack panels over one sweep, each with its own content.
+
+    Every panel names the quantities it carries -- overlaid within the
+    panel -- and may name its own lengths. A panel that names none
+    falls back to L_values, so a single entry can drive the whole
+    figure while any one panel departs from it.
+
+    Parameters
+    ----------
+    panels : sequence
+        Each entry is a mapping with "quantities" and optionally
+        "L_values", or a bare quantity name.
+
+    L_values : iterable, optional
+        Lengths for panels that do not name their own.
+
+    L_sweep : iterable, optional
+        Only for kind="vs_length", where length is the x axis rather
+        than a curve family. Defaults to the characterized range.
+
+    x_quantity : str, optional
+        Put a quantity on the x axis instead of the swept variable,
+        giving a parametric curve -- ID against VGS, ro against ID.
+        A panel carrying its own "x_quantity" overrides this, so one
+        chart can read V* while the rest read VGS.
+
+    x_range : (float, float), optional
+        Clip the x axis, in the unit it is labelled in. Either bound
+        may be None, meaning as far as the data goes. Panels that
+        choose their own x axis do not inherit it.
+
+    Returns
+    -------
+    (Figure, list of Axes)
+        The primary axes of each panel, top to bottom.
+    """
+
+    specs = []
+
+    for panel in panels:
+        if isinstance(panel, str):
+            panel = {"quantities": [panel]}
+
+        quantities = [name for name in (panel.get("quantities") or []) if name]
+
+        if not quantities:
+            raise ValueError("Every panel needs at least one quantity.")
+
+        lengths = panel.get("L_values") or L_values
+
+        if kind != "vs_length" and not lengths:
+            raise ValueError(
+                f"'{kind}' draws one curve per length, so it needs "
+                f"lengths -- on the panel or as the default."
+            )
+
+        # A panel may put a different quantity on its own x axis. The
+        # key being absent means it follows the figure; carrying None
+        # means it asks for the swept variable itself.
+        #
+        # A window typed for one axis means nothing on another, so a
+        # panel that chooses its own x inherits no range with it.
+        if "x_quantity" in panel:
+            on_x = panel["x_quantity"] or None
+            window = panel.get("x_range")
+
+        else:
+            on_x = x_quantity
+            window = panel.get("x_range") or x_range
+
+        specs.append({
+            "quantities": quantities,
+            "L_values": lengths,
+            "x_quantity": on_x,
+            "x_range": window,
+        })
+
+    if not specs:
+        raise ValueError("Give at least one panel to plot.")
+
+    if len(specs) == 1:
+        fig, only = plt.subplots()
+        axes = [only]
+
+    else:
+        fig, axes = plt.subplots(
+            len(specs),
+            1,
+            figsize=(6.4, 3.0 * len(specs)),
+            layout="constrained",
+        )
+        axes = list(axes)
+
+    for spec, ax in zip(specs, axes):
+        xlabel, on_axis, curves = _curves(
+            lut,
+            spec["quantities"],
+            kind=kind,
+            L_values=spec["L_values"],
+            L_sweep=L_sweep,
+            VDS=VDS,
+            VSB=VSB,
+            gm_id=gm_id,
+            gm_id_min=gm_id_min,
+            gm_id_max=gm_id_max,
+            points=points,
+            VSB_values=VSB_values,
+            show_grid_points=show_grid_points,
+            use_valid=use_valid,
+            x_quantity=spec["x_quantity"],
+            x_range=spec["x_range"],
+        )
+
+        if on_axis is not None:
+            # The prefix comes from the whole sweep, so the window
+            # below is read in the unit the axis will carry rather
+            # than one that shifts as the window narrows.
+            factor, prefix = _si_prefix(
+                on_axis,
+                [value for curve in curves for value in curve["x"]],
+            )
+
+            if factor != 1.0:
+                for curve in curves:
+                    curve["x"] = [value * factor for value in curve["x"]]
+
+            xlabel = _quantity_label(on_axis, lut, prefix)
+
+        if spec["x_range"] and any(
+            bound is not None for bound in spec["x_range"]
+        ):
+            _clip_to_range(curves, *spec["x_range"])
+
+            if not any(curve["x"] for curve in curves):
+                raise ValueError(
+                    "Nothing falls inside that x range."
+                )
+
+        panel_axes = _draw_panel(ax, lut, spec["quantities"], curves)
+
+        ax.set_xlabel(xlabel)
+        ax.grid(True)
+
+        handles = []
+        names = []
+
+        for target in panel_axes:
+            found, labelled = target.get_legend_handles_labels()
+            handles += found
+            names += labelled
+
+        if names:
+            ax.legend(handles, names, loc="best")
+
+    return fig, axes
+
+
+def plot_quantities(
+    lut,
+    quantities,
+    *,
+    kind="vs_gmid",
+    layout="overlaid",
+    L_values=None,
+    VDS,
+    VSB=0.0,
+    gm_id=None,
+    gm_id_min=5.0,
+    gm_id_max=25.0,
+    points=200,
+    VSB_values=None,
+    show_grid_points=True,
+    use_valid=False,
+):
+    """
+    Draw one or more quantities over a shared sweep.
+
+    A convenience over plot_panels() for the two uniform cases:
+    "overlaid" puts every quantity in one panel, "stacked" gives each
+    a panel of its own. Mixed figures -- two quantities in the top
+    panel and one below it -- are built by calling plot_panels()
+    directly.
+    """
+
+    quantities = [name for name in quantities if name]
+
+    if not quantities:
+        raise ValueError("Give at least one quantity to plot.")
+
+    if layout not in ("overlaid", "stacked"):
+        raise ValueError(
+            f"Unknown layout '{layout}'. Use 'overlaid' or 'stacked'."
+        )
+
+    panels = (
+        [{"quantities": quantities}]
+        if layout == "overlaid"
+        else [{"quantities": [quantity]} for quantity in quantities]
+    )
+
+    return plot_panels(
+        lut,
+        panels,
+        kind=kind,
+        L_values=L_values,
+        L_sweep=L_values if kind == "vs_length" else None,
+        VDS=VDS,
+        VSB=VSB,
+        gm_id=gm_id,
+        gm_id_min=gm_id_min,
+        gm_id_max=gm_id_max,
+        points=points,
+        VSB_values=VSB_values,
+        show_grid_points=show_grid_points,
+        use_valid=use_valid,
+    )
+
+
 def plot_vs_gmid(
     lut,
     quantity,
@@ -161,6 +1083,7 @@ def plot_vs_gmid(
     gm_id_min=5.0,
     gm_id_max=25.0,
     points=200,
+    use_valid=False,
 ):
     """
     Plot a LUT quantity versus gm/ID for several channel lengths.
@@ -188,53 +1111,25 @@ def plot_vs_gmid(
 
     points : int
         Number of gm/ID samples.
+
+    use_valid : bool
+        Restrict the gm/ID solve to points passing lut.valid.
     """
 
-    gm_id_values = np.linspace(
-        gm_id_min,
-        gm_id_max,
-        points,
+    fig, axes = plot_quantities(
+        lut,
+        [quantity],
+        kind="vs_gmid",
+        L_values=L_values,
+        VDS=VDS,
+        VSB=VSB,
+        gm_id_min=gm_id_min,
+        gm_id_max=gm_id_max,
+        points=points,
+        use_valid=use_valid,
     )
 
-    fig, ax = plt.subplots()
-
-    for L in L_values:
-
-        x = []
-        y = []
-
-        for gm_id in gm_id_values:
-            try:
-                op = lut.lookup_by_gmid(
-                    gm_id,
-                    L=L,
-                    VDS=VDS,
-                    VSB=VSB,
-                )
-
-                value = _op_value(op, quantity)
-
-                if np.isfinite(value):
-                    x.append(gm_id)
-                    y.append(_display_value(quantity, value))
-
-            except ValueError:
-                # gm/ID may not exist over the full requested range.
-                continue
-
-        ax.plot(
-            x,
-            y,
-            label=f"L = {L * 1e6:.3f} um",
-        )
-
-    ax.set_xlabel("$g_m/I_D$ [1/V]")
-    ax.set_ylabel(_quantity_label(quantity, lut))
-
-    ax.grid(True)
-    ax.legend()
-
-    return fig, ax
+    return fig, axes[0]
 
 
 def plot_vs_vgs(
@@ -250,55 +1145,16 @@ def plot_vs_vgs(
     at fixed VDS and VSB.
     """
 
-    fig, ax = plt.subplots()
-
-    for L in L_values:
-
-        values = []
-
-        for VGS in lut.VGS:
-            try:
-                value = lut.lookup(
-                    quantity,
-                    L=L,
-                    VSB=VSB,
-                    VDS=VDS,
-                    VGS=VGS,
-                )
-
-                value = _display_value(
-                    quantity,
-                    value,
-                )
-
-            except (ValueError, ZeroDivisionError):
-                value = np.nan
-
-            values.append(value)
-
-        values = np.asarray(values)
-
-        ax.plot(
-            lut.VGS,
-            values,
-            label=f"L = {L * 1e6:.3f} um",
-        )
-
-    ax.set_xlabel(
-        _gate_voltage_label(lut)
+    fig, axes = plot_quantities(
+        lut,
+        [quantity],
+        kind="vs_vgs",
+        L_values=L_values,
+        VDS=VDS,
+        VSB=VSB,
     )
 
-    ax.set_ylabel(
-        _quantity_label(
-            quantity,
-            lut,
-        )
-    )
-
-    ax.grid(True)
-    ax.legend()
-
-    return fig, ax
+    return fig, axes[0]
 
 
 def plot_body_bias(
@@ -315,67 +1171,17 @@ def plot_body_bias(
     at fixed gm/ID and VDS.
     """
 
-    if VSB_values is None:
-        VSB_values = np.linspace(
-            lut.VSB[0],
-            lut.VSB[-1],
-            100,
-        )
-
-    fig, ax = plt.subplots()
-
-    for L in L_values:
-
-        x = []
-        y = []
-
-        for VSB in VSB_values:
-            try:
-                op = lut.lookup_by_gmid(
-                    gm_id,
-                    L=L,
-                    VDS=VDS,
-                    VSB=VSB,
-                )
-
-                value = _op_value(
-                    op,
-                    quantity,
-                )
-
-                if np.isfinite(value):
-                    x.append(VSB)
-                    y.append(
-                        _display_value(
-                            quantity,
-                            value,
-                        )
-                    )
-
-            except ValueError:
-                continue
-
-        ax.plot(
-            x,
-            y,
-            label=f"L = {L * 1e6:.3f} um",
-        )
-
-    ax.set_xlabel(
-        _body_bias_label(lut)
+    fig, axes = plot_quantities(
+        lut,
+        [quantity],
+        kind="body_bias",
+        L_values=L_values,
+        VDS=VDS,
+        gm_id=gm_id,
+        VSB_values=VSB_values,
     )
 
-    ax.set_ylabel(
-        _quantity_label(
-            quantity,
-            lut,
-        )
-    )
-
-    ax.grid(True)
-    ax.legend()
-
-    return fig, ax
+    return fig, axes[0]
 
 
 def plot_vs_length(
@@ -423,63 +1229,21 @@ def plot_vs_length(
         Restrict the gm/ID solve to points passing lut.valid.
     """
 
-    if L_values is None:
-        L_values = np.geomspace(
-            lut.L[0],
-            lut.L[-1],
-            points,
-        )
+    fig, axes = plot_quantities(
+        lut,
+        [quantity],
+        kind="vs_length",
+        L_values=L_values,
+        VDS=VDS,
+        VSB=VSB,
+        gm_id=gm_id,
+        points=points,
+        show_grid_points=show_grid_points,
+        use_valid=use_valid,
+    )
 
-    def sweep(lengths):
-        """Lengths and values where the gm/ID target is reachable."""
+    return fig, axes[0]
 
-        got_x = []
-        got_y = []
-
-        for L in lengths:
-            try:
-                op = lut.lookup_by_gmid(
-                    gm_id,
-                    L=L,
-                    VDS=VDS,
-                    VSB=VSB,
-                    use_valid=use_valid,
-                )
-
-            except ValueError:
-                continue
-
-            value = _op_value(op, quantity)
-
-            if np.isfinite(value):
-                got_x.append(L * 1e6)
-                got_y.append(
-                    _display_value(quantity, value)
-                )
-
-        return got_x, got_y
-
-    x, y = sweep(L_values)
-
-    fig, ax = plt.subplots()
-
-    ax.plot(x, y)
-
-    if show_grid_points:
-        # Collected in parallel: skipping a length must not shift the
-        # remaining values against the L axis.
-        grid_x, grid_y = sweep(lut.L)
-
-        ax.scatter(
-            grid_x,
-            grid_y,
-        )
-
-    ax.set_xlabel("$L$ [$\\mu$m]")
-    ax.set_ylabel(_quantity_label(quantity, lut))
-    ax.grid(True)
-
-    return fig, ax
 
 # ----------------------------------------------------------------------
 # Design-space maps and comparisons
@@ -550,6 +1314,10 @@ def plot_gmid_length_map(
                     value,
                 )
 
+    # The whole surface shares one prefix, so the colorbar and the
+    # inline contour labels read in the same unit.
+    surface, prefix = _scaled(quantity, surface)
+
     fig, ax = plt.subplots()
 
     X, Y = np.meshgrid(
@@ -571,7 +1339,7 @@ def plot_gmid_length_map(
         )
 
         bar = fig.colorbar(mesh, ax=ax)
-        bar.set_label(_quantity_label(quantity, lut))
+        bar.set_label(_quantity_label(quantity, lut, prefix))
 
     else:
         contours = ax.contour(X, Y, surface, levels=levels)
@@ -583,7 +1351,7 @@ def plot_gmid_length_map(
     ax.set_ylabel("$L$ [$\\mu$m]")
 
     ax.set_title(
-        f"{_quantity_label(quantity, lut)} "
+        f"{_quantity_label(quantity, lut, prefix)} "
         f"at $V_{{DS}}$ = {VDS:.2f} V"
     )
 
@@ -638,7 +1406,7 @@ def plot_device_comparison(
         )
 
     ax.set_xlabel("$g_m/I_D$ [1/V]")
-    ax.set_ylabel(_quantity_label(quantity, kit.nmos))
+    _rescale_axis(ax, quantity, kit.nmos)
 
     ax.grid(True)
 
@@ -694,8 +1462,17 @@ def plot_pareto(
 
     fig, ax = plt.subplots()
 
-    all_x = [_display_value(x, value) for value in table.column(x)]
-    all_y = [_display_value(y, value) for value in table.column(y)]
+    raw_x = [_display_value(x, value) for value in table.column(x)]
+    raw_y = [_display_value(y, value) for value in table.column(y)]
+
+    # One prefix per axis, settled before anything is drawn: the
+    # annotations below sit in data coordinates and cannot be rescaled
+    # after the fact.
+    factor_x, prefix_x = _si_prefix(x, raw_x)
+    factor_y, prefix_y = _si_prefix(y, raw_y)
+
+    all_x = [value * factor_x for value in raw_x]
+    all_y = [value * factor_y for value in raw_y]
 
     ax.scatter(
         all_x,
@@ -711,8 +1488,12 @@ def plot_pareto(
         {x: sense_x, y: sense_y},
     )
 
-    front_x = [_display_value(x, value) for value in front.column(x)]
-    front_y = [_display_value(y, value) for value in front.column(y)]
+    front_x = [
+        _display_value(x, value) * factor_x for value in front.column(x)
+    ]
+    front_y = [
+        _display_value(y, value) * factor_y for value in front.column(y)
+    ]
 
     ax.plot(
         front_x,
@@ -736,8 +1517,8 @@ def plot_pareto(
                 fontsize=8,
             )
 
-    ax.set_xlabel(_axis_label(x))
-    ax.set_ylabel(_axis_label(y))
+    ax.set_xlabel(_axis_label(x, prefix=prefix_x))
+    ax.set_ylabel(_axis_label(y, prefix=prefix_y))
 
     ax.grid(True)
     ax.legend()
@@ -804,8 +1585,8 @@ def plot_design_table(
 
         ax.legend()
 
-    ax.set_xlabel(_axis_label(x))
-    ax.set_ylabel(_axis_label(y))
+    _rescale_axis(ax, x, which="x")
+    _rescale_axis(ax, y)
 
     ax.grid(True)
 
@@ -831,9 +1612,12 @@ def plot_table_contour(
 
     X, Y, Z = table.grid(z, x=x, y=y)
 
-    X = np.vectorize(lambda value: _display_value(x, value))(X)
-    Y = np.vectorize(lambda value: _display_value(y, value))(Y)
-    Z = np.vectorize(lambda value: _display_value(z, value))(Z)
+    X, prefix_x = _scaled(x, np.vectorize(
+        lambda value: _display_value(x, value))(X))
+    Y, prefix_y = _scaled(y, np.vectorize(
+        lambda value: _display_value(y, value))(Y))
+    Z, prefix_z = _scaled(z, np.vectorize(
+        lambda value: _display_value(z, value))(Z))
 
     fig, ax = plt.subplots()
 
@@ -841,7 +1625,7 @@ def plot_table_contour(
         mesh = ax.contourf(X, Y, Z, levels=levels)
 
         bar = fig.colorbar(mesh, ax=ax)
-        bar.set_label(_axis_label(z))
+        bar.set_label(_axis_label(z, prefix=prefix_z))
 
     else:
         contours = ax.contour(X, Y, Z, levels=levels)
@@ -850,7 +1634,7 @@ def plot_table_contour(
     if log_y:
         ax.set_yscale("log")
 
-    ax.set_xlabel(_axis_label(x))
-    ax.set_ylabel(_axis_label(y))
+    ax.set_xlabel(_axis_label(x, prefix=prefix_x))
+    ax.set_ylabel(_axis_label(y, prefix=prefix_y))
 
     return fig, ax
