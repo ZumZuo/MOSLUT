@@ -837,7 +837,9 @@ function buildForms() {
   el("plot-form").innerHTML =
     field({name: "kind", label: "Sweep", type: "choice",
            options: Object.keys(STATE.plot_kinds), default: "vs_gmid"}) +
-    field({name: "device", label: "Device", type: "choice", options: ["nfet", "pfet"]}) +
+    field({name: "device", label: "Device", type: "choice",
+           options: ["nfet", "pfet", "both"],
+           hint: "both lays the NFET over the PFET on every sweep"}) +
     field({name: "x_quantity", label: "X axis", type: "choice",
            options: [SWEEP_ON_X].concat(quantities), default: SWEEP_ON_X,
            hint: "a quantity here plots one against another; each " +
@@ -845,10 +847,11 @@ function buildForms() {
     field({name: "x_range", label: "X range", type: "range",
            names: ["x_min", "x_max"],
            hint: "blank reaches as far as the data does"}) +
-    field({name: "VDS", label: "Drain voltage", type: "number", unit: "V", default: d.VDS}) +
+    field({name: "VDS", label: "Drain voltage", type: "number", unit: "V", default: d.VDS,
+           hint: "swept, not held, by the drain-voltage plot"}) +
     field({name: "VSB", label: "Body bias", type: "number", unit: "V", default: 0}) +
     field({name: "gm_id", label: "gm/ID", type: "number", unit: "1/V", default: 10,
-           hint: "for length and body-bias plots"}) +
+           hint: "held by the length, drain and body-bias plots"}) +
     field({name: "size_by", label: "Report for", type: "choice",
            options: ["as characterised", "current", "width"],
            default: "as characterised"}) +
@@ -961,6 +964,7 @@ function blankPlotPanel() {
   return {
     quantities: [QUANTITY_OPTIONS[0] || "gm_gds"],
     lengths: "",
+    device: "",
     x: "",
     xmin: "",
     xmax: "",
@@ -971,6 +975,10 @@ function plotPanelMarkup(panel, index) {
   const options = QUANTITY_OPTIONS.map(name =>
     `<option value="${name}"${panel.quantities.includes(name) ? " selected" : ""}>` +
     `${name}</option>`).join("");
+
+  const deviceOptions = ["", "nfet", "pfet", "both"].map(name =>
+    `<option value="${name}"${name === panel.device ? " selected" : ""}>` +
+    `${name === "" ? "as the figure" : name}</option>`).join("");
 
   const axisOptions = [""].concat([SWEEP_ON_X], QUANTITY_OPTIONS).map(name =>
     `<option value="${name}"${name === panel.x ? " selected" : ""}>` +
@@ -991,6 +999,9 @@ function plotPanelMarkup(panel, index) {
     <label><span class="name">Lengths <span class="unit">[um]</span></span>
       <input type="text" data-role="lengths" value="${panel.lengths}"
         placeholder="the default above">
+    </label>
+    <label><span class="name">Device</span>
+      <select data-role="device">${deviceOptions}</select>
     </label>
     <label><span class="name">X axis</span>
       <select data-role="x">${axisOptions}</select>
@@ -1018,6 +1029,7 @@ function syncPlotPanels() {
       row.querySelector('[data-role="quantities"]').selectedOptions
     ).map(option => option.value),
     lengths: read(row, "lengths"),
+    device: read(row, "device"),
     x: read(row, "x"),
     xmin: read(row, "xmin"),
     xmax: read(row, "xmax"),
@@ -1747,6 +1759,7 @@ async function runPlot() {
     v.panels = PLOT_PANELS.map(panel => ({
       quantities: panel.quantities,
       L_values: panel.lengths,
+      device: panel.device,
       x_quantity: panel.x,
       x_min: panel.xmin,
       x_max: panel.xmax,

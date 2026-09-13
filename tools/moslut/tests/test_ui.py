@@ -389,7 +389,7 @@ def test_matching_returns_a_trade_table(api):
 
 @pytest.mark.parametrize(
     "kind",
-    ["vs_gmid", "vs_vgs", "vs_length", "body_bias", "gmid_length_map"],
+    ["vs_gmid", "vs_vgs", "vs_vds", "vs_length", "vs_vsb", "gmid_length_map"],
 )
 def test_plots_render_to_png(api, kind):
     lut = api.session.lut("nfet")

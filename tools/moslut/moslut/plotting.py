@@ -66,6 +66,8 @@ _UNITS = {
     "vstar": "V",
     "vov": "V",
     "VGS": "V",
+    "VDS": "V",
+    "VSB": "V",
     "sigma_offset": "V",
     "output_swing": "V",
     "swing": "V",
@@ -271,12 +273,23 @@ def _si_prefix(quantity, values):
     return 1.0, ""
 
 
+# Terminal voltages are stored as magnitudes, so a PFET reads them the
+# other way round: VGS is its source-gate voltage, VDS its source-drain.
+_TERMINAL_SYMBOLS = {
+    "VGS": ("$V_{GS}$", "$V_{SG}$"),
+    "VDS": ("$V_{DS}$", "$V_{SD}$"),
+    "VSB": ("$V_{SB}$", "$V_{BS}$"),
+}
+
+
 def _quantity_label(quantity, lut=None, prefix=""):
-    if quantity == "VGS":
+    if quantity in _TERMINAL_SYMBOLS:
+        nfet, pfet = _TERMINAL_SYMBOLS[quantity]
+
         symbol = (
-            "$V_{SG}$"
+            pfet
             if lut is not None and lut.device_type == "pfet"
-            else "$V_{GS}$"
+            else nfet
         )
 
     else:
@@ -386,20 +399,6 @@ def _op_value(op, quantity):
     return op[quantity]
 
 
-def _gate_voltage_label(lut):
-    if lut.device_type == "pfet":
-        return "$V_{SG}$ [V]"
-
-    return "$V_{GS}$ [V]"
-
-
-def _body_bias_label(lut):
-    if lut.device_type == "pfet":
-        return "$V_{BS}$ [V]"
-
-    return "$V_{SB}$ [V]"
-
-
 def _unit_group(quantity):
     """
     The set of quantities a y axis can hold at once.
@@ -435,8 +434,34 @@ def _reading(op, quantity):
     return _display_value(quantity, value)
 
 
+def _device_list(devices):
+    """
+    One LUT, or several, as a list of (name, LUT).
+
+    A bare LUT carries no name: a figure showing a single device has
+    nothing to tell apart in its legend.
+    """
+
+    if devices is None:
+        return []
+
+    if hasattr(devices, "lookup_by_gmid"):
+        return [(None, devices)]
+
+    listed = []
+
+    for entry in devices:
+        if hasattr(entry, "lookup_by_gmid"):
+            listed.append((str(entry.device_type).upper(), entry))
+
+        else:
+            listed.append((entry[0], entry[1]))
+
+    return listed
+
+
 def _sweep_curves(
-    lut,
+    devices,
     quantities,
     *,
     kind,
@@ -451,12 +476,16 @@ def _sweep_curves(
     show_grid_points,
     use_valid,
     L_sweep=None,
+    VDS_values=None,
 ):
     """
     Sweep once and read every quantity off each operating point.
 
     One lookup carries the whole operating point, so drawing several
     quantities costs the table no more work than drawing one.
+
+    devices is one LUT, or several as (name, LUT). Several means one
+    curve family per device, which is how an NFET is laid over a PFET.
 
     L_values is the curve family -- one curve per length -- except for
     kind="vs_length", where length is the x axis and L_sweep carries
@@ -468,6 +497,47 @@ def _sweep_curves(
     did reach becomes NaN, so one missing quantity never shifts the
     others against the x axis.
     """
+
+    listed = _device_list(devices)
+
+    if not listed:
+        raise ValueError("Give at least one device to sweep.")
+
+    first = listed[0][1]
+    many = len(listed) > 1
+
+    def label_for(name, L=None):
+        parts = []
+
+        if many and name:
+            parts.append(name)
+
+        if L is not None:
+            parts.append(f"L = {L * 1e6:.3f} um")
+
+        return ", ".join(parts)
+
+    def axis_label(terminal):
+        if many:
+            # The tables store terminal voltages as magnitudes, so with
+            # both devices on one axis neither sign convention names it.
+            return {
+                "VGS": "$|V_{GS}|$ [V]",
+                "VDS": "$|V_{DS}|$ [V]",
+                "VSB": "$|V_{SB}|$ [V]",
+            }[terminal]
+
+        return _quantity_label(terminal, first)
+
+    def over_lengths():
+        """Every (device, length) pair, numbered for its colour."""
+
+        family = 0
+
+        for name, lut in listed:
+            for L in L_values:
+                yield family, name, lut, L
+                family += 1
 
     def walk(x_values, operating_point, label, family=0):
         x = []
@@ -500,32 +570,55 @@ def _sweep_curves(
         return "$g_m/I_D$ [1/V]", [
             walk(
                 sweep,
-                lambda value, L=L: lut.lookup_by_gmid(
+                lambda value, lut=lut, L=L: lut.lookup_by_gmid(
                     value, L=L, VDS=VDS, VSB=VSB, use_valid=use_valid
                 ),
-                f"L = {L * 1e6:.3f} um",
+                label_for(name, L),
                 family,
             )
-            for family, L in enumerate(L_values)
+            for family, name, lut, L in over_lengths()
         ]
 
-    if kind == "body_bias":
+    if kind == "vs_vsb":
         sweep = (
-            np.linspace(lut.VSB[0], lut.VSB[-1], 100)
+            np.linspace(first.VSB[0], first.VSB[-1], 100)
             if VSB_values is None
             else np.asarray(VSB_values, dtype=float)
         )
 
-        return _body_bias_label(lut), [
+        return axis_label("VSB"), [
             walk(
                 sweep,
-                lambda value, L=L: lut.lookup_by_gmid(
+                lambda value, lut=lut, L=L: lut.lookup_by_gmid(
                     gm_id, L=L, VDS=VDS, VSB=value, use_valid=use_valid
                 ),
-                f"L = {L * 1e6:.3f} um",
+                label_for(name, L),
                 family,
             )
-            for family, L in enumerate(L_values)
+            for family, name, lut, L in over_lengths()
+        ]
+
+    if kind == "vs_vds":
+        # Held at one gm/ID rather than one VGS, so the gate follows
+        # the drain to keep the inversion level fixed. That is the
+        # curve a headroom decision needs: how ro and gm/gds give way
+        # as the drain is starved, at the bias the device will run at.
+        sweep = (
+            np.linspace(first.VDS[0], first.VDS[-1], 200)
+            if VDS_values is None
+            else np.asarray(VDS_values, dtype=float)
+        )
+
+        return axis_label("VDS"), [
+            walk(
+                sweep,
+                lambda value, lut=lut, L=L: lut.lookup_by_gmid(
+                    gm_id, L=L, VDS=value, VSB=VSB, use_valid=use_valid
+                ),
+                label_for(name, L),
+                family,
+            )
+            for family, name, lut, L in over_lengths()
         ]
 
     if kind == "vs_vgs":
@@ -533,13 +626,16 @@ def _sweep_curves(
         # point to hand back, so the readings are gathered by hand.
         curves = []
 
-        for L in L_values:
+        for family, name, lut, L in over_lengths():
             columns = {quantity: [] for quantity in quantities}
 
             for VGS in lut.VGS:
+                # The bias is known here without asking the table.
+                known = {"VGS": VGS, "VDS": VDS, "VSB": VSB, "L": L}
+
                 for quantity in quantities:
-                    if quantity == "VGS":
-                        columns[quantity].append(VGS)
+                    if quantity in known:
+                        columns[quantity].append(known[quantity])
                         continue
 
                     try:
@@ -557,35 +653,38 @@ def _sweep_curves(
                     )
 
             curves.append({
-                "label": f"L = {L * 1e6:.3f} um",
+                "label": label_for(name, L),
                 "x": list(lut.VGS),
                 "values": columns,
-                "family": len(curves),
+                "family": family,
                 "kind": "line",
             })
 
-        return _gate_voltage_label(lut), curves
+        return axis_label("VGS"), curves
 
     if kind == "vs_length":
-        # Length is the x axis here, not a curve family, so it has a
-        # sweep of its own rather than reading L_values.
-        sweep = (
-            np.geomspace(lut.L[0], lut.L[-1], points)
-            if L_sweep is None
-            else np.asarray(L_sweep, dtype=float)
-        )
+        # Length is the x axis here, not a curve family, so each device
+        # contributes a single curve rather than one per length.
+        curves = []
 
-        def at_length(value):
-            return lut.lookup_by_gmid(
-                gm_id, L=value, VDS=VDS, VSB=VSB, use_valid=use_valid
+        for family, (name, lut) in enumerate(listed):
+            sweep = (
+                np.geomspace(lut.L[0], lut.L[-1], points)
+                if L_sweep is None
+                else np.asarray(L_sweep, dtype=float)
             )
 
-        curves = [walk(sweep, at_length, "")]
+            def at_length(value, lut=lut):
+                return lut.lookup_by_gmid(
+                    gm_id, L=value, VDS=VDS, VSB=VSB, use_valid=use_valid
+                )
 
-        if show_grid_points:
-            grid = walk(lut.L, at_length, "")
-            grid["kind"] = "points"
-            curves.append(grid)
+            curves.append(walk(sweep, at_length, label_for(name), family))
+
+            if show_grid_points:
+                grid = walk(lut.L, at_length, "", family)
+                grid["kind"] = "points"
+                curves.append(grid)
 
         # The axis is read in microns; the sweep is in metres.
         for curve in curves:
@@ -594,8 +693,8 @@ def _sweep_curves(
         return "$L$ [$\\mu$m]", curves
 
     raise ValueError(
-        f"Unknown plot '{kind}'. Available: vs_gmid, vs_vgs, "
-        f"body_bias, vs_length."
+        f"Unknown plot '{kind}'. Available: vs_gmid, vs_vgs, vs_vds, "
+        f"vs_vsb, vs_length."
     )
 
 
@@ -628,7 +727,7 @@ def _clip_to_range(curves, low, high):
 
 
 def _curves(
-    lut,
+    devices,
     quantities,
     *,
     kind,
@@ -643,6 +742,7 @@ def _curves(
     show_grid_points,
     use_valid,
     L_sweep=None,
+    VDS_values=None,
     x_quantity=None,
     x_range=None,
 ):
@@ -684,7 +784,7 @@ def _curves(
         wanted.append(x_quantity)
 
     xlabel, curves = _sweep_curves(
-        lut,
+        devices,
         wanted,
         kind=kind,
         L_values=L_values,
@@ -698,6 +798,7 @@ def _curves(
         show_grid_points=show_grid_points,
         use_valid=use_valid,
         L_sweep=L_sweep,
+        VDS_values=VDS_values,
     )
 
     if x_quantity is not None:
@@ -836,7 +937,7 @@ def _draw_panel(ax, lut, quantities, curves):
 
 
 def plot_panels(
-    lut,
+    devices,
     panels,
     *,
     kind="vs_gmid",
@@ -849,6 +950,7 @@ def plot_panels(
     gm_id_max=25.0,
     points=200,
     VSB_values=None,
+    VDS_values=None,
     show_grid_points=True,
     use_valid=False,
     x_quantity=None,
@@ -864,9 +966,13 @@ def plot_panels(
 
     Parameters
     ----------
+    devices : MOSLUT, or sequence of (name, MOSLUT)
+        The device each panel draws unless it names its own. Several
+        means one curve family per device, overlaid.
+
     panels : sequence
         Each entry is a mapping with "quantities" and optionally
-        "L_values", or a bare quantity name.
+        "L_values" or "devices", or a bare quantity name.
 
     L_values : iterable, optional
         Lengths for panels that do not name their own.
@@ -925,11 +1031,23 @@ def plot_panels(
             on_x = x_quantity
             window = panel.get("x_range") or x_range
 
+        # A panel may draw a different device from the figure, or
+        # both at once, which is how an NFET is laid over a PFET.
+        panel_devices = _device_list(
+            panel["devices"] if "devices" in panel else devices
+        )
+
+        if not panel_devices:
+            raise ValueError("Every panel needs at least one device.")
+
         specs.append({
             "quantities": quantities,
             "L_values": lengths,
             "x_quantity": on_x,
             "x_range": window,
+            "devices": panel_devices,
+            # Labels follow the first device's sign convention.
+            "lut": panel_devices[0][1],
         })
 
     if not specs:
@@ -950,7 +1068,7 @@ def plot_panels(
 
     for spec, ax in zip(specs, axes):
         xlabel, on_axis, curves = _curves(
-            lut,
+            spec["devices"],
             spec["quantities"],
             kind=kind,
             L_values=spec["L_values"],
@@ -962,6 +1080,7 @@ def plot_panels(
             gm_id_max=gm_id_max,
             points=points,
             VSB_values=VSB_values,
+            VDS_values=VDS_values,
             show_grid_points=show_grid_points,
             use_valid=use_valid,
             x_quantity=spec["x_quantity"],
@@ -981,7 +1100,7 @@ def plot_panels(
                 for curve in curves:
                     curve["x"] = [value * factor for value in curve["x"]]
 
-            xlabel = _quantity_label(on_axis, lut, prefix)
+            xlabel = _quantity_label(on_axis, spec["lut"], prefix)
 
         if spec["x_range"] and any(
             bound is not None for bound in spec["x_range"]
@@ -993,7 +1112,9 @@ def plot_panels(
                     "Nothing falls inside that x range."
                 )
 
-        panel_axes = _draw_panel(ax, lut, spec["quantities"], curves)
+        panel_axes = _draw_panel(
+            ax, spec["lut"], spec["quantities"], curves
+        )
 
         ax.set_xlabel(xlabel)
         ax.grid(True)
@@ -1026,6 +1147,7 @@ def plot_quantities(
     gm_id_max=25.0,
     points=200,
     VSB_values=None,
+    VDS_values=None,
     show_grid_points=True,
     use_valid=False,
 ):
@@ -1068,6 +1190,7 @@ def plot_quantities(
         gm_id_max=gm_id_max,
         points=points,
         VSB_values=VSB_values,
+        VDS_values=VDS_values,
         show_grid_points=show_grid_points,
         use_valid=use_valid,
     )
@@ -1174,11 +1297,43 @@ def plot_body_bias(
     fig, axes = plot_quantities(
         lut,
         [quantity],
-        kind="body_bias",
+        kind="vs_vsb",
         L_values=L_values,
         VDS=VDS,
         gm_id=gm_id,
         VSB_values=VSB_values,
+    )
+
+    return fig, axes[0]
+
+
+def plot_vs_vds(
+    lut,
+    quantity,
+    *,
+    gm_id,
+    L_values,
+    VSB=0.0,
+    VDS_values=None,
+):
+    """
+    Plot a quantity versus VDS for several channel lengths
+    at fixed gm/ID.
+
+    The gate follows the drain so that gm/ID -- and with it the
+    inversion level -- stays put across the sweep, which is what makes
+    the curve read as headroom rather than as a change of bias.
+    """
+
+    fig, axes = plot_quantities(
+        lut,
+        [quantity],
+        kind="vs_vds",
+        L_values=L_values,
+        VDS=None,
+        VSB=VSB,
+        gm_id=gm_id,
+        VDS_values=VDS_values,
     )
 
     return fig, axes[0]

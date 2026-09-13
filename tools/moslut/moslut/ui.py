@@ -190,9 +190,9 @@ PLOT_KINDS = {
     "vs_gmid": "Quantity vs gm/ID",
     "vs_length": "Quantity vs length",
     "vs_vgs": "Quantity vs gate voltage",
-    "body_bias": "Body-bias dependence",
+    "vs_vds": "Quantity vs drain voltage",
+    "vs_vsb": "Quantity vs body bias",
     "gmid_length_map": "gm/ID vs length map",
-    "device_comparison": "NFET vs PFET",
 }
 
 
@@ -301,6 +301,7 @@ class Session:
                 },
                 "quantities": (
                     list(lut.available_quantities)
+                    + list(BIAS_QUANTITIES)
                     + list(SIZING_QUANTITIES)
                 ),
                 "extended": bool(lut.present_optional),
@@ -1444,6 +1445,34 @@ SWEEP_ON_X = "the swept variable"
 # characterized one, so they exist only once a sizing mode is chosen.
 SIZING_QUANTITIES = ("W", "W_eff", "ID")
 
+# The device choice that lays both over each other on one axis.
+BOTH_DEVICES = "both"
+
+
+def _devices_for(kit, name):
+    """
+    The LUTs a chart draws, from the form's device choice.
+
+    "both" overlays the NFET and the PFET, which is what the old
+    device-comparison plot did for one quantity against gm/ID and any
+    sweep can now do.
+    """
+
+    if name == BOTH_DEVICES:
+        return [
+            ("NFET", kit.device("nfet")),
+            ("PFET", kit.device("pfet")),
+        ]
+
+    return [(str(name).upper(), kit.device(name))]
+
+
+# The bias an operating point was solved at. The database does not list
+# these among its quantities, since it is indexed by them, but they can
+# be read off any point and are the most useful things to put on an x
+# axis -- ID against VGS, W against V*.
+BIAS_QUANTITIES = ("VGS", "VDS", "VSB", "L")
+
 
 def _check_quantities(lut, names):
     """
@@ -1453,7 +1482,7 @@ def _check_quantities(lut, names):
     and the chart arrives blank with nothing to say why.
     """
 
-    available = set(lut.available_quantities)
+    available = set(lut.available_quantities) | set(BIAS_QUANTITIES)
 
     for name in names:
         if name is None or name in available:
@@ -1561,6 +1590,12 @@ def _panels_from(payload):
 
             # Left blank, a chart follows the axis chosen for the
             # figure; the key is only set where it departs from it.
+            # Blank means the chart draws whatever the figure does.
+            device = panel.get("device")
+
+            if device not in (None, ""):
+                entry["device"] = device
+
             chosen = panel.get("x_quantity")
 
             if chosen not in (None, ""):
@@ -2205,7 +2240,8 @@ class Api:
         if sizing:
             kit = SizedKit(kit, **sizing)
 
-        lut = kit.device(device)
+        devices = _devices_for(kit, device)
+        lut = devices[0][1]
 
         VDS = float(payload.get("VDS", 1.2))
         VSB = float(payload.get("VSB") or 0.0)
@@ -2218,6 +2254,14 @@ class Api:
         # quantities it carries and, where it departs from the default,
         # its own lengths.
         panels = _panels_from(payload)
+
+        # The panel list carries device names; only here is there a kit
+        # to turn them into tables.
+        for panel in panels:
+            chosen = panel.pop("device", None)
+
+            if chosen:
+                panel["devices"] = _devices_for(kit, chosen)
 
         quantity = panels[0]["quantities"][0]
 
@@ -2238,11 +2282,25 @@ class Api:
             if "x_quantity" in panel:
                 requested.append(panel["x_quantity"])
 
-        _check_quantities(lut, requested)
+        # Both tables carry the same quantities, but a chart may draw
+        # either, so each one is asked.
+        seen = {}
 
-        if kind in ("vs_gmid", "vs_vgs", "vs_length", "body_bias"):
+        for _, one in devices:
+            seen[id(one)] = one
+
+        for panel in panels:
+            for _, one in panel.get("devices", ()):
+                seen[id(one)] = one
+
+        for one in seen.values():
+            _check_quantities(one, requested)
+
+        if kind in (
+            "vs_gmid", "vs_vgs", "vs_vds", "vs_length", "vs_vsb"
+        ):
             fig, _ = plotting.plot_panels(
-                lut,
+                devices,
                 panels,
                 kind=kind,
                 L_values=lengths,
@@ -2254,18 +2312,14 @@ class Api:
             )
 
         elif kind == "gmid_length_map":
+            if len(devices) > 1:
+                raise ValueError(
+                    "The gm/ID vs length map draws one surface, so it "
+                    "needs a single device rather than both."
+                )
+
             fig, _ = plotting.plot_gmid_length_map(
                 lut, quantity, VDS=VDS, VSB=VSB
-            )
-
-        elif kind == "device_comparison":
-            fig, _ = plotting.plot_device_comparison(
-                kit,
-                quantity,
-                L=lengths[0],
-                VDS=VDS,
-                VSB=VSB,
-                show_ratio=True,
             )
 
         else:
