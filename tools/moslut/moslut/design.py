@@ -716,12 +716,12 @@ def choose_length_for_matching(
         if row["sigma_id_rel"] <= sigma_id_rel_target:
             return {**row, "table": table}
 
-    best = min(row["sigma_id_rel"] for row in table)
+    best = min(table, key=lambda row: row["sigma_id_rel"])
 
     raise ValueError(
         f"No length reaches  \u03c3(I_D)/I_D \u2264 "
         f"{sigma_id_rel_target:.4g}. The best available is "
-        f"{best:.4g} at L={max(table, key=lambda r: r['L'])['L'] * 1e6:.4f} um. "
+        f"{best['sigma_id_rel']:.4g} at L={best['L'] * 1e6:.4f} um. "
         f"Increase the target, raise ID, or lower gm/ID."
     )
 

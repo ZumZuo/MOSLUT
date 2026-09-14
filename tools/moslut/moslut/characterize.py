@@ -216,6 +216,25 @@ def validate_plot_grid(
             f"{len(VDS)} spanning {VDS[0]:.3f} to {VDS[-1]:.3f} V."
         )
 
+    # The fill reshapes every vector as (n_vds, n_vgs), which is only
+    # right when the gate is the inner sweep and the drain the outer.
+    # The unique-value checks above cannot see the order, so look at
+    # the first drain step directly: the gate must run its whole grid
+    # while the drain holds still.
+    gate = sign * vectors["v(g)"]
+    drain = sign * vectors["v(d)"]
+
+    if not (
+        np.allclose(gate[: len(VGS)], VGS)
+        and np.allclose(drain[: len(VGS)], drain[0])
+    ):
+        raise ValueError(
+            f"Plot {plot_index} sweeps the drain inside the gate, but "
+            f"the builder expects the gate as the inner sweep "
+            f"(.dc with the gate source first). Reordering the deck "
+            f"would transpose every array."
+        )
+
     expected_points = len(VDS) * len(VGS)
 
     if len(vectors["v(g)"]) != expected_points:

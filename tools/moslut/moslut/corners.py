@@ -146,9 +146,16 @@ class CornerSet:
     # Access
     # ------------------------------------------------------------------
 
-    @staticmethod
-    def _resolve(corner):
-        return _CORNER_ALIASES.get(str(corner).lower(), corner)
+    def _resolve(self, corner):
+        # A corner loaded under the alias itself -- files named
+        # *_tt.npz -- must win over the alias, or it becomes
+        # unreachable by its own name.
+        key = str(corner)
+
+        if key in self.kits:
+            return key
+
+        return _CORNER_ALIASES.get(key.lower(), key)
 
     def __getitem__(self, corner):
         key = self._resolve(corner)

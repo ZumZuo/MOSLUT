@@ -387,24 +387,52 @@ def test_matching_returns_a_trade_table(api):
     assert "sub" in columns["gain"]["label"]
 
 
+def _chart(lut, rows, quantities=("gm_gds",), **extra):
+    """A chart payload: the operating point as table rows."""
+
+    base = {
+        "gm/ID": "10",
+        "L": f"{lut.L[1]:.4g}, {lut.L[2]:.4g}",
+        "VDS": f"{lut.VDS[2]:.4g}",
+        "VSB": "0",
+    }
+
+    base.update(rows)
+
+    return {
+        "device": "nfet",
+        "rows": [{"var": var, "value": value} for var, value in base.items()],
+        "quantities": list(quantities),
+        **extra,
+    }
+
+
 @pytest.mark.parametrize(
-    "kind",
-    ["vs_gmid", "vs_vgs", "vs_vds", "vs_length", "vs_vsb", "gmid_length_map"],
+    "rows",
+    [
+        # The range is the sweep: one per variable.
+        {"gm/ID": "5:25"},
+        {"gm/ID": "", "V*": "100m:400m"},
+        {"gm/ID": "", "VGS": "0:2"},
+        {"L": "{L1}:{L2}"},
+        {"VDS": "{VDS1}:{VDS3}"},
+        {"VSB": "0:0.4"},
+    ],
+    ids=["gm_id", "vstar", "vgs", "length", "drain", "body"],
 )
-def test_plots_render_to_png(api, kind):
+def test_plots_render_to_png(api, rows):
     lut = api.session.lut("nfet")
 
-    result = api.plot(
-        {
-            "kind": kind,
-            "device": "nfet",
-            "quantity": "gm_gds",
-            "VDS": lut.VDS[2],
-            "VSB": 0.0,
-            "gm_id": 10.0,
-            "L_values": [lut.L[1] * 1e6, lut.L[2] * 1e6],
-        }
-    )
+    fill = {
+        "L1": f"{lut.L[1]:.4g}",
+        "L2": f"{lut.L[2]:.4g}",
+        "VDS1": f"{lut.VDS[1]:.4g}",
+        "VDS3": f"{lut.VDS[3]:.4g}",
+    }
+
+    rows = {key: value.format(**fill) for key, value in rows.items()}
+
+    result = api.plot({"charts": [_chart(lut, rows)]})
 
     import base64
 
@@ -412,11 +440,243 @@ def test_plots_render_to_png(api, kind):
 
     assert png.startswith(b"\x89PNG")
     assert len(png) > 4000
+    assert result["chart"]["panels"]
 
 
-def test_unknown_plot_is_rejected(api):
-    with pytest.raises(ValueError, match="Unknown plot"):
-        api.plot({"kind": "hologram"})
+def test_plot_needs_exactly_one_range(api):
+    lut = api.session.lut("nfet")
+
+    with pytest.raises(ValueError, match="Nothing is swept"):
+        api.plot({"charts": [_chart(lut, {"L": f"{lut.L[1]:.4g}"})]})
+
+    with pytest.raises(ValueError, match="both ranges"):
+        api.plot({"charts": [_chart(lut, {
+            "L": f"{lut.L[1]:.4g}",
+            "VDS": f"{lut.VDS[1]:.4g}:{lut.VDS[3]:.4g}",
+            "VSB": "0:0.4",
+        })]})
+
+    with pytest.raises(ValueError, match="only one of them"):
+        api.plot({"charts": [_chart(lut, {"gm/ID": "5:25", "VGS": "1"})]})
+
+
+def test_plot_reads_spice_suffixes_and_refuses_a_bare_length(api):
+    lut = api.session.lut("nfet")
+
+    rows = {
+        "gm/ID": "5:25",
+        "L": f"{lut.L[1] * 1e6:.4g}u",
+        "VDS": f"{lut.VDS[2] * 1e3:.4g}m",
+    }
+
+    assert api.plot({"charts": [_chart(lut, rows)]})["chart"]["panels"]
+
+    # A length of "2" is two metres, which is never what was meant.
+    with pytest.raises(ValueError, match="did you mean"):
+        api.plot({"charts": [_chart(lut, {**rows, "L": "2"})]})
+
+
+def test_plot_charts_carry_their_own_operating_point(api):
+    """
+    One chart sweeps V* while another sweeps the gate voltage -- the
+    ADT layout, where Plot 2D reads VSTAR and the rest read VGS.
+    """
+
+    lut = api.session.lut("nfet")
+
+    result = api.plot({
+        "columns": "2",
+        "charts": [
+            _chart(lut, {"gm/ID": "", "VGS": "0:2", "L": f"{lut.L[1]:.4g}"},
+                   quantities=["gm"]),
+            _chart(lut, {"gm/ID": "", "V*": "100m:400m", "ID": "10u",
+                         "L": f"{lut.L[1]:.4g}"},
+                   quantities=["W"]),
+        ],
+    })
+
+    first, second = result["chart"]["panels"]
+
+    assert "GS" in first["xlabel"]
+    assert "V<sup>*</sup>" in second["xlabel"]
+
+
+def test_plot_holds_a_current_density_and_solves_the_gate(api):
+    """
+    ID and W together fix ID/W_eff, which pins the gate as gm/ID would.
+    With L swept the gate is solved at every length; with VGS swept the
+    length is solved instead, so L itself can be drawn on the y axis.
+    """
+
+    lut = api.session.lut("nfet")
+
+    rows = {
+        "gm/ID": "",
+        "ID": "20u",
+        "W": "3.5u",
+        "VDS": f"{lut.VDS[2]:.4g}",
+        "VSB": "0",
+        "L": f"{lut.L[1]:.4g}:{lut.L[-2]:.4g}",
+    }
+
+    result = api.plot({"charts": [_chart(lut, rows, quantities=["VGS"])]})
+    panel = result["chart"]["panels"][0]
+
+    assert "L" in panel["xlabel"]
+    assert "GS" in panel["ylabel"]
+
+    gates = [v for v in panel["series"][0]["y"] if v is not None]
+    assert len(gates) > 10
+
+    inverse = api.plot({"charts": [_chart(
+        lut,
+        {**rows, "L": "", "VGS": f"{lut.VGS[10]:.4g}:{lut.VGS[-10]:.4g}"},
+        quantities=["L"],
+    )]})
+    panel = inverse["chart"]["panels"][0]
+
+    assert "GS" in panel["xlabel"]
+    assert panel["ylabel"].startswith("L")
+
+    # Three things fixing the gate is one too many.
+    with pytest.raises(ValueError, match="too many"):
+        api.plot({"charts": [_chart(lut, {**rows, "gm/ID": "10"})]})
+
+
+def test_plot_sweeps_a_current_at_a_held_width(api):
+    """
+    ID at a held W is a current density at every point, so ID can be
+    swept like a bias: the gate is solved along it, and ID itself is
+    read back onto the axis with a prefix.
+    """
+
+    lut = api.session.lut("nfet")
+
+    rows = {
+        "gm/ID": "",
+        "W": "3.5u",
+        "ID": "100n:100u",
+        "L": f"{lut.L[1]:.4g}",
+        "VDS": f"{lut.VDS[2]:.4g}",
+        "VSB": "0",
+    }
+
+    result = api.plot({"charts": [_chart(lut, rows, quantities=["VGS"])]})
+    panel = result["chart"]["panels"][0]
+
+    assert panel["xlabel"].startswith("I<sub>D</sub>")
+    assert "GS" in panel["ylabel"]
+
+    gates = [v for v in panel["series"][0]["y"] if v is not None]
+    assert len(gates) > 10
+    assert gates[-1] > gates[0]
+
+    # A current alone is a density at the characterized width, so the
+    # same sweep works with no W row at all.
+    alone = api.plot({"charts": [_chart(lut, {**rows, "W": ""}, quantities=["VGS"])]})
+
+    assert alone["chart"]["panels"][0]["xlabel"].startswith("I<sub>D</sub>")
+
+    # A width alone says nothing about the gate.
+    with pytest.raises(ValueError, match="needs ID held"):
+        api.plot({"charts": [_chart(lut, {**rows, "ID": "", "W": "1u:10u"})]})
+
+
+def test_plot_reports_the_characterized_device_as_ID(api):
+    """
+    "As characterised" is a device -- the one the deck simulated -- so
+    ID and W are its current and width whenever nothing else is sized,
+    and "id" is not offered a second time beside them.
+    """
+
+    lut = api.session.lut("nfet")
+
+    result = api.plot({"charts": [_chart(
+        lut, {"gm/ID": "5:25", "L": f"{lut.L[1]:.4g}"}, quantities=["ID", "W"],
+    )]})
+
+    panel = result["chart"]["panels"][0]
+    labels = [s["label"] for s in panel["series"]]
+
+    assert any("I<sub>D</sub>" in label for label in labels)
+
+    # Not just labelled: the characterized device's current and width
+    # are real numbers on every point, and the width is the deck's.
+    for series in panel["series"]:
+        values = [v for v in series["y"] if v is not None]
+        assert values, series["label"]
+
+    widths = [s for s in panel["series"] if s["label"] == "W"]
+    assert widths and all(
+        abs(v - lut.W * 1e6) < 1e-6 for v in widths[0]["y"] if v is not None
+    )
+
+    offered = api.state({})["devices"]["nfet"]["quantities"]
+
+    assert "ID" in offered and "id" not in offered
+
+
+def test_plot_puts_a_quantity_on_the_x_axis_from_a_row(api):
+    """
+    A row naming a quantity, with a range, is the x axis; the gate is
+    what moves underneath it when nothing pins the gate.
+    """
+
+    lut = api.session.lut("nfet")
+
+    result = api.plot({"charts": [_chart(
+        lut,
+        {"gm/ID": "", "L": f"{lut.L[1]:.4g}", "gm_gds": "1:1e6"},
+        quantities=["ro"],
+    )]})
+
+    panel = result["chart"]["panels"][0]
+
+    assert "g<sub>m</sub>/g<sub>ds</sub>" in panel["xlabel"]
+
+    with pytest.raises(ValueError, match="can only be swept"):
+        api.plot({"charts": [_chart(
+            lut, {"gm/ID": "5:25", "L": f"{lut.L[1]:.4g}", "gm_gds": "300"},
+        )]})
+
+
+def test_plot_draws_an_expression(api):
+    """
+    "=gm/cgd" is the feed-forward zero, which no single quantity
+    names. It must evaluate in SI, read names case-insensitively, and
+    label itself with its own text.
+    """
+
+    lut = api.session.lut("nfet")
+
+    # The synthetic model's cgd is exactly zero, so the feed-forward
+    # zero gm/cgd is NaN everywhere on it; V* = 2*ID/gm and the
+    # overdrive are finite on any model with a gm.
+    result = api.plot({"charts": [
+        _chart(lut, {"gm/ID": "5:25", "L": f"{lut.L[1]:.4g}"},
+               quantities=["=2*id/gm", "=VGS - VTH"]),
+    ]})
+
+    panel = result["chart"]["panels"][0]
+    labels = [series["label"] for series in panel["series"]]
+
+    assert any("2*id/gm" in label for label in labels)
+    assert any("VTH" in label for label in labels)
+
+    for series in panel["series"]:
+        assert any(value is not None for value in series["y"])
+
+    with pytest.raises(ValueError, match="not a quantity"):
+        api.plot({"charts": [
+            _chart(lut, {"gm/ID": "5:25", "L": f"{lut.L[1]:.4g}"},
+                   quantities=["=gm/nothing"]),
+        ]})
+
+    with pytest.raises(ValueError, match="not one of"):
+        api.plot({"charts": [
+            _chart(lut, {"gm/ID": "5:25", "L": f"{lut.L[1]:.4g}"},
+                   quantities=["=__import__('os')"]),
+        ]})
 
 
 def test_corners_reports_an_envelope(api):
@@ -1038,3 +1298,135 @@ def test_block_prose_reaches_the_page_typeset(api):
     # And no assumption still reads as source code.
     assert "2*pi" not in joined
     assert "sqrt(" not in joined
+
+
+# ----------------------------------------------------------------------
+# The characterised-width note
+# ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "quantity, depends",
+    [
+        ("gm", True),
+        ("ro", True),
+        ("cgd", True),
+        ("ID", True),
+        ("W", True),
+        ("gm_gds", False),
+        ("vstar", False),
+        ("cgg_w", False),
+        ("ft_est", False),
+        # gm/cgd has no width in it although both halves do.
+        ("=gm/cgd", False),
+        ("=gm*cgd", True),
+        ("=gm - gds", True),
+        ("=VGS - vth", False),
+        ("=2*ID/gm", False),
+        ("=sqrt(gm*gds)", True),
+    ],
+)
+def test_width_dependence_of_quantities_and_expressions(quantity, depends):
+    from moslut.ui import _depends_on_width
+
+    assert _depends_on_width(quantity) is depends
+
+
+def test_unsized_chart_names_the_width_dependent_traces(api):
+    lut = api.session.lut("nfet")
+
+    result = api.plot({
+        "charts": [
+            _chart(lut, {"gm/ID": "5:25"}, quantities=("gm", "vstar")),
+        ],
+    })
+
+    (panel,) = result["chart"]["panels"]
+
+    # gm is at the characterised width and scales with it; V* has no
+    # width in it and is not mentioned.
+    assert "g<sub>m</sub>" in panel["note"]
+    assert "∝ W" in panel["note"]
+    assert f"{lut.W * 1e6:.3g}" in panel["note"]
+    assert "V<sup>*</sup>" not in panel["note"]
+    assert result["notes"] == [panel["note"]]
+
+
+def test_width_independent_chart_carries_no_note(api):
+    lut = api.session.lut("nfet")
+
+    result = api.plot({
+        "charts": [_chart(lut, {"gm/ID": "5:25"}, quantities=("gm_gds",))],
+    })
+
+    assert result["chart"]["panels"][0]["note"] is None
+    assert result["notes"] == []
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        {"gm/ID": "5:25", "W": "10u"},
+        {"gm/ID": "5:25", "ID": "100u"},
+        {"gm/ID": "10", "ID": "100u", "W": "10u", "L": ""},
+    ],
+    ids=["width held", "current held", "density"],
+)
+def test_sized_chart_carries_no_note(api, rows):
+    lut = api.session.lut("nfet")
+
+    chart = _chart(lut, rows, quantities=("gm",))
+
+    if "L" in rows and not rows["L"]:
+        chart["rows"].append({"var": "VGS", "value": f"0.5:{lut.VGS[-1]:.3g}"})
+        chart["rows"] = [r for r in chart["rows"] if r["var"] != "gm/ID"]
+
+    result = api.plot({"charts": [chart]})
+
+    assert result["chart"]["panels"][0]["note"] is None
+
+
+def test_note_lands_on_its_own_panel_in_a_stack(api):
+    lut = api.session.lut("nfet")
+
+    result = api.plot({
+        "charts": [
+            _chart(lut, {"gm/ID": "5:25"}, quantities=("gm_gds",)),
+            _chart(lut, {"gm/ID": "5:25"}, quantities=("ro",)),
+        ],
+    })
+
+    first, second = result["chart"]["panels"]
+
+    assert first["note"] is None
+    assert "r<sub>o</sub>" in second["note"]
+    assert "∝ 1/W" in second["note"]
+
+
+def test_both_devices_note_states_each_width_once(api):
+    lut = api.session.lut("nfet")
+
+    chart = _chart(lut, {"gm/ID": "5:25"}, quantities=("gm",))
+    chart["device"] = "both"
+
+    (panel,) = api.plot({"charts": [chart]})["chart"]["panels"]
+
+    assert panel["note"].count("W =") == 1
+
+
+def test_length_sweep_draws_no_grid_markers(api):
+    lut = api.session.lut("nfet")
+
+    result = api.plot({
+        "charts": [
+            _chart(
+                lut,
+                {"gm/ID": "10", "L": f"{lut.L[0]:.4g}:{lut.L[-1]:.4g}"},
+                quantities=("gm_gds",),
+            ),
+        ],
+    })
+
+    kinds = {s["kind"] for s in result["chart"]["panels"][0]["series"]}
+
+    assert kinds == {"line"}

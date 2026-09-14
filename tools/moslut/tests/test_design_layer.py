@@ -5,7 +5,7 @@ DesignKit, blocks, search and compare, against the synthetic LUT.
 import numpy as np
 import pytest
 
-from moslut import blocks, compare, search
+from moslut import blocks, compare, search, design
 from moslut.design import (
     DesignKit,
     cap,
@@ -331,6 +331,49 @@ def test_common_source_resistive_needs_exactly_one_of_r_or_vout(kit):
 
     with pytest.raises(ValueError, match="exactly one"):
         blocks.common_source(kit, R=50e3, V_out_dc=1.65, **common)
+
+
+def test_common_source_refers_load_noise_through_the_driver(kit):
+    """
+    An active load injects 4kT*gamma*gm_load of noise current at the
+    output, and a current at the output is referred to the input by
+    the DRIVER's gm squared. Dividing by the load's own gm instead is
+    wrong by (gm_load/gm1)^2, which is what this pins down: at a fixed
+    driver, a load with a quarter of the gm must add a quarter of the
+    noise, not four times it.
+    """
+
+    common = dict(
+        device="n",
+        load="current_source",
+        ID=50e-6,
+        gm_id=12.0,
+        L=kit.nmos.L[1],
+        CL=1e-12,
+        L_load=kit.pmos.L[1],
+        V_out_dc=1.65,
+    )
+
+    strong = blocks.common_source(kit, gm_id_load=12.0, **common)
+    weak = blocks.common_source(kit, gm_id_load=6.0, **common)
+
+    m1 = strong["devices"]["M1"]
+    kT4 = 4.0 * design.BOLTZMANN * kit.T
+
+    def expected(stage):
+        load = stage["devices"]["MLOAD"]
+
+        return (
+            kT4 * kit.gamma_n / m1["gm"]
+            + kT4 * kit.gamma_p * load["gm"] / m1["gm"] ** 2
+        ) ** 0.5
+
+    assert strong["vn_in"] == pytest.approx(expected(strong), rel=1e-9)
+    assert weak["vn_in"] == pytest.approx(expected(weak), rel=1e-9)
+
+    # Halving the load's gm/ID halves its gm, so its contribution
+    # falls; the buggy referral would have made it rise.
+    assert weak["vn_in"] < strong["vn_in"]
 
 
 def test_common_source_rejects_unknown_load(kit):

@@ -28,6 +28,7 @@ result["assumptions"].
 import numpy as np
 
 from .design import (
+    BOLTZMANN,
     assume,
     cap,
     check_saturation,
@@ -764,21 +765,22 @@ def common_source(
         gm=m1["gm"],
     )
 
+    # Whatever loads the output injects a noise current there, and a
+    # current at the output is referred to the input by dividing by
+    # the DRIVER's gm squared. A resistor injects 4kT/R; an active load
+    # injects its own channel noise, 4kT*gamma*gm_load. Dividing the
+    # latter by the load's gm instead -- which is what
+    # thermal_noise_density() does, since it refers a device to its
+    # own gate -- is wrong by (gm_load/gm1)^2.
+    kT4 = 4.0 * BOLTZMANN * kit.T
+
     if load == "resistive":
-        # The resistor's own 4kT/R, referred to the input.
-        noise_in += (
-            4.0
-            * 1.380649e-23
-            * kit.T
-            / R
-            / m1["gm"] ** 2
-        )
+        noise_in += kT4 / R / m1["gm"] ** 2
     else:
-        noise_in += thermal_noise_density(
-            kit,
-            device="p" if kit._normalize(device) == "n" else "n",
-            gm=m_load["gm"],
-        )
+        which_load = "p" if kit._normalize(device) == "n" else "n"
+        gamma_load = kit.constants(which_load)["gamma"]
+
+        noise_in += kT4 * gamma_load * m_load["gm"] / m1["gm"] ** 2
 
     vn_in = float(np.sqrt(noise_in))
 

@@ -275,8 +275,6 @@ PAGE = r"""<!doctype html>
     padding: 10px 12px 8px;
   }
 
-  .chart + .chart { margin-top: 14px; }
-
   .chart .ct { text-align: center; font-size: 14.5px; margin-bottom: 4px; }
 
   .chart .cbody { display: flex; align-items: stretch; gap: 3px; }
@@ -325,6 +323,23 @@ PAGE = r"""<!doctype html>
     font-style: italic;
     color: var(--muted);
     margin-top: 4px;
+  }
+
+  /* Which traces are at the characterised width, and how they scale. */
+  .chart .cnote {
+    text-align: center;
+    font-size: 13px;
+    color: var(--green-deep);
+    margin-top: 6px;
+    line-height: 1.45;
+  }
+
+  .chart .cnote sub, .chart .cnote sup { font-size: 0.75em; }
+
+  .plotnote {
+    font-size: 13px;
+    color: var(--green-deep);
+    margin: 6px 0;
   }
 
   .chart .tip {
@@ -396,22 +411,7 @@ PAGE = r"""<!doctype html>
     padding-bottom: 5px;
   }
 
-  .chart-spec {
-    border: 1px solid var(--mint-line);
-    border-radius: 2px;
-    background: var(--mint-pale);
-    padding: 8px 10px 2px;
-    margin-bottom: 9px;
-  }
 
-  .spechead {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    font-size: 13.5px;
-    color: var(--green-deep);
-    margin-bottom: 6px;
-  }
 
   button.drop, button.add {
     font-family: inherit;
@@ -435,6 +435,79 @@ PAGE = r"""<!doctype html>
   .range { display: flex; gap: 8px; }
 
   .range input { flex: 1 1 0; min-width: 0; }
+
+  /* A slot is a chooser beside a value: "gm/ID | 5:25". */
+  .slot { display: flex; gap: 8px; }
+
+  .slot select { flex: 0 0 42%; min-width: 0; }
+
+  .slot input { flex: 1 1 0; min-width: 0; }
+
+  .live { display: grid; grid-template-columns: 1fr; gap: 14px; }
+
+  .live.cols2 { grid-template-columns: 1fr 1fr; }
+
+  @media (max-width: 1100px) { .live.cols2 { grid-template-columns: 1fr; } }
+
+  .chart-tabs { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 12px; }
+
+  .ctab {
+    font-family: inherit;
+    font-size: 14px;
+    min-width: 34px;
+    padding: 4px 10px;
+    border: 1px solid var(--mint-line);
+    border-radius: 2px;
+    background: var(--mint-pale);
+    color: var(--muted);
+    cursor: pointer;
+  }
+
+  .ctab.on { background: var(--mint-mid); color: var(--green-deep); border-color: var(--mint-mid); }
+
+  .ctab.add { color: var(--green); }
+
+  .ctab.drop { margin-left: auto; font-size: 12.5px; }
+
+  .oprow { display: flex; gap: 8px; margin-bottom: 7px; }
+
+  .oprow select { flex: 0 0 40%; min-width: 0; }
+
+  .oprow input { flex: 1 1 0; min-width: 0; }
+
+  .qfilter { margin-bottom: 6px; }
+
+  .qlist {
+    max-height: 250px;
+    overflow-y: auto;
+    border: 1px solid var(--mint-line);
+    border-radius: 2px;
+    background: #ffffff;
+    margin-bottom: 12px;
+  }
+
+  .qrow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 3px 8px 3px 10px;
+    border-bottom: 1px solid var(--mint-soft);
+    font-size: 14.5px;
+  }
+
+  .qrow:last-child { border-bottom: none; }
+
+  .qrow.on { background: var(--mint-soft); }
+
+  .qrow.on .drop { color: var(--green-deep); border-color: var(--mint-mid); }
+
+  .yexpr .slot input { flex: 1 1 0; }
+
+  .yexpr .slot .drop { font-size: 14px; padding: 4px 12px; }
+
+  #chart-traces { min-height: 26px; }
+
+  #chart-traces .chip { cursor: pointer; }
 
   .chart .tip u { text-decoration: none; }
 
@@ -467,6 +540,36 @@ PAGE = r"""<!doctype html>
     font-style: italic;
     color: var(--muted);
   }
+
+  /* One fold of instructions per tab, closed until asked for. */
+  details.help { margin: -6px 0 14px; font-size: 13.5px; }
+
+  details.help summary {
+    cursor: pointer;
+    list-style: none;
+    font-style: italic;
+    color: var(--green);
+  }
+
+  details.help summary::-webkit-details-marker { display: none; }
+
+  details.help summary::before {
+    content: "\25B8  ";
+    color: var(--mint-mid);
+    font-style: normal;
+  }
+
+  details.help[open] summary::before { content: "\25BE  "; }
+
+  details.help ul {
+    margin: 6px 0 0;
+    padding-left: 20px;
+    color: var(--muted);
+    line-height: 1.5;
+  }
+
+  details.help li { margin-bottom: 3px; }
+  details.help b { font-weight: normal; color: var(--green-deep); }
 
   details.fold {
     margin-top: 16px;
@@ -529,6 +632,12 @@ PAGE = r"""<!doctype html>
     <div class="layout">
       <div class="panel">
         <h2>Operating point</h2>
+        <details class="help"><summary>How to use this tab</summary><ul>
+          <li>Reads one bias point of the device the deck simulated, at its characterised width.</li>
+          <li><b>Specify by</b> gm/ID gives the inversion level and the gate voltage is solved; by vgs reads the table at the gate voltage typed, and the gm/ID field is ignored.</li>
+          <li><b>Restrict to valid region</b> keeps the solve inside the part of the table flagged valid (saturation, and enough current).</li>
+          <li>Ratios and per-width densities do not depend on W. The absolute values do, and are those of the characterised device; use <b>Size a device</b> for a real width.</li>
+        </ul></details>
         <div id="op-form"></div>
         <button class="run" onclick="runOp()">Look up</button>
       </div>
@@ -543,6 +652,10 @@ PAGE = r"""<!doctype html>
     <div class="layout">
       <div class="panel">
         <h2>Size a device</h2>
+        <details class="help"><summary>How to use this tab</summary><ul>
+          <li>Give the current, the inversion level and the bias; the width follows from the current density the table shows there.</li>
+          <li>Every absolute value in the result is scaled to that width, and the factor against the characterised device is stated.</li>
+        </ul></details>
         <div id="size-form"></div>
         <button class="run" onclick="runSize()">Size it</button>
       </div>
@@ -557,6 +670,11 @@ PAGE = r"""<!doctype html>
     <div class="layout">
       <div class="panel">
         <h2>Circuit block</h2>
+        <details class="help"><summary>How to use this tab</summary><ul>
+          <li>Pick a topology and fill in its numbers; each device is sized from the gm/ID and current it is given.</li>
+          <li>The analysis lists gain, bandwidth, noise and headroom, then each device's operating point under <b>Devices</b>; assumptions and warnings follow at the end.</li>
+          <li>Currents in µA, lengths in µm, capacitances in fF unless a field says otherwise.</li>
+        </ul></details>
         <label><span class="name">Topology</span>
           <select id="block-pick" onchange="renderBlockForm()"></select>
         </label>
@@ -574,17 +692,32 @@ PAGE = r"""<!doctype html>
     <div class="layout">
       <div class="panel">
         <h2>Plot</h2>
-        <div id="plot-form"></div>
-        <h3 class="charts">Charts</h3>
-        <p class="secnote">One entry per chart, stacked top to bottom.
-          Quantities in the same entry are overlaid.</p>
-        <div id="plot-panels"></div>
-        <button class="add" onclick="addPlotPanel()">add a chart</button>
+        <details class="help"><summary>How to use this tab</summary><ul>
+          <li>Each <b>Operating point</b> row names one thing. A number holds it; <b>low:high</b> sweeps it, and the swept row is the x axis. An empty row is unused.</li>
+          <li>Choosing a quantity in a row puts it on the x axis and fills in its whole range; shorten the range to zoom.</li>
+          <li><b>ID and W</b> together fix the current density, and the gate or the length is solved from it: hold the gate and L is found, or sweep VGS. Hold one of ID and W and sweep the other.</li>
+          <li>Suffixes as in SPICE: <b>10u</b>, <b>817m</b>, <b>1.5Meg</b>. A comma list on L draws one curve per length.</li>
+          <li>Press <b>Plot</b> beside a quantity to add it to the current chart; several on one chart are overlaid, sharing an axis when they share a unit and taking the right-hand axis otherwise. <b>+</b> adds a chart stacked beneath; <b>Columns</b> lays them out side by side.</li>
+          <li><b>Y-Expr</b> plots an expression in the quantities: <b>gm/cgd</b>, <b>VGS - vth</b>, <b>2*ID/gm</b>; sqrt, log10, log, exp and abs are available.</li>
+          <li>When no ID or W row sets the width, currents, conductances, capacitances and charges are drawn for the characterised width, and a line under the chart names which traces those are and how each scales with W, so they can be rescaled by hand. Ratios, voltages and per-width densities need no such line.</li>
+          <li>On the figure: hover to read values, drag to zoom, double-click to reset; type an x or y value in the readout to read the curves there.</li>
+        </ul></details>
+        <div class="chart-tabs" id="chart-tabs"></div>
+        <div id="chart-form"></div>
+        <h3 class="charts">Traces on this chart</h3>
+        <div class="chips" id="chart-traces"></div>
+        <h3 class="charts">Quantities</h3>
+        <input type="text" id="qfilter" placeholder="filter" class="qfilter">
+        <div class="qlist" id="quantity-table"></div>
+        <label class="yexpr"><span class="name">Y-Expr</span>
+          <div class="slot"><input type="text" id="yexpr" placeholder="gm/cgd">
+            <button class="drop" onclick="addExpression()">Plot</button></div></label>
+        <div id="figure-form"></div>
         <button class="run" onclick="runPlot()">Draw</button>
       </div>
       <div class="panel">
         <h2>Figure</h2>
-        <div id="plot-out"><p class="muted">Choose a plot and draw it.</p></div>
+        <div id="plot-out"><p class="muted">Press Plot beside a quantity, then Draw.</p></div>
       </div>
     </div>
   </section>
@@ -593,6 +726,10 @@ PAGE = r"""<!doctype html>
     <div class="layout">
       <div class="panel">
         <h2>NFET against PFET</h2>
+        <details class="help"><summary>How to use this tab</summary><ul>
+          <li>Puts both devices at the same gm/ID, length and drain voltage.</li>
+          <li><b>Matched current</b> sizes each for that current, so gm is the same for both by construction; what differs is width, capacitance, speed and intrinsic gain, and the ratio column says by how much.</li>
+        </ul></details>
         <div id="cmp-form"></div>
         <button class="run" onclick="runCompare()">Compare</button>
       </div>
@@ -607,6 +744,11 @@ PAGE = r"""<!doctype html>
     <div class="layout">
       <div class="panel">
         <h2>Matching</h2>
+        <details class="help"><summary>How to use this tab</summary><ul>
+          <li>For the current and gm/ID given, the length is swept and the shortest one whose σ(I<sub>D</sub>)/I<sub>D</sub> meets the <b>mismatch budget</b> is chosen.</li>
+          <li>The width follows from the current at each length, so the gate area, and with it the mismatch, depends on L alone.</li>
+          <li>The figure is for a single device; a matched pair is √2 worse.</li>
+        </ul></details>
         <div id="match-form"></div>
         <button class="run" onclick="runMatch()">Choose a length</button>
       </div>
@@ -621,6 +763,10 @@ PAGE = r"""<!doctype html>
     <div class="layout">
       <div class="panel">
         <h2>Corners</h2>
+        <details class="help"><summary>How to use this tab</summary><ul>
+          <li>Runs a circuit block once per loaded corner database and reports the envelope of every result across them.</li>
+          <li>Needs more than one corner database in the data directory; with one the sweep is a single point.</li>
+        </ul></details>
         <label><span class="name">Topology</span>
           <select id="corner-pick" onchange="renderCornerForm()"></select>
         </label>
@@ -695,6 +841,18 @@ function field(f) {
     const hold = f.placeholder ? ` placeholder="${f.placeholder}"` : "";
     return `<label><span class="name">${f.label}${unit}</span>
       <input type="text" data-name="${f.name}" value="${f.default || ""}"${hold}>${hint}</label>`;
+  }
+
+  if (f.type === "slot") {
+    const chooser = f.choices
+      ? `<select data-name="${f.chooser}">` + f.choices.map(c =>
+          `<option value="${c}"${c === f.chosen ? " selected" : ""}>${c}</option>`
+        ).join("") + `</select>`
+      : "";
+    const hold = f.placeholder ? ` placeholder="${f.placeholder}"` : "";
+    return `<label><span class="name">${f.label}${unit}</span>
+      <div class="slot">${chooser}<input type="text" data-name="${f.name}"
+        value="${f.default === undefined ? "" : f.default}"${hold}></div>${hint}</label>`;
   }
 
   if (f.type === "range") {
@@ -800,8 +958,7 @@ function buildForms() {
     field({name: "mode", label: "Specify by", type: "choice",
            options: ["gm_id", "vgs"], default: "gm_id"}) +
     field({name: "gm_id", label: "gm/ID", type: "number", unit: "1/V", default: 15}) +
-    field({name: "VGS", label: "Gate voltage", type: "number", unit: "V", default: 0.9,
-           hint: "used when specifying by vgs"}) +
+    field({name: "VGS", label: "Gate voltage", type: "number", unit: "V", default: 0.9}) +
     field({name: "L", label: "Length", type: "number", unit: "um", default: d.L}) +
     field({name: "VDS", label: "Drain voltage", type: "number", unit: "V", default: d.VDS}) +
     field({name: "VSB", label: "Body bias", type: "number", unit: "V", default: 0}) +
@@ -834,38 +991,9 @@ function buildForms() {
 
   const quantities = STATE.devices.nfet.quantities;
 
-  el("plot-form").innerHTML =
-    field({name: "kind", label: "Sweep", type: "choice",
-           options: Object.keys(STATE.plot_kinds), default: "vs_gmid"}) +
-    field({name: "device", label: "Device", type: "choice",
-           options: ["nfet", "pfet", "both"],
-           hint: "both lays the NFET over the PFET on every sweep"}) +
-    field({name: "x_quantity", label: "X axis", type: "choice",
-           options: [SWEEP_ON_X].concat(quantities), default: SWEEP_ON_X,
-           hint: "a quantity here plots one against another; each " +
-                 "chart may override it"}) +
-    field({name: "x_range", label: "X range", type: "range",
-           names: ["x_min", "x_max"],
-           hint: "blank reaches as far as the data does"}) +
-    field({name: "VDS", label: "Drain voltage", type: "number", unit: "V", default: d.VDS,
-           hint: "swept, not held, by the drain-voltage plot"}) +
-    field({name: "VSB", label: "Body bias", type: "number", unit: "V", default: 0}) +
-    field({name: "gm_id", label: "gm/ID", type: "number", unit: "1/V", default: 10,
-           hint: "held by the length, drain and body-bias plots"}) +
-    field({name: "size_by", label: "Report for", type: "choice",
-           options: ["as characterised", "current", "width"],
-           default: "as characterised"}) +
-    field({name: "ID_at", label: "At current", type: "number", unit: "uA", default: 10,
-           hint: "used when reporting for a current"}) +
-    field({name: "W_at", label: "At width", type: "number", unit: "um", default: 10,
-           hint: "used when reporting for a width"}) +
-    field({name: "L_values", label: "Lengths", type: "text", unit: "um",
-           default: "0.28, 1, 2",
-           hint: "default for every chart; the length plot sweeps them all"})
-    + cornerField();
-
-  QUANTITY_OPTIONS = quantities;
-  renderPlotPanels();
+  initPlotTab(quantities, STATE.slot_variables || [], d, {
+    nfet: STATE.devices.nfet.ranges, pfet: STATE.devices.pfet.ranges,
+  });
 
   const blockPick = el("block-pick");
   blockPick.innerHTML = STATE.blocks.map(b =>
@@ -957,107 +1085,317 @@ async function runBlock() {
 // Must match SWEEP_ON_X in ui.py, which reads it back as "no quantity".
 const SWEEP_ON_X = "the swept variable";
 
-let QUANTITY_OPTIONS = [];
-let PLOT_PANELS = [blankPlotPanel()];
+// ----------------------------------------------------------------------
+// The plot tab
+//
+// One chart at a time is being edited: its device, its operating point
+// -- five rows, each pinning a variable to a value or sweeping it with
+// a range -- and its traces. Pressing Plot beside a quantity puts it on
+// the current chart, so a second press on another quantity overlays;
+// a new chart stacks. An expression typed into Y-Expr is a trace too.
+// ----------------------------------------------------------------------
 
-function blankPlotPanel() {
+let QUANTITY_OPTIONS = [];
+let SLOT_VARIABLES = [];
+let RANGES = {};            // device -> quantity -> [min, max], in SI
+let CHARTS = [];
+let CURRENT = 0;
+let DEFAULT_VDS = "1.5";
+
+// A number the way a SPICE deck writes it: 3.43u, 817m, 1.5Meg.
+function eng(value) {
+  if (!isFinite(value) || value === 0) return "0";
+
+  const scale = [
+    [1e12, "T"], [1e9, "G"], [1e6, "Meg"], [1e3, "k"], [1, ""],
+    [1e-3, "m"], [1e-6, "u"], [1e-9, "n"], [1e-12, "p"], [1e-15, "f"],
+    [1e-18, "a"],
+  ];
+
+  const size = Math.abs(value);
+
+  for (const [unit, suffix] of scale) {
+    if (size >= unit) {
+      return String(Number((value / unit).toPrecision(3))) + suffix;
+    }
+  }
+
+  return value.toExponential(2);
+}
+
+// The inverse of eng(): "3.5u" -> 3.5e-6, "817m" -> 0.817.
+function parseEng(text) {
+  const m = String(text).trim().match(/^([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)\s*(meg|[tgkmunµpfa])?$/i);
+  if (!m) return NaN;
+  const scale = {t: 1e12, g: 1e9, meg: 1e6, k: 1e3, m: 1e-3, u: 1e-6, "µ": 1e-6,
+                 n: 1e-9, p: 1e-12, f: 1e-15, a: 1e-18};
+  return Number(m[1]) * (m[2] ? scale[m[2].toLowerCase()] : 1);
+}
+
+// A number a row currently holds for a variable, or null.
+function pinned(variable) {
+  const form = el("chart-form");
+  for (const select of form.querySelectorAll("[data-var]")) {
+    if (select.value !== variable) continue;
+    const text = form.querySelector(`[data-val="${select.dataset.var}"]`).value;
+    if (text.includes(":") || text.includes(",")) return null;
+    const value = parseEng(text);
+    return isFinite(value) ? value : null;
+  }
+  return null;
+}
+
+function fullRange(variable) {
+  const device = chart().device === "pfet" ? "pfet" : "nfet";
+  const ranges = RANGES[device] || {};
+  const info = (STATE.devices || {})[device] || {};
+  const offset = (info.W || 0) - (info.W_eff || 0);
+
+  // A current or a width has no range of its own in the table; it is
+  // the current density that does. Held together with the other one,
+  // the density's span says what this one can reach.
+  if (variable === "ID" || variable === "W") {
+    const density = ranges.id_w;
+    const width = pinned("W");
+    const current = pinned("ID");
+
+    if (variable === "ID" && density) {
+      // No held width means the characterized device's own.
+      const effective = (width !== null ? width : (info.W || 0)) - offset;
+      return eng(density[0] * effective) + ":" + eng(density[1] * effective);
+    }
+
+    if (variable === "W" && density && current !== null) {
+      return eng(current / density[1] + offset) + ":" + eng(current / density[0] + offset);
+    }
+
+    return "1u:100u";
+  }
+
+  const span = ranges[variable];
+
+  return span ? eng(span[0]) + ":" + eng(span[1]) : "";
+}
+
+function defaultChart() {
   return {
-    quantities: [QUANTITY_OPTIONS[0] || "gm_gds"],
-    lengths: "",
-    device: "",
-    x: "",
-    xmin: "",
-    xmax: "",
+    device: "nfet",
+    rows: [
+      {var: "gm/ID", value: "5:25"},
+      {var: "L", value: "1u"},
+      {var: "VDS", value: DEFAULT_VDS},
+      {var: "VSB", value: "0"},
+      {var: "ID", value: ""},
+    ],
+    quantities: ["gm_gds"],
   };
 }
 
-function plotPanelMarkup(panel, index) {
-  const options = QUANTITY_OPTIONS.map(name =>
-    `<option value="${name}"${panel.quantities.includes(name) ? " selected" : ""}>` +
-    `${name}</option>`).join("");
+function initPlotTab(quantities, slotVariables, d, ranges) {
+  QUANTITY_OPTIONS = quantities;
+  SLOT_VARIABLES = slotVariables.length ? slotVariables
+    : ["gm/ID", "V*", "VGS", "ID", "W", "L", "VDS", "VSB"];
+  RANGES = ranges || {};
+  DEFAULT_VDS = String(d.VDS);
+  CHARTS = [defaultChart()];
+  CURRENT = 0;
 
-  const deviceOptions = ["", "nfet", "pfet", "both"].map(name =>
-    `<option value="${name}"${name === panel.device ? " selected" : ""}>` +
-    `${name === "" ? "as the figure" : name}</option>`).join("");
+  el("figure-form").innerHTML =
+    field({name: "columns", label: "Columns", type: "choice",
+           options: ["1", "2"], default: "1"}) +
+    cornerField();
 
-  const axisOptions = [""].concat([SWEEP_ON_X], QUANTITY_OPTIONS).map(name =>
-    `<option value="${name}"${name === panel.x ? " selected" : ""}>` +
-    `${name === "" ? "as the figure" : name}</option>`).join("");
+  el("chart-tabs").addEventListener("click", event => {
+    const tab = event.target.closest("[data-tab]");
+    if (!tab) return;
+    if (tab.dataset.tab === "add") addChart();
+    else if (tab.dataset.tab === "drop") dropChart();
+    else selectChart(Number(tab.dataset.tab));
+  });
 
-  const size = Math.min(7, Math.max(4, QUANTITY_OPTIONS.length));
+  el("quantity-table").addEventListener("click", event => {
+    const button = event.target.closest("[data-plot]");
+    if (button) toggleTrace(button.dataset.plot);
+  });
 
-  return `<div class="chart-spec">
-    <div class="spechead">
-      <span>Chart ${index + 1}</span>
-      <button class="drop" onclick="dropPlotPanel(${index})"
-        ${PLOT_PANELS.length > 1 ? "" : "disabled"}>remove</button>
-    </div>
-    <label><span class="name">Quantities</span>
-      <select multiple size="${size}" data-role="quantities">${options}</select>
-      <span class="hint">ctrl-click for more than one; they are overlaid</span>
-    </label>
-    <label><span class="name">Lengths <span class="unit">[um]</span></span>
-      <input type="text" data-role="lengths" value="${panel.lengths}"
-        placeholder="the default above">
-    </label>
-    <label><span class="name">Device</span>
-      <select data-role="device">${deviceOptions}</select>
-    </label>
-    <label><span class="name">X axis</span>
-      <select data-role="x">${axisOptions}</select>
-      <span class="hint">a chart with its own x axis takes its own
-        range, since the one above is in another unit</span>
-    </label>
-    <label><span class="name">X range</span>
-      <div class="range">
-        <input type="text" data-role="xmin" value="${panel.xmin}" placeholder="min">
-        <input type="text" data-role="xmax" value="${panel.xmax}" placeholder="max">
-      </div>
-    </label>
-  </div>`;
+  el("chart-traces").addEventListener("click", event => {
+    const chip = event.target.closest("[data-trace]");
+    if (chip) toggleTrace(chip.dataset.trace);
+  });
+
+  el("qfilter").addEventListener("input", renderQuantityTable);
+
+  // Choosing what a row names fills in that thing's whole range, so a
+  // quantity is on the x axis end to end with one click and a bias
+  // sweep starts from its characterized span.
+  el("chart-form").addEventListener("change", event => {
+    const select = event.target.closest("[data-var]");
+    if (!select) return;
+    const value = el("chart-form").querySelector(
+      `[data-val="${select.dataset.var}"]`);
+    value.value = fullRange(select.value);
+  });
+
+  el("yexpr").addEventListener("keydown", event => {
+    if (event.key === "Enter") { event.preventDefault(); addExpression(); }
+  });
+
+  renderPlotTab();
 }
 
-function syncPlotPanels() {
-  const rows = el("plot-panels").querySelectorAll(".chart-spec");
+function chart() { return CHARTS[CURRENT]; }
 
-  if (!rows.length) return;
+function escapeHtml(text) {
+  return String(text).split("&").join("&amp;").split("<").join("&lt;")
+    .split(">").join("&gt;").split('"').join("&quot;");
+}
 
-  const read = (row, role) => row.querySelector(`[data-role="${role}"]`).value;
+function traceName(quantity) {
+  return quantity.startsWith("=") ? quantity.slice(1).trim() : quantity;
+}
 
-  PLOT_PANELS = Array.from(rows).map(row => ({
-    quantities: Array.from(
-      row.querySelector('[data-role="quantities"]').selectedOptions
-    ).map(option => option.value),
-    lengths: read(row, "lengths"),
-    device: read(row, "device"),
-    x: read(row, "x"),
-    xmin: read(row, "xmin"),
-    xmax: read(row, "xmax"),
+function renderPlotTab() {
+  renderChartTabs();
+  renderChartForm();
+  renderTraces();
+  renderQuantityTable();
+}
+
+function renderChartTabs() {
+  el("chart-tabs").innerHTML =
+    CHARTS.map((c, i) =>
+      `<button class="ctab${i === CURRENT ? " on" : ""}" data-tab="${i}">${i + 1}</button>`
+    ).join("") +
+    `<button class="ctab add" data-tab="add" title="a new chart, with this one's settings">+</button>` +
+    (CHARTS.length > 1
+      ? `<button class="ctab drop" data-tab="drop">remove ${CURRENT + 1}</button>` : "");
+}
+
+function renderChartForm() {
+  const c = chart();
+
+  const others = QUANTITY_OPTIONS.filter(q => !SLOT_VARIABLES.includes(q));
+
+  const option = (v, current) =>
+    `<option${v === current ? " selected" : ""}>${v}</option>`;
+
+  const rows = c.rows.map((row, i) =>
+    `<div class="oprow">
+      <select data-var="${i}">
+        <optgroup label="pin, or sweep">` +
+        SLOT_VARIABLES.map(v => option(v, row.var)).join("") +
+        `</optgroup>
+        <optgroup label="on the x axis">` +
+        others.map(v => option(v, row.var)).join("") +
+        `</optgroup>
+      </select>
+      <input type="text" data-val="${i}" value="${escapeHtml(row.value)}"
+        placeholder="value or low:high">
+    </div>`).join("");
+
+  el("chart-form").innerHTML =
+    field({name: "device", label: "Device", type: "choice",
+           options: ["nfet", "pfet", "both"], default: c.device}) +
+    `<h3 class="charts">Operating point</h3>
+     <div id="oprows">${rows}</div>`;
+}
+
+function renderTraces() {
+  const c = chart();
+
+  el("chart-traces").innerHTML = c.quantities.length
+    ? c.quantities.map(q =>
+        `<span class="chip on" data-trace="${escapeHtml(q)}"
+          title="remove">${escapeHtml(traceName(q))} &times;</span>`).join("")
+    : `<span class="muted">nothing yet</span>`;
+}
+
+function renderQuantityTable() {
+  const c = chart();
+  const filter = el("qfilter").value.trim().toLowerCase();
+
+  el("quantity-table").innerHTML = QUANTITY_OPTIONS
+    .filter(q => !filter || q.toLowerCase().includes(filter))
+    .map(q => {
+      const on = c.quantities.includes(q);
+      return `<div class="qrow${on ? " on" : ""}">
+        <span class="qname">${q}</span>
+        <button class="drop" data-plot="${q}">${on ? "on chart" : "Plot"}</button>
+      </div>`;
+    }).join("");
+}
+
+function syncChart() {
+  const form = el("chart-form");
+  if (!form.querySelector("[data-name]")) return;
+
+  const c = chart();
+  const v = readForm("chart-form");
+
+  c.device = v.device;
+
+  c.rows = Array.from(form.querySelectorAll("[data-var]")).map(select => ({
+    var: select.value,
+    value: form.querySelector(`[data-val="${select.dataset.var}"]`).value,
   }));
 }
 
-function renderPlotPanels() {
-  el("plot-panels").innerHTML = PLOT_PANELS.map(plotPanelMarkup).join("");
+function selectChart(index) {
+  syncChart();
+  CURRENT = index;
+  renderPlotTab();
 }
 
-function addPlotPanel() {
-  // Read the form back first, or rebuilding it would discard whatever
-  // the user has already picked.
-  syncPlotPanels();
+function addChart() {
+  // A new chart starts as a copy of this one -- ADT's "Import" --
+  // with no traces, so the operating point carries over and only the
+  // quantities need choosing.
+  syncChart();
 
-  PLOT_PANELS.push(blankPlotPanel());
+  const twin = JSON.parse(JSON.stringify(chart()));
+  twin.quantities = [];
 
-  renderPlotPanels();
+  CHARTS.push(twin);
+  CURRENT = CHARTS.length - 1;
+
+  renderPlotTab();
 }
 
-function dropPlotPanel(index) {
-  syncPlotPanels();
+function dropChart() {
+  syncChart();
 
-  if (PLOT_PANELS.length <= 1) return;
+  if (CHARTS.length <= 1) return;
 
-  PLOT_PANELS.splice(index, 1);
+  CHARTS.splice(CURRENT, 1);
+  CURRENT = Math.min(CURRENT, CHARTS.length - 1);
 
-  renderPlotPanels();
+  renderPlotTab();
+}
+
+function toggleTrace(quantity) {
+  syncChart();
+
+  const list = chart().quantities;
+  const at = list.indexOf(quantity);
+
+  if (at >= 0) list.splice(at, 1); else list.push(quantity);
+
+  renderTraces();
+  renderQuantityTable();
+}
+
+function addExpression() {
+  const text = el("yexpr").value.trim();
+
+  if (!text) return;
+
+  const key = "=" + text;
+
+  if (!chart().quantities.includes(key)) chart().quantities.push(key);
+
+  el("yexpr").value = "";
+
+  renderTraces();
 }
 
 
@@ -1217,8 +1555,9 @@ function makeChart(host, panel) {
     (hasY2 ? `<div class="yl">${panel.y2label || ""}</div>` : "") +
     `</div>
      <div class="xl">${panel.xlabel || ""}</div>
-     <div class="legend"></div>
-     <div class="readout"></div>
+     <div class="legend"></div>` +
+    (panel.note ? `<div class="cnote">${panel.note}</div>` : "") +
+    `<div class="readout"></div>
      <div class="chint">drag to zoom &middot; double-click to reset</div>`;
 
   host.appendChild(wrap);
@@ -1700,13 +2039,14 @@ function makeChart(host, panel) {
   return {draw};
 }
 
-function renderFigure(id, r) {
+function renderFigure(id, r, columns) {
   const host = el(id);
 
   host.innerHTML = "";
 
   if (!r.chart || !r.chart.panels || !r.chart.panels.length) {
-    host.innerHTML = `<img class="plot" src="data:image/png;base64,${r.png}">`;
+    host.innerHTML = `<img class="plot" src="data:image/png;base64,${r.png}">` +
+      (r.notes || []).map(n => `<p class="plotnote">${n}</p>`).join("");
     return;
   }
 
@@ -1720,6 +2060,8 @@ function renderFigure(id, r) {
     ` href="data:image/png;base64,${r.png}">download PNG</a>`;
 
   const live = document.createElement("div");
+
+  live.className = "live" + (String(columns) === "2" ? " cols2" : "");
 
   const img = document.createElement("img");
 
@@ -1752,21 +2094,21 @@ function renderFigure(id, r) {
 async function runPlot() {
   busy("plot-out");
   try {
-    syncPlotPanels();
+    syncChart();
 
-    const v = readForm("plot-form");
+    const figure = readForm("figure-form");
 
-    v.panels = PLOT_PANELS.map(panel => ({
-      quantities: panel.quantities,
-      L_values: panel.lengths,
-      device: panel.device,
-      x_quantity: panel.x,
-      x_min: panel.xmin,
-      x_max: panel.xmax,
-    }));
+    const payload = {
+      ...figure,
+      charts: CHARTS.map(c => ({
+        device: c.device,
+        rows: c.rows,
+        quantities: c.quantities,
+      })),
+    };
 
-    const r = await api("plot", v);
-    renderFigure("plot-out", r);
+    const r = await api("plot", payload);
+    renderFigure("plot-out", r, figure.columns);
   } catch (e) { fail("plot-out", e); }
 }
 

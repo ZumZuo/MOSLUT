@@ -1,5 +1,149 @@
+import ast
+import math
+
 import numpy as np
 import matplotlib.pyplot as plt
+
+
+# ----------------------------------------------------------------------
+# Expressions
+#
+# A quantity written as "=gm/cgd" is an expression over the table's own
+# quantities, evaluated at every operating point in SI. It is what the
+# Y-Expr box on the plot tab sends, and it names the things no single
+# quantity does: the feed-forward zero gm/Cgd, an overdrive VGS - vth.
+#
+# The grammar is deliberately small -- arithmetic, a few functions and
+# the quantity names -- and it is walked rather than eval()ed.
+# ----------------------------------------------------------------------
+
+_EXPR_FUNCTIONS = {
+    "sqrt": math.sqrt,
+    "log10": math.log10,
+    "log": math.log,
+    "exp": math.exp,
+    "abs": abs,
+}
+
+_EXPR_NODES = (
+    ast.Expression, ast.BinOp, ast.UnaryOp, ast.Constant, ast.Name,
+    ast.Call, ast.Load, ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Pow,
+    ast.USub, ast.UAdd,
+)
+
+
+def is_expression(quantity):
+    return isinstance(quantity, str) and quantity.startswith("=")
+
+
+def _parse_expression(quantity):
+    text = quantity[1:].strip()
+
+    if not text:
+        raise ValueError("The expression is empty.")
+
+    try:
+        tree = ast.parse(text, mode="eval")
+
+    except SyntaxError as error:
+        raise ValueError(
+            f"'{text}' is not an expression: {error.msg}."
+        ) from None
+
+    for node in ast.walk(tree):
+        if not isinstance(node, _EXPR_NODES):
+            raise ValueError(
+                f"'{text}' uses something an expression cannot: "
+                f"{type(node).__name__}."
+            )
+
+        if isinstance(node, ast.Call) and not (
+            isinstance(node.func, ast.Name)
+            and node.func.id in _EXPR_FUNCTIONS
+        ):
+            raise ValueError(
+                f"'{text}' calls a function that is not one of "
+                f"{', '.join(_EXPR_FUNCTIONS)}."
+            )
+
+        if isinstance(node, ast.Constant) and not isinstance(
+            node.value, (int, float)
+        ):
+            raise ValueError(f"'{text}' contains a non-numeric literal.")
+
+    return text, tree
+
+
+def expression_names(quantity):
+    """The quantity names an expression reads."""
+
+    _, tree = _parse_expression(quantity)
+
+    return sorted({
+        node.id
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Name) and node.id not in _EXPR_FUNCTIONS
+    })
+
+
+def evaluate_expression(quantity, values):
+    """
+    An expression at one operating point, or NaN where it fails.
+
+    Names match the table case-insensitively, so VGS - VTH reads the
+    table's vth. A division by zero or a domain error at one point is
+    that point's problem, not the sweep's, so it becomes NaN.
+    """
+
+    _, tree = _parse_expression(quantity)
+
+    lowered = {key.lower(): value for key, value in values.items()}
+
+    def named(name):
+        if name in values:
+            return values[name]
+
+        return lowered[name.lower()]
+
+    def walk(node):
+        if isinstance(node, ast.Expression):
+            return walk(node.body)
+
+        if isinstance(node, ast.Constant):
+            return float(node.value)
+
+        if isinstance(node, ast.Name):
+            return float(named(node.id))
+
+        if isinstance(node, ast.UnaryOp):
+            value = walk(node.operand)
+            return -value if isinstance(node.op, ast.USub) else value
+
+        if isinstance(node, ast.BinOp):
+            left, right = walk(node.left), walk(node.right)
+
+            if isinstance(node.op, ast.Add):
+                return left + right
+            if isinstance(node.op, ast.Sub):
+                return left - right
+            if isinstance(node.op, ast.Mult):
+                return left * right
+            if isinstance(node.op, ast.Div):
+                return left / right
+            return left ** right
+
+        # A call; the parser has already limited what it may be.
+        return _EXPR_FUNCTIONS[node.func.id](
+            *(walk(argument) for argument in node.args)
+        )
+
+    try:
+        result = walk(tree)
+
+    except (ZeroDivisionError, ValueError, OverflowError, KeyError):
+        return np.nan
+
+    return result if np.isfinite(result) else np.nan
 
 
 # ----------------------------------------------------------------------
@@ -282,7 +426,19 @@ _TERMINAL_SYMBOLS = {
 }
 
 
+def _symbol(quantity):
+    """The symbol a quantity is drawn with; an expression is its text."""
+
+    if is_expression(quantity):
+        return quantity[1:].strip()
+
+    return _SYMBOLS.get(quantity, quantity)
+
+
 def _quantity_label(quantity, lut=None, prefix=""):
+    if is_expression(quantity):
+        return _symbol(quantity)
+
     if quantity in _TERMINAL_SYMBOLS:
         nfet, pfet = _TERMINAL_SYMBOLS[quantity]
 
@@ -293,7 +449,7 @@ def _quantity_label(quantity, lut=None, prefix=""):
         )
 
     else:
-        symbol = _SYMBOLS.get(quantity, quantity)
+        symbol = _symbol(quantity)
 
     unit = _unit_text(quantity, prefix)
 
@@ -422,6 +578,11 @@ def _unit_group(quantity):
 def _reading(op, quantity):
     """One quantity off an operating point, NaN where it does not exist."""
 
+    if is_expression(quantity):
+        # Expressions read SI throughout; the display scaling that the
+        # named quantities get would corrupt them.
+        return evaluate_expression(quantity, op)
+
     try:
         value = _op_value(op, quantity)
 
@@ -432,6 +593,56 @@ def _reading(op, quantity):
         return np.nan
 
     return _display_value(quantity, value)
+
+
+def _solve_gate(lut, target, *, L, VDS, VSB):
+    """
+    The VGS at which the current density equals the target.
+
+    id_w rises monotonically with the gate, so the crossing is
+    bracketed by the ends of the characterized gate range.
+    """
+
+    from scipy.optimize import brentq
+
+    def residual(VGS):
+        return lut.lookup("id_w", L=L, VDS=VDS, VGS=VGS, VSB=VSB) - target
+
+    low, high = float(lut.VGS[0]), float(lut.VGS[-1])
+    at_low, at_high = residual(low), residual(high)
+
+    if at_low * at_high > 0:
+        raise ValueError(
+            f"a current density of {target:.4g} A/m is not reached at "
+            f"L = {L * 1e6:.3f} um over the characterized gate range"
+        )
+
+    return float(brentq(residual, low, high, xtol=1e-6))
+
+
+def _solve_length(lut, target, *, VGS, VDS, VSB):
+    """
+    The length at which the current density equals the target.
+
+    id_w falls as the channel lengthens, so the crossing is bracketed
+    by the shortest and longest characterized lengths.
+    """
+
+    from scipy.optimize import brentq
+
+    def residual(L):
+        return lut.lookup("id_w", L=L, VDS=VDS, VGS=VGS, VSB=VSB) - target
+
+    low, high = float(lut.L[0]), float(lut.L[-1])
+    at_low, at_high = residual(low), residual(high)
+
+    if at_low * at_high > 0:
+        raise ValueError(
+            f"a current density of {target:.4g} A/m is not reached at "
+            f"VGS = {VGS:.3f} V over the characterized length range"
+        )
+
+    return float(brentq(residual, low, high, xtol=1e-12))
 
 
 def _device_list(devices):
@@ -477,6 +688,10 @@ def _sweep_curves(
     use_valid,
     L_sweep=None,
     VDS_values=None,
+    VGS_values=None,
+    VGS=None,
+    density=None,
+    density_values=None,
 ):
     """
     Sweep once and read every quantity off each operating point.
@@ -486,6 +701,15 @@ def _sweep_curves(
 
     devices is one LUT, or several as (name, LUT). Several means one
     curve family per device, which is how an NFET is laid over a PFET.
+
+    What the sweep holds fixed decides what it means. By default it
+    holds gm/ID, and the gate is solved for at every step -- the
+    gm/ID-methodology reading. Give VGS instead and the table is read
+    at that gate directly. Give density=(ID, W) instead of either and
+    the current density ID/W_eff is what is held: the gate is then
+    solved from it at every length, or -- when the gate is the sweep
+    -- the length is solved from it at every gate, which is how a
+    known device's length is read off a VGS axis.
 
     L_values is the curve family -- one curve per length -- except for
     kind="vs_length", where length is the x axis and L_sweep carries
@@ -506,6 +730,22 @@ def _sweep_curves(
     first = listed[0][1]
     many = len(listed) > 1
 
+    # Names the raw-grid path has to look up: the plain quantities plus
+    # whatever any expression reads.
+    wanted_names = set()
+
+    for quantity in quantities:
+        if is_expression(quantity):
+            wanted_names.update(expression_names(quantity))
+        else:
+            wanted_names.add(quantity)
+
+    if kind == "vs_gmid" and (VGS is not None or density is not None):
+        raise ValueError(
+            "The gm/ID sweep varies gm/ID, so it cannot hold a gate as "
+            "well. Sweep length, drain or body bias to hold one."
+        )
+
     def label_for(name, L=None):
         parts = []
 
@@ -516,6 +756,11 @@ def _sweep_curves(
             parts.append(f"L = {L * 1e6:.3f} um")
 
         return ", ".join(parts)
+
+    # "L" is read off the operating point like any bias, so a solved
+    # length is plottable; the raw-grid reader needs it named though.
+    if density is not None:
+        wanted_names.add("L")
 
     def axis_label(terminal):
         if many:
@@ -529,23 +774,109 @@ def _sweep_curves(
 
         return _quantity_label(terminal, first)
 
+    def as_device(lut, point):
+        """
+        The current and width of the device this point describes.
+
+        A sized table reports them itself. The characterized table is a
+        device too -- the one the deck simulated -- so its current and
+        width are the answer when nothing else has been asked for.
+        """
+
+        if "ID" not in point and "id" in point:
+            point["ID"] = abs(point["id"])
+
+        point.setdefault("W", lut.W)
+        point.setdefault("W_eff", lut.W_eff)
+
+        return point
+
+    def readings(lut, *, L, VDS, VSB, VGS, density=density):
+        """
+        Every requested quantity at one bias.
+
+        VGS of None means the gate is whatever holds gm/ID here; a
+        value means the table is read at that gate instead. With a
+        density to hold, whichever of the gate and the length is not
+        given is solved from it first.
+        """
+
+        if density is not None:
+            ID, W = density
+
+            # No width given means the device the deck simulated.
+            if W is None:
+                W = lut.W
+
+            target = abs(ID) / (W - lut.dW)
+
+            if VGS is None:
+                VGS = _solve_gate(lut, target, L=L, VDS=VDS, VSB=VSB)
+
+            elif L is None:
+                L = _solve_length(lut, target, VGS=VGS, VDS=VDS, VSB=VSB)
+
+        if VGS is None:
+            op = as_device(lut, lut.lookup_by_gmid(
+                gm_id, L=L, VDS=VDS, VSB=VSB, use_valid=use_valid
+            ))
+
+            return {
+                quantity: _reading(op, quantity)
+                for quantity in quantities
+            }
+
+        # The bias is known here without asking the table; everything
+        # else -- the quantities themselves and whatever the
+        # expressions read -- is looked up, in SI, into one point.
+        point = {"VGS": VGS, "VDS": VDS, "VSB": VSB, "L": L}
+
+        for name in wanted_names:
+            if name in point:
+                continue
+
+            # The characterized table has no sized quantities to look
+            # up; they are filled in below from the device it is.
+            if name in ("ID", "W", "W_eff") and not hasattr(lut, "_ratio_at"):
+                continue
+
+            try:
+                point[name] = lut.lookup(
+                    name, L=L, VSB=VSB, VDS=VDS, VGS=VGS
+                )
+
+            except (ValueError, ZeroDivisionError, KeyError):
+                point[name] = np.nan
+
+        if "ID" in wanted_names and "ID" not in point:
+            try:
+                point["id"] = lut.lookup("id", L=L, VSB=VSB, VDS=VDS, VGS=VGS)
+            except (ValueError, ZeroDivisionError, KeyError):
+                point["id"] = np.nan
+
+        as_device(lut, point)
+
+        return {quantity: _reading(point, quantity) for quantity in quantities}
+
     def over_lengths():
         """Every (device, length) pair, numbered for its colour."""
 
         family = 0
 
         for name, lut in listed:
-            for L in L_values:
+            # With the length solved from a held density there is no
+            # family to draw; each device is one curve at L = None.
+            for L in (L_values or [None]):
                 yield family, name, lut, L
                 family += 1
 
-    def walk(x_values, operating_point, label, family=0):
+    def walk(x_values, at, label, family=0):
         x = []
         columns = {quantity: [] for quantity in quantities}
 
         for value in x_values:
             try:
-                op = operating_point(value)
+                got = at(value)
 
             except (ValueError, ZeroDivisionError):
                 # No operating point here at all.
@@ -554,7 +885,7 @@ def _sweep_curves(
             x.append(value)
 
             for quantity in quantities:
-                columns[quantity].append(_reading(op, quantity))
+                columns[quantity].append(got[quantity])
 
         return {
             "label": label,
@@ -567,12 +898,20 @@ def _sweep_curves(
     if kind == "vs_gmid":
         sweep = np.linspace(gm_id_min, gm_id_max, points)
 
+        def at_gmid(value, lut, L):
+            op = as_device(lut, lut.lookup_by_gmid(
+                value, L=L, VDS=VDS, VSB=VSB, use_valid=use_valid
+            ))
+
+            return {
+                quantity: _reading(op, quantity)
+                for quantity in quantities
+            }
+
         return "$g_m/I_D$ [1/V]", [
             walk(
                 sweep,
-                lambda value, lut=lut, L=L: lut.lookup_by_gmid(
-                    value, L=L, VDS=VDS, VSB=VSB, use_valid=use_valid
-                ),
+                lambda value, lut=lut, L=L: at_gmid(value, lut, L),
                 label_for(name, L),
                 family,
             )
@@ -589,8 +928,8 @@ def _sweep_curves(
         return axis_label("VSB"), [
             walk(
                 sweep,
-                lambda value, lut=lut, L=L: lut.lookup_by_gmid(
-                    gm_id, L=L, VDS=VDS, VSB=value, use_valid=use_valid
+                lambda value, lut=lut, L=L: readings(
+                    lut, L=L, VDS=VDS, VSB=value, VGS=VGS
                 ),
                 label_for(name, L),
                 family,
@@ -599,10 +938,9 @@ def _sweep_curves(
         ]
 
     if kind == "vs_vds":
-        # Held at one gm/ID rather than one VGS, so the gate follows
-        # the drain to keep the inversion level fixed. That is the
-        # curve a headroom decision needs: how ro and gm/gds give way
-        # as the drain is starved, at the bias the device will run at.
+        # Holding gm/ID, the gate follows the drain and the curve reads
+        # as headroom at a fixed inversion level. Holding VGS instead
+        # gives the textbook output characteristic.
         sweep = (
             np.linspace(first.VDS[0], first.VDS[-1], 200)
             if VDS_values is None
@@ -612,8 +950,8 @@ def _sweep_curves(
         return axis_label("VDS"), [
             walk(
                 sweep,
-                lambda value, lut=lut, L=L: lut.lookup_by_gmid(
-                    gm_id, L=L, VDS=value, VSB=VSB, use_valid=use_valid
+                lambda value, lut=lut, L=L: readings(
+                    lut, L=L, VDS=value, VSB=VSB, VGS=VGS
                 ),
                 label_for(name, L),
                 family,
@@ -622,45 +960,49 @@ def _sweep_curves(
         ]
 
     if kind == "vs_vgs":
-        # lookup() answers one quantity at a time and has no operating
-        # point to hand back, so the readings are gathered by hand.
-        curves = []
+        # The gate is the axis here, so it is what the table is read at
+        # whatever the figure otherwise holds. The table's own grid is
+        # the default sweep; a window replaces it.
+        gates = (
+            None if VGS_values is None
+            else np.asarray(VGS_values, dtype=float)
+        )
 
-        for family, name, lut, L in over_lengths():
-            columns = {quantity: [] for quantity in quantities}
+        return axis_label("VGS"), [
+            walk(
+                lut.VGS if gates is None else gates,
+                lambda value, lut=lut, L=L: readings(
+                    lut, L=L, VDS=VDS, VSB=VSB, VGS=value
+                ),
+                label_for(name, L),
+                family,
+            )
+            for family, name, lut, L in over_lengths()
+        ]
 
-            for VGS in lut.VGS:
-                # The bias is known here without asking the table.
-                known = {"VGS": VGS, "VDS": VDS, "VSB": VSB, "L": L}
+    if kind == "vs_density":
+        # ID or W is swept while the other is held, so each point is a
+        # different current density; the gate (or the length) is solved
+        # from it as usual. What goes on the axis is read back off the
+        # operating point, which is why the x values here are only
+        # indices.
+        pairs = list(density_values or [])
 
-                for quantity in quantities:
-                    if quantity in known:
-                        columns[quantity].append(known[quantity])
-                        continue
+        if not pairs:
+            raise ValueError("A density sweep needs (ID, W) pairs.")
 
-                    try:
-                        value = lut.lookup(
-                            quantity, L=L, VSB=VSB, VDS=VDS, VGS=VGS
-                        )
-
-                    except (ValueError, ZeroDivisionError, KeyError):
-                        value = np.nan
-
-                    columns[quantity].append(
-                        _display_value(quantity, value)
-                        if np.isfinite(value)
-                        else np.nan
-                    )
-
-            curves.append({
-                "label": label_for(name, L),
-                "x": list(lut.VGS),
-                "values": columns,
-                "family": family,
-                "kind": "line",
-            })
-
-        return axis_label("VGS"), curves
+        return "index", [
+            walk(
+                range(len(pairs)),
+                lambda index, lut=lut, L=L: readings(
+                    lut, L=L, VDS=VDS, VSB=VSB, VGS=VGS,
+                    density=pairs[index],
+                ),
+                label_for(name, L),
+                family,
+            )
+            for family, name, lut, L in over_lengths()
+        ]
 
     if kind == "vs_length":
         # Length is the x axis here, not a curve family, so each device
@@ -675,9 +1017,7 @@ def _sweep_curves(
             )
 
             def at_length(value, lut=lut):
-                return lut.lookup_by_gmid(
-                    gm_id, L=value, VDS=VDS, VSB=VSB, use_valid=use_valid
-                )
+                return readings(lut, L=value, VDS=VDS, VSB=VSB, VGS=VGS)
 
             curves.append(walk(sweep, at_length, label_for(name), family))
 
@@ -694,7 +1034,7 @@ def _sweep_curves(
 
     raise ValueError(
         f"Unknown plot '{kind}'. Available: vs_gmid, vs_vgs, vs_vds, "
-        f"vs_vsb, vs_length."
+        f"vs_vsb, vs_length, vs_density."
     )
 
 
@@ -743,6 +1083,10 @@ def _curves(
     use_valid,
     L_sweep=None,
     VDS_values=None,
+    VGS_values=None,
+    VGS=None,
+    density=None,
+    density_values=None,
     x_quantity=None,
     x_range=None,
 ):
@@ -799,6 +1143,10 @@ def _curves(
         use_valid=use_valid,
         L_sweep=L_sweep,
         VDS_values=VDS_values,
+        VGS_values=VGS_values,
+        VGS=VGS,
+        density=density,
+        density_values=density_values,
     )
 
     if x_quantity is not None:
@@ -851,13 +1199,10 @@ def _draw_panel(ax, lut, quantities, curves):
                     label = curve["label"]
 
                 elif single_family:
-                    label = _SYMBOLS.get(quantity, quantity)
+                    label = _symbol(quantity)
 
                 else:
-                    label = (
-                        f"{_SYMBOLS.get(quantity, quantity)}, "
-                        f"{curve['label']}"
-                    )
+                    label = f"{_symbol(quantity)}, {curve['label']}"
 
                 colour = palette[
                     (index if single_family else curve["family"])
@@ -892,9 +1237,7 @@ def _draw_panel(ax, lut, quantities, curves):
             target.set_ylabel(_quantity_label(group[0], lut, prefix))
             return
 
-        symbols = ", ".join(
-            _SYMBOLS.get(quantity, quantity) for quantity in group
-        )
+        symbols = ", ".join(_symbol(quantity) for quantity in group)
         unit = _unit_text(group[0], prefix)
 
         target.set_ylabel(f"{symbols} [{unit}]" if unit else symbols)
@@ -943,7 +1286,7 @@ def plot_panels(
     kind="vs_gmid",
     L_values=None,
     L_sweep=None,
-    VDS,
+    VDS=None,
     VSB=0.0,
     gm_id=None,
     gm_id_min=5.0,
@@ -951,10 +1294,13 @@ def plot_panels(
     points=200,
     VSB_values=None,
     VDS_values=None,
+    VGS_values=None,
+    VGS=None,
     show_grid_points=True,
     use_valid=False,
     x_quantity=None,
     x_range=None,
+    columns=1,
 ):
     """
     Stack panels over one sweep, each with its own content.
@@ -972,7 +1318,14 @@ def plot_panels(
 
     panels : sequence
         Each entry is a mapping with "quantities" and optionally
-        "L_values" or "devices", or a bare quantity name.
+        "L_values", "devices" or "sweep", or a bare quantity name. A
+        "sweep" mapping overrides any of this function's sweep
+        arguments -- kind, gm_id, VDS, VDS_values and the rest -- for
+        that panel alone, which is how one chart sweeps the drain
+        while another sweeps the gate.
+
+    columns : int
+        Lay the panels out in this many columns, row by row.
 
     L_values : iterable, optional
         Lengths for panels that do not name their own.
@@ -981,6 +1334,11 @@ def plot_panels(
         Only for kind="vs_length", where length is the x axis rather
         than a curve family. Defaults to the characterized range.
 
+    VGS : float, optional
+        Hold the gate here instead of holding gm/ID, so the table is
+        read at a fixed gate rather than solved for one. Not available
+        on the gm/ID sweep, which varies gm/ID itself.
+
     x_quantity : str, optional
         Put a quantity on the x axis instead of the swept variable,
         giving a parametric curve -- ID against VGS, ro against ID.
@@ -988,9 +1346,10 @@ def plot_panels(
         chart can read V* while the rest read VGS.
 
     x_range : (float, float), optional
-        Clip the x axis, in the unit it is labelled in. Either bound
-        may be None, meaning as far as the data goes. Panels that
-        choose their own x axis do not inherit it.
+        Clip the x axis. For a quantity on the axis the bounds are in
+        SI; for the swept variable itself they are in the axis unit.
+        Either bound may be None, meaning as far as the data goes.
+        Panels that choose their own x axis do not inherit it.
 
     Returns
     -------
@@ -1009,12 +1368,41 @@ def plot_panels(
         if not quantities:
             raise ValueError("Every panel needs at least one quantity.")
 
-        lengths = panel.get("L_values") or L_values
+        # The figure's sweep is the default; a panel may replace any
+        # part of it, its kind included.
+        sweep = {
+            "kind": kind,
+            "L_values": L_values,
+            "L_sweep": L_sweep,
+            "VDS": VDS,
+            "VSB": VSB,
+            "gm_id": gm_id,
+            "gm_id_min": gm_id_min,
+            "gm_id_max": gm_id_max,
+            "VSB_values": VSB_values,
+            "VDS_values": VDS_values,
+            "VGS_values": VGS_values,
+            "VGS": VGS,
+            "density": None,
+            "density_values": None,
+        }
 
-        if kind != "vs_length" and not lengths:
+        sweep.update(panel.get("sweep") or {})
+
+        if panel.get("L_values"):
+            sweep["L_values"] = panel["L_values"]
+
+        lengths = sweep["L_values"]
+
+        if (
+            sweep["kind"] != "vs_length"
+            and not lengths
+            and sweep.get("density") is None
+            and sweep.get("density_values") is None
+        ):
             raise ValueError(
-                f"'{kind}' draws one curve per length, so it needs "
-                f"lengths -- on the panel or as the default."
+                f"'{sweep['kind']}' draws one curve per length, so it "
+                f"needs lengths -- on the panel or as the default."
             )
 
         # A panel may put a different quantity on its own x axis. The
@@ -1042,45 +1430,64 @@ def plot_panels(
 
         specs.append({
             "quantities": quantities,
-            "L_values": lengths,
             "x_quantity": on_x,
             "x_range": window,
             "devices": panel_devices,
             # Labels follow the first device's sign convention.
             "lut": panel_devices[0][1],
+            "sweep": sweep,
         })
 
     if not specs:
         raise ValueError("Give at least one panel to plot.")
+
+    columns = max(1, int(columns))
 
     if len(specs) == 1:
         fig, only = plt.subplots()
         axes = [only]
 
     else:
-        fig, axes = plt.subplots(
-            len(specs),
-            1,
-            figsize=(6.4, 3.0 * len(specs)),
+        rows = -(-len(specs) // columns)
+
+        fig, grid = plt.subplots(
+            rows,
+            columns,
+            figsize=(6.4 * columns, 3.0 * rows),
             layout="constrained",
+            squeeze=False,
         )
-        axes = list(axes)
+
+        axes = list(grid.ravel())
+
+        # A grid with more cells than panels leaves the spare ones
+        # empty; drop them so they neither draw nor get extracted.
+        for spare in axes[len(specs):]:
+            fig.delaxes(spare)
+
+        axes = axes[: len(specs)]
 
     for spec, ax in zip(specs, axes):
+        sweep = spec["sweep"]
+
         xlabel, on_axis, curves = _curves(
             spec["devices"],
             spec["quantities"],
-            kind=kind,
-            L_values=spec["L_values"],
-            L_sweep=L_sweep,
-            VDS=VDS,
-            VSB=VSB,
-            gm_id=gm_id,
-            gm_id_min=gm_id_min,
-            gm_id_max=gm_id_max,
+            kind=sweep["kind"],
+            L_values=sweep["L_values"],
+            L_sweep=sweep["L_sweep"],
+            VDS=sweep["VDS"],
+            VSB=sweep["VSB"],
+            gm_id=sweep["gm_id"],
+            gm_id_min=sweep["gm_id_min"],
+            gm_id_max=sweep["gm_id_max"],
             points=points,
-            VSB_values=VSB_values,
-            VDS_values=VDS_values,
+            VSB_values=sweep["VSB_values"],
+            VDS_values=sweep["VDS_values"],
+            VGS_values=sweep["VGS_values"],
+            VGS=sweep["VGS"],
+            density=sweep.get("density"),
+            density_values=sweep.get("density_values"),
             show_grid_points=show_grid_points,
             use_valid=use_valid,
             x_quantity=spec["x_quantity"],
@@ -1102,10 +1509,21 @@ def plot_panels(
 
             xlabel = _quantity_label(on_axis, spec["lut"], prefix)
 
-        if spec["x_range"] and any(
-            bound is not None for bound in spec["x_range"]
-        ):
-            _clip_to_range(curves, *spec["x_range"])
+        window = spec["x_range"]
+
+        if window and any(bound is not None for bound in window):
+            if on_axis is not None:
+                # The window is given in SI, like everything typed
+                # into the rows. The axis is in the quantity's display
+                # unit -- per micron for the densities -- and then
+                # carries a prefix, so both steps apply.
+                window = tuple(
+                    None if bound is None
+                    else _display_value(on_axis, bound) * factor
+                    for bound in window
+                )
+
+            _clip_to_range(curves, *window)
 
             if not any(curve["x"] for curve in curves):
                 raise ValueError(
@@ -1148,6 +1566,7 @@ def plot_quantities(
     points=200,
     VSB_values=None,
     VDS_values=None,
+    VGS=None,
     show_grid_points=True,
     use_valid=False,
 ):
@@ -1191,6 +1610,7 @@ def plot_quantities(
         points=points,
         VSB_values=VSB_values,
         VDS_values=VDS_values,
+        VGS=VGS,
         show_grid_points=show_grid_points,
         use_valid=use_valid,
     )

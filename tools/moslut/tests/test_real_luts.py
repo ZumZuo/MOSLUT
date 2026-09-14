@@ -85,7 +85,7 @@ def test_capacitance_rows_conserve_charge(device):
 def test_axes_match_the_characterization_deck(device):
     lut = MOSLUT.load(REAL_LUTS[device])
 
-    assert lut.L.shape == (30,)
+    assert lut.L.shape == (74,)
     assert lut.VSB.shape == (7,)
     assert lut.VDS.shape == (33,)
     assert lut.VGS.shape == (331,)
@@ -93,10 +93,14 @@ def test_axes_match_the_characterization_deck(device):
     assert lut.W == pytest.approx(2.8e-6)
     assert lut.technology == "gf180mcu"
 
-    # A geometric ladder at 1.08x per step.
+    # A geometric ladder at 1.05x per step, from the drawn minimum to
+    # the last rung that still fits under 10 um.
+    assert lut.L[0] == pytest.approx(280e-9)
+    assert lut.L[-1] == pytest.approx(9.8623e-6, rel=1e-4)
+
     ratios = lut.L[1:] / lut.L[:-1]
 
-    assert np.allclose(ratios, 1.08)
+    assert np.allclose(ratios, 1.05)
 
 
 # ----------------------------------------------------------------------

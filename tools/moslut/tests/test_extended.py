@@ -389,6 +389,27 @@ def test_corner_set_loads_and_selects(corner_dir):
         corners["nonsense"]
 
 
+def test_corner_set_keeps_a_corner_named_after_an_alias():
+    """
+    "tt" is an alias for "typical", but a set whose files really are
+    named *_tt.npz loads a corner called "tt". The alias must not then
+    redirect that name to a "typical" that does not exist.
+    """
+
+    class Kit:
+        pass
+
+    corners = CornerSet({"tt": Kit(), "ss": Kit()})
+
+    assert corners.nominal == "tt"
+    assert corners["tt"] is corners.kits["tt"]
+
+    # The alias still works when the target really is there.
+    both = CornerSet({"typical": Kit(), "ss": Kit()})
+
+    assert both["tt"] is both.kits["typical"]
+
+
 def test_corner_set_skips_absent_corners(corner_dir):
     corners = CornerSet.load(
         corner_dir,

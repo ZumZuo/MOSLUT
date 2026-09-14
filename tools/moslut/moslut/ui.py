@@ -21,6 +21,7 @@ life of the process.
 
 import argparse
 import base64
+import html
 import io
 import json
 import threading
@@ -299,13 +300,17 @@ class Session:
                         ("VGS", lut.VGS),
                     )
                 },
+                # "id" is the characterized device's current, which
+                # "ID" now reports whenever nothing else is sized, so
+                # offering both would be the same number twice.
                 "quantities": (
-                    list(lut.available_quantities)
+                    [q for q in lut.available_quantities if q != "id"]
                     + list(BIAS_QUANTITIES)
                     + list(SIZING_QUANTITIES)
                 ),
                 "extended": bool(lut.present_optional),
                 "L_values": [float(v) for v in lut.L],
+                "ranges": _quantity_ranges(lut),
             }
 
         return {
@@ -317,6 +322,7 @@ class Session:
             "blocks": BLOCK_ORDER,
             "block_forms": BLOCK_FORMS,
             "plot_kinds": PLOT_KINDS,
+            "slot_variables": list(SLOT_VARIABLES),
             "constants": {
                 "avt_n": kit.avt_n,
                 "avt_p": kit.avt_p,
@@ -1264,6 +1270,111 @@ def _width_exponent(quantity):
     return 1 if quantity[:1] in ("c", "q") else 0
 
 
+def _width_power(name):
+    """_width_exponent for any spelling, with the sizing names included."""
+
+    lowered = str(name).lower()
+
+    if lowered in ("w", "w_eff"):
+        return 1
+
+    return _width_exponent(lowered)
+
+
+def _depends_on_width(quantity):
+    """
+    Whether a trace moves when the device is made wider.
+
+    A table quantity answers by its exponent. An expression is a matter
+    of algebra -- gm/cgd has no width in it although both halves do --
+    so it is probed instead: every name that scales with width is
+    doubled, and the expression either moves or does not. Each name
+    gets its own constant, so differences do not cancel by accident.
+    """
+
+    if quantity in SIZING_QUANTITIES:
+        return True
+
+    if not plotting.is_expression(quantity):
+        return _width_power(quantity) != 0
+
+    names = plotting.expression_names(quantity)
+
+    base = {name: 1.3 + 0.7 * index for index, name in enumerate(names)}
+    wider = {
+        name: value * 2.0 ** _width_power(name)
+        for name, value in base.items()
+    }
+
+    before = plotting.evaluate_expression(quantity, base)
+    after = plotting.evaluate_expression(quantity, wider)
+
+    if not (np.isfinite(before) and np.isfinite(after)):
+        return True
+
+    return not np.isclose(before, after, rtol=1e-9, atol=0.0)
+
+
+def _width_note(devices, names):
+    """
+    Say which traces are at the characterized width, and how they scale.
+
+    Only for a chart whose device had no width given: the intensive
+    quantities are then left alone and the extensive ones are named,
+    each with the power of W it carries, so the reader can rescale by
+    hand. None when nothing on the chart has a width in it.
+    """
+
+    affected = [
+        name for name in dict.fromkeys(names)
+        if name and _depends_on_width(name)
+    ]
+
+    if not affected:
+        return None
+
+    def shown(name):
+        if plotting.is_expression(name):
+            return html.escape(name[1:].strip())
+
+        return _math_to_html(plotting._symbol(name))
+
+    scaling = []
+
+    for name in affected:
+        if plotting.is_expression(name) or name in ("W", "W_eff"):
+            continue
+
+        power = _width_power(name)
+        scaling.append(
+            f"{shown(name)} \u221d {'W' if power > 0 else '1/W'}"
+        )
+
+    widths = []
+
+    for device, lut in devices:
+        width = f"{lut.W * 1e6:.3g} \u00b5m"
+
+        if width not in [w for w, _ in widths]:
+            widths.append((width, device))
+
+    if len(widths) == 1:
+        at = f"W = {widths[0][0]}"
+    else:
+        at = "W = " + ", ".join(f"{w} ({d})" for w, d in widths)
+
+    note = (
+        f"W was not given, so {', '.join(shown(n) for n in affected)} "
+        f"{'is' if len(affected) == 1 else 'are'} for the characterised "
+        f"{at}"
+    )
+
+    if scaling:
+        note += " \u2014 " + ", ".join(scaling)
+
+    return note + "."
+
+
 class SizedDevice:
     """
     A LUT that reports its extensive quantities for a chosen device.
@@ -1467,6 +1578,45 @@ def _devices_for(kit, name):
     return [(str(name).upper(), kit.device(name))]
 
 
+def _quantity_ranges(lut):
+    """
+    The span of every quantity over the usable part of the table.
+
+    The rows fill themselves with this when a quantity is chosen for
+    the x axis. Only points passing lut.valid count, or ro would run
+    to the petaohms the model reports in cut-off and the range would
+    be useless as a starting point.
+    """
+
+    valid = lut.valid
+    ranges = {}
+
+    for name in lut.available_quantities:
+        cached = name in lut._derived_cache
+        values = np.asarray(lut.get(name), dtype=float)[valid]
+
+        # get() memoises every derived array; the full set is hundreds
+        # of megabytes, and a one-off range does not justify keeping it.
+        if not cached:
+            lut._derived_cache.pop(name, None)
+
+        finite = values[np.isfinite(values)]
+
+        if finite.size:
+            ranges[name] = [float(finite.min()), float(finite.max())]
+
+    ranges.update({
+        "VGS": [float(lut.VGS[0]), float(lut.VGS[-1])],
+        "VDS": [float(lut.VDS[0]), float(lut.VDS[-1])],
+        "VSB": [float(lut.VSB[0]), float(lut.VSB[-1])],
+        "L": [float(lut.L[0]), float(lut.L[-1])],
+        "gm/ID": [5.0, 25.0],
+        "V*": [0.08, 0.4],
+    })
+
+    return ranges
+
+
 # The bias an operating point was solved at. The database does not list
 # these among its quantities, since it is indexed by them, but they can
 # be read off any point and are the most useful things to put on an x
@@ -1482,17 +1632,26 @@ def _check_quantities(lut, names):
     and the chart arrives blank with nothing to say why.
     """
 
-    available = set(lut.available_quantities) | set(BIAS_QUANTITIES)
+    available = (
+        set(lut.available_quantities)
+        | set(BIAS_QUANTITIES)
+        | set(SIZING_QUANTITIES)
+    )
+    lowered = {name.lower() for name in available}
 
     for name in names:
         if name is None or name in available:
             continue
 
-        if name in SIZING_QUANTITIES:
-            raise ValueError(
-                f"'{name}' describes a sized device, so it only exists "
-                f"once 'Report for' is set to a current or a width."
-            )
+        if plotting.is_expression(name):
+            for used in plotting.expression_names(name):
+                if used not in available and used.lower() not in lowered:
+                    raise ValueError(
+                        f"'{used}' in '{name[1:].strip()}' is not a "
+                        f"quantity this database carries."
+                    )
+
+            continue
 
         raise ValueError(
             f"'{name}' is not a quantity this database carries."
@@ -1505,152 +1664,553 @@ def _bound(value):
     if value is None or str(value).strip() == "":
         return None
 
-    try:
-        return float(value)
-
-    except ValueError:
-        raise ValueError(f"'{value}' is not a number.") from None
+    return parse_eng(value)
 
 
-def _lengths_from(value):
+# ----------------------------------------------------------------------
+# Operating-point slots
+#
+# The plot form describes an operating point the way a SPICE deck does:
+# five slots -- gate, length, drain, body, size -- each holding a
+# number, and any one of them holding a range instead. The range is
+# the sweep; there is no separate control saying which variable to
+# sweep, because the range already says so. Values take SPICE suffixes
+# (10u, 817m, 1.5Meg), and the length slot may also hold a comma list,
+# which draws one curve per length.
+# ----------------------------------------------------------------------
+
+_ENG_SUFFIX = {
+    "t": 1e12, "g": 1e9, "meg": 1e6, "k": 1e3,
+    "m": 1e-3, "u": 1e-6, "µ": 1e-6, "n": 1e-9,
+    "p": 1e-12, "f": 1e-15, "a": 1e-18,
+}
+
+_ENG_PATTERN = re.compile(
+    r"^\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)\s*"
+    r"(meg|[tgkmunµpfa])?\s*$",
+    re.IGNORECASE,
+)
+
+def parse_eng(text):
     """
-    Lengths in metres, from a list or from typed text.
+    A number with an optional SPICE suffix: 10u, 817m, 1.5Meg, 2k.
 
-    The form lets lengths be typed -- "1.2, 1.775, 2" -- rather than
-    picked from a fixed set, so this accepts free text. Empty entries
-    are ignored; anything that is not a positive number is reported,
-    because a typo the plot silently dropped would be worse than one
-    it complained about.
+    The suffix is case-insensitive except that "Meg" is a million and
+    "m" a thousandth, as in SPICE; "M" alone is read as milli.
     """
 
-    if value is None or value == "":
-        return []
+    if isinstance(text, (int, float)):
+        return float(text)
 
-    parts = (
-        re.split(r"[,;]+", value)
-        if isinstance(value, str)
-        else list(value)
-    )
+    match = _ENG_PATTERN.match(str(text))
 
-    lengths = []
+    if match is None:
+        raise ValueError(f"'{text}' is not a number.")
 
-    for part in parts:
-        text = str(part).strip()
+    number, suffix = match.groups()
+    scale = _ENG_SUFFIX[suffix.lower()] if suffix else 1.0
 
-        if not text:
-            continue
+    return float(number) * scale
 
-        try:
-            micron = float(text)
 
-        except ValueError:
+def parse_slot(text):
+    """
+    One slot's contents, classified.
+
+    Returns ("number", value), ("list", [values]) or
+    ("range", (low, high)). A range is written low:high; a list is
+    comma-separated. Blank is ("empty", None).
+    """
+
+    if text is None:
+        return "empty", None
+
+    raw = str(text).strip()
+
+    if raw == "":
+        return "empty", None
+
+    if ":" in raw:
+        parts = [part for part in raw.split(":") if part.strip()]
+
+        if len(parts) != 2:
             raise ValueError(
-                f"'{text}' is not a length in microns."
-            ) from None
-
-        if micron <= 0:
-            raise ValueError(
-                f"Lengths must be positive; got '{text}'."
+                f"'{raw}' is not a range; write it as low:high, "
+                f"for example 100m:400m."
             )
 
-        lengths.append(micron * 1e-6)
+        low, high = (parse_eng(part) for part in parts)
 
-    return lengths
-
-
-def _panels_from(payload):
-    """
-    One entry per chart, each naming what it carries.
-
-    The plot form sends "panels". A payload carrying the older flat
-    "quantities" and "layout" -- a scripted call, or a page from
-    before the panel editor -- is expanded into the same shape so
-    there is a single path below.
-    """
-
-    panels = payload.get("panels")
-
-    if panels:
-        described = []
-
-        for panel in panels:
-            quantities = [
-                name
-                for name in (panel.get("quantities") or [])
-                if name
-            ]
-
-            if not quantities:
-                continue
-
-            entry = {
-                "quantities": quantities,
-                "L_values": _lengths_from(panel.get("L_values")) or None,
-            }
-
-            # Left blank, a chart follows the axis chosen for the
-            # figure; the key is only set where it departs from it.
-            # Blank means the chart draws whatever the figure does.
-            device = panel.get("device")
-
-            if device not in (None, ""):
-                entry["device"] = device
-
-            chosen = panel.get("x_quantity")
-
-            if chosen not in (None, ""):
-                entry["x_quantity"] = (
-                    None if chosen == SWEEP_ON_X else chosen
-                )
-
-            window = (
-                _bound(panel.get("x_min")),
-                _bound(panel.get("x_max")),
+        if not high > low:
+            raise ValueError(
+                f"'{raw}' runs the wrong way; a range needs "
+                f"low:high with low below high."
             )
 
-            if any(bound is not None for bound in window):
-                entry["x_range"] = window
+        return "range", (low, high)
 
-            described.append(entry)
-
-        if described:
-            return described
-
-    quantities = [
-        name
-        for name in (
-            payload.get("quantities")
-            or [payload.get("quantity", "gm_gds")]
-        )
-        if name
-    ] or ["gm_gds"]
-
-    if (payload.get("layout") or "overlaid") == "stacked":
-        return [
-            {"quantities": [quantity], "L_values": None}
-            for quantity in quantities
+    if "," in raw or ";" in raw:
+        values = [
+            parse_eng(part)
+            for part in re.split(r"[,;]+", raw)
+            if part.strip()
         ]
 
-    return [{"quantities": quantities, "L_values": None}]
+        if not values:
+            return "empty", None
+
+        return ("list", values) if len(values) > 1 else ("number", values[0])
+
+    return "number", parse_eng(raw)
 
 
-def _sizing_from(payload):
+# What a row of the operating-point table may pin.
+SLOT_VARIABLES = ("gm/ID", "V*", "VGS", "ID", "W", "L", "VDS", "VSB")
+
+_GATE_VARIABLES = frozenset({"gm/ID", "V*", "VGS"})
+_SIZE_VARIABLES = frozenset({"ID", "W"})
+
+# The swept quantity each slot puts on the x axis by default.
+_SWEEP_KIND = {"L": "vs_length", "VDS": "vs_vds", "VSB": "vs_vsb"}
+
+# Slots read in metres or amps, where a bare "2" is almost certainly
+# a slip for "2u". Anything above these is refused rather than drawn.
+_SANITY = {
+    "L": (1e-3, "L", "2u"),
+    "ID": (1.0, "ID", "10u"),
+    "W": (1e-3, "W", "10u"),
+}
+
+
+def _sane(name, value):
+    if name in _SANITY:
+        ceiling, label, example = _SANITY[name]
+
+        if abs(value) > ceiling:
+            raise ValueError(
+                f"{label} = {value:g} is not a device value; did you "
+                f"mean {example}? Slots take SI units with SPICE "
+                f"suffixes."
+            )
+
+    if value < 0:
+        raise ValueError(f"{name} cannot be negative; got {value:g}.")
+
+    return value
+
+
+def _slots_from_rows(rows, quantities=()):
     """
-    The plot form's sizing choice, as keyword arguments.
+    The operating point from the table's rows.
 
-    An empty mapping means the plot is drawn for the characterized
-    device, which is what the LUT reports on its own.
+    Each row names something and gives it a value, a list or a range.
+    The bias variables pin or sweep the operating point. ID and W each
+    size the device; together they fix its current density, which pins
+    the gate just as gm/ID does. Any other quantity may be named too,
+    but only with a range: it then goes on the x axis, and whichever
+    bias is left unpinned is what moves underneath it.
     """
 
-    mode = str(payload.get("size_by") or "as characterised")
+    slots = {
+        "gate_by": None, "gate": None,
+        "L": None, "VDS": None, "VSB": None,
+        "ID": None, "W": None,
+        "x": None,
+    }
 
-    if mode == "current":
-        return {"ID": abs(float(payload.get("ID_at", 10.0))) * 1e-6}
+    seen = set()
+    known = set(quantities)
 
-    if mode == "width":
-        return {"W": abs(float(payload.get("W_at", 10.0))) * 1e-6}
+    for row in rows or []:
+        variable = (row.get("var") or "").strip()
+        kind, value = parse_slot(row.get("value"))
 
-    return {}
+        if not variable or kind == "empty":
+            continue
+
+        if variable in seen:
+            raise ValueError(f"{variable} is set on two rows.")
+
+        seen.add(variable)
+
+        if variable in _GATE_VARIABLES:
+            if slots["gate"] is not None:
+                raise ValueError(
+                    "gm/ID, V* and VGS all fix the gate, so only one "
+                    "of them can be set."
+                )
+
+            slots["gate_by"], slots["gate"] = variable, (kind, value)
+
+        elif variable in _SIZE_VARIABLES:
+            if kind == "list":
+                raise ValueError(
+                    f"Only the length row takes a list of values. Give "
+                    f"{variable} one number, or a range to sweep it."
+                )
+
+            if kind == "range":
+                _sane(variable, value[1])
+                slots[variable] = ("range", value)
+            else:
+                slots[variable] = ("number", _sane(variable, value))
+
+        elif variable in ("L", "VDS", "VSB"):
+            slots[variable] = (kind, value)
+
+        elif variable in known:
+            if kind != "range":
+                raise ValueError(
+                    f"{variable} is read off the operating point, so it "
+                    f"can only be swept (low:high) to put it on the x "
+                    f"axis; to hold it, pin a bias instead."
+                )
+
+            if slots["x"] is not None:
+                raise ValueError(
+                    f"{slots['x'][0]} is already on the x axis; a chart "
+                    f"has one."
+                )
+
+            slots["x"] = (variable, value)
+
+        else:
+            raise ValueError(
+                f"'{variable}' is not something a row can set."
+            )
+
+    return slots
+
+
+def _plan_chart(kit, slots, device):
+    """
+    Turn one chart's rows into what plot_panels() draws.
+
+    One thing is swept: a bias row holding a range, or a quantity row,
+    under which whichever bias was left unpinned moves. Two ranges over
+    gm/ID and length ask for the contour map instead, which the caller
+    draws on its own. Everything else is held.
+    """
+
+    for name in ("VDS", "VSB", "gate"):
+        if slots.get(name) and slots[name][0] == "list":
+            raise ValueError(
+                f"Only the length row takes a list of values. Give "
+                f"{name} one number, or a range to sweep it."
+            )
+
+    # -- sizing, and the density anchor ---------------------------------
+    ID = slots["ID"]
+    W = slots["W"]
+
+    swept_size = [
+        name for name in ("ID", "W")
+        if slots[name] is not None and slots[name][0] == "range"
+    ]
+
+    if len(swept_size) == 2:
+        raise ValueError(
+            "ID and W cannot both be swept; hold one and the other "
+            "moves the current density."
+        )
+
+    ID_held = ID[1] if ID is not None and ID[0] == "number" else None
+    W_held = W[1] if W is not None and W[0] == "number" else None
+
+    if swept_size == ["W"] and ID_held is None:
+        # A width alone says nothing about the gate; only with a
+        # current does it become a density. A swept current, on the
+        # other hand, has a width by default: the characterized one.
+        raise ValueError(
+            "Sweeping W needs ID held, so that each point is a current "
+            "density and the gate follows it. Give ID a value."
+        )
+
+    gate_present = slots["gate"] is not None
+
+    # ID and W together are a current density, which pins the gate.
+    # ID alone is a density too -- at the characterized width -- but
+    # only when nothing else pins the gate; beside a gm/ID, V* or VGS
+    # row it is the current to size for, and W is the result.
+    if ID_held is not None and W_held is not None:
+        density = (ID_held, W_held)
+    elif ID_held is not None and not gate_present:
+        density = (ID_held, None)
+    else:
+        density = None
+
+    if swept_size == ["ID"] and gate_present:
+        raise ValueError(
+            "Sweeping ID with the gate held only scales the width in "
+            "proportion. Remove the gate row and the gate follows the "
+            "current instead."
+        )
+
+    # The width is what the table is rescaled to. A device at a held W
+    # reports at that W; one sized for a current reports at the width
+    # that current implies; a density at the characterized width is
+    # the characterized device itself.
+    sized = kit
+
+    if W_held is not None:
+        sized = SizedKit(kit, W=W_held)
+    elif ID_held is not None and density is None:
+        sized = SizedKit(kit, ID=ID_held)
+
+    devices = _devices_for(sized, device or "nfet")
+
+    # Nothing sized and no width swept: the extensive quantities are
+    # the characterized device's, and the chart has to say so.
+    width_defaulted = sized is kit and swept_size != ["W"]
+
+    gate_by = slots["gate_by"]
+    gate = slots["gate"]
+
+    length_pinned = (
+        slots.get("L") is not None and slots["L"][0] in ("number", "list")
+    )
+
+    if (
+        (density is not None or swept_size)
+        and gate is not None
+        and gate[0] == "number"
+        and (length_pinned or gate_by != "VGS")
+    ):
+        raise ValueError(
+            f"ID and W together already fix the gate, so the {gate_by} "
+            f"row is one constraint too many. Remove it, or unpin one "
+            f"of ID and W -- or leave L empty and it is solved instead."
+            if gate_by == "VGS" else
+            f"ID and W together already fix the gate, so the {gate_by} "
+            f"row is one constraint too many. Remove it, or unpin one "
+            f"of ID and W."
+        )
+
+    # -- held values ----------------------------------------------------
+    held = {}
+
+    for name in ("VDS", "VSB"):
+        if slots.get(name) and slots[name][0] == "number":
+            held[name] = _sane(name, slots[name][1])
+
+    if slots.get("L") and slots["L"][0] in ("number", "list"):
+        values = slots["L"][1]
+        values = values if isinstance(values, list) else [values]
+        held["L_values"] = [_sane("L", value) for value in values]
+
+    if gate and gate[0] == "number":
+        value = gate[1]
+
+        if gate_by == "gm/ID":
+            held["gm_id"] = value
+        elif gate_by == "V*":
+            if value <= 0:
+                raise ValueError("V* must be positive.")
+            held["gm_id"] = 2.0 / value
+        else:
+            held["VGS"] = value
+
+    if density is not None:
+        held["density"] = density
+
+    # -- what moves -------------------------------------------------------
+    ranges = {
+        name: slots[name][1]
+        for name in ("gate", "L", "VDS", "VSB")
+        if slots.get(name) and slots[name][0] == "range"
+    }
+
+    on_axis = slots["x"]
+
+    if swept_size:
+        # The current or the width moves; everything else is held.
+        if ranges or on_axis is not None:
+            raise ValueError(
+                f"{swept_size[0]} is swept, so the other rows must be "
+                f"numbers."
+            )
+
+        name = swept_size[0]
+        low, high = slots[name][1]
+
+        if low <= 0:
+            raise ValueError(f"A {name} range must start above zero.")
+
+        steps = np.geomspace(low, high, 200)
+
+        pairs = (
+            [(value, W_held) for value in steps]
+            if name == "ID"
+            else [(ID_held, value) for value in steps]
+        )
+
+        on_axis = (name, (low, high))
+        ranges = {}
+
+        sweep_density = {"kind": "vs_density", "density_values": pairs}
+
+    else:
+        sweep_density = None
+
+    if on_axis is not None and ranges:
+        raise ValueError(
+            f"{on_axis[0]} is on the x axis, so the other rows must be "
+            f"numbers; {' and '.join(ranges)} cannot be swept as well."
+        )
+
+    if on_axis is None and not ranges:
+        raise ValueError(
+            "Nothing is swept. Write one row as a range, such as "
+            "0.1:3.3 for VDS or 5:25 for gm/ID."
+        )
+
+    gate_pinned = gate is not None or density is not None or bool(swept_size)
+
+    sweep = {}
+    x_quantity = None
+    x_range = None
+
+    if sweep_density is not None:
+        # The gate is pinned by the density at every point; the length
+        # must be held, or solved when the gate is what is held.
+        x_quantity, x_range = on_axis[0], on_axis[1]
+        sweep.update(sweep_density)
+
+        if gate is not None and gate[0] == "range":
+            raise ValueError(
+                f"{on_axis[0]} is swept, so the gate cannot be swept "
+                f"as well."
+            )
+
+    elif on_axis is not None:
+        # A quantity on the axis: whichever bias is free moves under it.
+        name, (low, high) = on_axis
+        x_quantity, x_range = name, (low, high)
+
+        if not gate_pinned:
+            sweep.update(kind="vs_vgs")
+
+        elif "L_values" not in held:
+            sweep.update(kind="vs_length")
+
+        else:
+            raise ValueError(
+                f"Every bias is pinned, so nothing can move to carry "
+                f"{name} across its range. Leave the gate or the "
+                f"length row empty."
+            )
+
+    elif (
+        len(ranges) == 2
+        and set(ranges) == {"gate", "L"}
+        and gate_by == "gm/ID"
+    ):
+        return {
+            "contour": True, "devices": devices, "held": held,
+            "ranges": ranges, "x_quantity": None, "x_range": None,
+            "width_defaulted": width_defaulted,
+        }
+
+    elif len(ranges) > 1:
+        raise ValueError(
+            f"{' and '.join(ranges)} are both ranges, but a chart "
+            f"sweeps one thing. The only pair drawn together is gm/ID "
+            f"with L, as a contour map."
+        )
+
+    else:
+        (name, (low, high)), = ranges.items()
+
+        if name == "gate":
+            if gate_by == "gm/ID":
+                if density is not None:
+                    raise ValueError(
+                        "A gm/ID sweep and a held ID and W both fix the "
+                        "gate. Unpin one of ID and W, or sweep VGS."
+                    )
+
+                sweep.update(kind="vs_gmid", gm_id_min=low, gm_id_max=high)
+
+            elif gate_by == "V*":
+                if density is not None:
+                    raise ValueError(
+                        "A V* sweep and a held ID and W both fix the "
+                        "gate. Unpin one of ID and W, or sweep VGS."
+                    )
+
+                if low <= 0:
+                    raise ValueError("A V* range must start above zero.")
+
+                # V* falls as gm/ID rises, so the gm/ID sweep runs the
+                # other way and V* is read back onto the axis.
+                sweep.update(kind="vs_gmid", gm_id_min=2.0 / high,
+                             gm_id_max=2.0 / low)
+                x_quantity = "vstar"
+
+            else:
+                sweep.update(
+                    kind="vs_vgs", VGS_values=np.linspace(low, high, 200)
+                )
+
+                if density is not None and "L_values" in held:
+                    raise ValueError(
+                        "With VGS swept and ID and W held, the length "
+                        "is what gets solved; the L row is one "
+                        "constraint too many."
+                    )
+
+        elif name == "L":
+            _sane("L", high)
+            sweep.update(kind="vs_length",
+                         L_sweep=np.geomspace(low, high, 200))
+
+        elif name == "VDS":
+            sweep.update(kind="vs_vds",
+                         VDS_values=np.linspace(low, high, 200))
+
+        else:
+            sweep.update(kind="vs_vsb",
+                         VSB_values=np.linspace(low, high, 100))
+
+    kind = sweep["kind"]
+
+    # -- what must be pinned, given what moves ----------------------------
+    # With the density fixed (or swept) and the gate given -- held, or
+    # the sweep itself -- the length is what gets solved.
+    length_solved = (
+        (density is not None or bool(swept_size))
+        and (kind == "vs_vgs" or "VGS" in held)
+    )
+
+    if kind != "vs_length" and "L_values" not in held and not length_solved:
+        raise ValueError(
+            "L is not set. Give it a value or a comma list -- or set "
+            "both ID and W, and L is solved from the current density."
+        )
+
+    for key in ("VDS", "VSB"):
+        if key not in held and kind != _SWEEP_KIND.get(key):
+            raise ValueError(f"The {key} row needs a value.")
+
+
+    if kind in ("vs_length", "vs_vds", "vs_vsb") and not gate_pinned:
+        raise ValueError(
+            "The gate is not fixed while "
+            f"{'L' if kind == 'vs_length' else kind[3:].upper()} is "
+            f"swept: give gm/ID, V* or VGS a value, or set both ID and "
+            f"W."
+        )
+
+    sweep.update(held)
+
+    return {
+        "contour": False,
+        "sweep": sweep,
+        "devices": devices,
+        "x_quantity": x_quantity,
+        "x_range": x_range,
+        "width_defaulted": width_defaulted,
+    }
 
 
 class Api:
@@ -2228,110 +2788,117 @@ class Api:
 
         matplotlib.use("Agg")
 
-        kind = payload.get("kind", "vs_gmid")
-
         kit = self.session.kit(payload.get("corner"))
-        device = payload.get("device", "nfet")
 
-        # Without a sizing choice the plot describes the characterized
-        # device, which is what the LUT reports on its own.
-        sizing = _sizing_from(payload)
+        charts = payload.get("charts") or []
 
-        if sizing:
-            kit = SizedKit(kit, **sizing)
+        if not charts:
+            raise ValueError("Add a chart and put a quantity on it.")
 
-        devices = _devices_for(kit, device)
-        lut = devices[0][1]
+        columns = int(payload.get("columns") or 1)
 
-        VDS = float(payload.get("VDS", 1.2))
-        VSB = float(payload.get("VSB") or 0.0)
+        specs = []
+        notes = []
+        contour = None
 
-        lengths = _lengths_from(payload.get("L_values")) or [
-            0.28e-6, 0.5e-6, 1.0e-6, 2.0e-6
-        ]
+        # Every chart carries its whole operating point, so one can
+        # sweep V* while another sweeps the gate voltage.
+        for number, chart in enumerate(charts, start=1):
+            quantities = [
+                name for name in (chart.get("quantities") or []) if name
+            ]
 
-        # The form sends one entry per chart, each naming the
-        # quantities it carries and, where it departs from the default,
-        # its own lengths.
-        panels = _panels_from(payload)
+            if not quantities:
+                raise ValueError(
+                    f"Chart {number} has no trace; press Plot beside a "
+                    f"quantity, or type an expression."
+                )
 
-        # The panel list carries device names; only here is there a kit
-        # to turn them into tables.
-        for panel in panels:
-            chosen = panel.pop("device", None)
-
-            if chosen:
-                panel["devices"] = _devices_for(kit, chosen)
-
-        quantity = panels[0]["quantities"][0]
-
-        # Blank, or the placeholder the form shows, leaves the swept
-        # variable on the x axis.
-        x_quantity = payload.get("x_quantity") or ""
-
-        if x_quantity in ("", SWEEP_ON_X):
-            x_quantity = None
-
-        x_range = (_bound(payload.get("x_min")), _bound(payload.get("x_max")))
-
-        requested = [x_quantity]
-
-        for panel in panels:
-            requested.extend(panel["quantities"])
-
-            if "x_quantity" in panel:
-                requested.append(panel["x_quantity"])
-
-        # Both tables carry the same quantities, but a chart may draw
-        # either, so each one is asked.
-        seen = {}
-
-        for _, one in devices:
-            seen[id(one)] = one
-
-        for panel in panels:
-            for _, one in panel.get("devices", ()):
-                seen[id(one)] = one
-
-        for one in seen.values():
-            _check_quantities(one, requested)
-
-        if kind in (
-            "vs_gmid", "vs_vgs", "vs_vds", "vs_length", "vs_vsb"
-        ):
-            fig, _ = plotting.plot_panels(
-                devices,
-                panels,
-                kind=kind,
-                L_values=lengths,
-                VDS=VDS,
-                VSB=VSB,
-                gm_id=float(payload.get("gm_id", 10.0)),
-                x_quantity=x_quantity,
-                x_range=x_range,
+            nominal = kit.device("nfet")
+            names = (
+                set(nominal.available_quantities)
+                | set(BIAS_QUANTITIES) | set(SIZING_QUANTITIES)
             )
 
-        elif kind == "gmid_length_map":
-            if len(devices) > 1:
+            slots = _slots_from_rows(chart.get("rows"), names)
+            plan = _plan_chart(kit, slots, chart.get("device"))
+
+            for _, one in plan["devices"]:
+                _check_quantities(one, quantities + [plan["x_quantity"]])
+
+            notes.append(
+                _width_note(
+                    plan["devices"], quantities + [plan["x_quantity"]]
+                )
+                if plan["width_defaulted"]
+                else None
+            )
+
+            if plan["contour"]:
+                contour = (plan, quantities[0])
+                continue
+
+            specs.append({
+                "quantities": quantities,
+                "devices": plan["devices"],
+                "x_quantity": plan["x_quantity"],
+                "x_range": plan["x_range"],
+                "sweep": plan["sweep"],
+            })
+
+        if contour is not None:
+            if len(charts) != 1:
+                raise ValueError(
+                    "A gm/ID-by-length map is a figure of its own; "
+                    "draw it as the only chart."
+                )
+
+            plan, quantity = contour
+
+            if len(plan["devices"]) > 1:
                 raise ValueError(
                     "The gm/ID vs length map draws one surface, so it "
                     "needs a single device rather than both."
                 )
 
+            low_g, high_g = plan["ranges"]["gate"]
+            low_l, high_l = plan["ranges"]["L"]
+            _sane("L", high_l)
+
             fig, _ = plotting.plot_gmid_length_map(
-                lut, quantity, VDS=VDS, VSB=VSB
+                plan["devices"][0][1],
+                quantity,
+                VDS=plan["held"].get("VDS", 1.2),
+                VSB=plan["held"].get("VSB", 0.0),
+                gm_id_min=low_g,
+                gm_id_max=high_g,
+                L_values=np.geomspace(low_l, high_l, 40),
             )
 
         else:
-            raise ValueError(
-                f"Unknown plot '{kind}'. Available: "
-                f"{', '.join(PLOT_KINDS)}."
+            # No markers at the characterised lengths: with 74 of them
+            # the dots bury the curve they were meant to annotate.
+            fig, _ = plotting.plot_panels(
+                specs[0]["devices"],
+                specs,
+                columns=columns,
+                show_grid_points=False,
             )
 
         # Extracted before the PNG: _figure_to_png closes the figure.
         chart = _figure_to_chart(fig)
 
-        return {"png": _figure_to_png(fig), "chart": chart}
+        # Panels come out in the order the charts went in, so each
+        # chart's note lands beneath its own legend.
+        if chart is not None:
+            for panel, note in zip(chart["panels"], notes):
+                panel["note"] = note
+
+        return {
+            "png": _figure_to_png(fig),
+            "chart": chart,
+            "notes": [note for note in notes if note],
+        }
 
 
 class Handler(BaseHTTPRequestHandler):
