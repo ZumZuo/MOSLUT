@@ -1,0 +1,53 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Python ${{ matrix.python }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      # Not an editable install: the tests then run against the package
+      # as it is built, and a module left out of the wheel fails here.
+      - name: Install moslut
+        run: python -m pip install ".[dev]"
+      - name: Show what was installed
+        run: python -m pip list
+      # The lookup tables are not in the repository; the tests that need
+      # them are skipped.
+      - name: Run the tests
+        run: pytest
+
+  oldest:
+    name: Oldest supported dependencies
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      # The lower bounds given in pyproject.toml; change both together.
+      - name: Install moslut on the oldest supported dependencies
+        run: python -m pip install ".[dev]" numpy==1.24.0 scipy==1.10.0 matplotlib==3.7.0
+      - name: Show what was installed
+        run: python -m pip list
+      - name: Run the tests
+        run: pytest
