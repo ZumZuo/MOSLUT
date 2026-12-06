@@ -2,10 +2,10 @@
 Checks against the characterized GF180MCU databases.
 
 These are skipped when data/*.npz is absent, which is the normal case:
-the files are ~340 MB each and are not tracked. Regenerate them with
+the files are about 550 MB each and are not tracked. Build them with
 
-    python scripts/characterize_nfet.py
-    python scripts/characterize_pfet.py
+    scripts/run_corners.sh nfet typical
+    scripts/run_corners.sh pfet typical
 
 Every expected value below was measured from the real databases.
 """
