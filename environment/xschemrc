@@ -6,7 +6,7 @@
 #     GF180MCU   $::180MCU_MODELS
 #     SKY130     $::SKYWATER_MODELS
 #
-# XSCHEM_PDK_ROOT is set by setup/pdks/<pdk>.sh, so switching PDKs
+# XSCHEM_PDK_ROOT is set by environment/pdks/<pdk>.sh, so switching PDKs
 # switches which one is loaded.
 
 source $::env(XSCHEM_PDK_ROOT)/xschemrc

@@ -2,7 +2,7 @@
 #
 # Source this file to enter the design environment:
 #
-#     source setup/setup.sh
+#     source environment/setup.sh
 #
 # It loads the common variables, the tool locations, and the PDK that
 # was last selected with `pdk` (GF180MCU if none has been).

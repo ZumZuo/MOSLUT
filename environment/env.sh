@@ -35,7 +35,7 @@ export PKG_CONFIG_PATH="$EDA_PREFIX/lib/pkgconfig:$EDA_PREFIX/lib64/pkgconfig"
 #   pdk sky130     SKY130, variant A
 #   pdk status     report the active and the configured PDK
 #
-# The choice is remembered in setup/current_pdk (untracked) and
+# The choice is remembered in environment/current_pdk (untracked) and
 # restored by setup.sh in later shells.
 pdk() {
     local selected

@@ -1,9 +1,15 @@
 # Environment Setup
 
-How to reproduce this design environment on a fresh machine: an open
-analog IC design flow on the GlobalFoundries GF180MCU 180 nm and
-SkyWater SKY130 130 nm processes, using Xschem, ngspice, Magic, KLayout
-and Netgen.
+How to reproduce, on a fresh machine, the design environment `moslut`
+was developed in: an open analog IC design flow on the GlobalFoundries
+GF180MCU 180 nm and SkyWater SKY130 130 nm processes, using Xschem,
+ngspice, Magic, KLayout and Netgen.
+
+This guide is optional. `moslut` itself needs only Python, and building
+its lookup tables needs ngspice and a PDK besides — sections 3 and 4
+cover those two. The rest — Xschem, Magic, KLayout, Netgen and the
+launchers — is the surrounding flow, for anyone who wants the same
+setup.
 
 The instructions describe the environment as it was actually built and
 verified. Where a simpler route exists that was not the one taken, it is
@@ -32,8 +38,9 @@ identified as such.
 Two things live in separate places, and keeping them separate is what
 makes the environment maintainable:
 
-- **This repository** holds configuration, tooling and design work. It
-  is small and portable.
+- **`environment/` in this repository** holds the configuration: the
+  environment scripts, the launchers and an `xschemrc`. It is small and
+  portable.
 - **`EDA_HOME`** holds the tool sources, the compiled tool installation
   and the PDKs. It is several gigabytes of build products, is specific
   to the machine, and is never committed.
@@ -89,9 +96,8 @@ $EDA_HOME/                     default ~/IC_Design
 └── logs/                      build logs
 
 <this repository>/
-├── setup/                     environment scripts, launchers, xschemrc
-├── tools/moslut/              the gm/ID design toolkit
-└── projects/                  design projects
+├── environment/               this guide, environment scripts, launchers, xschemrc
+└── moslut/, tests/, ...       the gm/ID design toolkit (see the top-level README)
 ```
 
 Create the outer tree and clone the repository wherever you like:
@@ -321,11 +327,11 @@ ls "$EDA_HOME/PDKs/sky130A/libs.tech/xschem/xschemrc"
 
 ## 5. Configuring the environment
 
-Everything below is in `setup/` in this repository. Enter the
-environment with:
+Everything below is in `environment/` in this repository. Enter the
+environment from the repository root with:
 
 ```bash
-source setup/setup.sh
+source environment/setup.sh
 ```
 
 This loads the shared variables, the tool locations, and the PDK
@@ -333,13 +339,13 @@ selected in a previous session — GF180MCU if none has been.
 
 | file | purpose |
 |---|---|
-| `setup/setup.sh` | entry point; sources the rest |
-| `setup/env.sh` | `EDA_HOME` and friends; the `pdk` function; `PATH` |
-| `setup/tool_paths.sh` | where each tool binary lives |
-| `setup/pdks/gf180mcuD.sh` | GF180MCU configuration paths |
-| `setup/pdks/sky130A.sh` | SKY130 configuration paths |
-| `setup/launchers/` | wrappers that enter the environment before each tool |
-| `setup/xschemrc` | loads the active PDK's Xschem config; sets the netlist directory |
+| `environment/setup.sh` | entry point; sources the rest |
+| `environment/env.sh` | `EDA_HOME` and friends; the `pdk` function; `PATH` |
+| `environment/tool_paths.sh` | where each tool binary lives |
+| `environment/pdks/gf180mcuD.sh` | GF180MCU configuration paths |
+| `environment/pdks/sky130A.sh` | SKY130 configuration paths |
+| `environment/launchers/` | wrappers that enter the environment before each tool |
+| `environment/xschemrc` | loads the active PDK's Xschem config; sets the netlist directory |
 
 Exported variables:
 
@@ -360,12 +366,12 @@ pdk status     # active and configured PDK
 ```
 
 This re-exports `PDK`, `MAGIC_RC`, `NETGEN_SETUP`, `XSCHEM_PDK_ROOT` and
-`KLAYOUT_PATH`, and records the choice in `setup/current_pdk` (untracked)
-for the next shell. It affects the current shell only: a tool already
+`KLAYOUT_PATH`, and records the choice in `environment/current_pdk`
+(untracked) for the next shell. It affects the current shell only: a tool already
 running continues with the PDK it started with, so **restart Xschem
 after switching**.
 
-`setup/launchers` is prepended to `PATH`, so `xschem`, `magic`,
+`environment/launchers` is prepended to `PATH`, so `xschem`, `magic`,
 `klayout` and `netgen` resolve to the wrappers. Each wrapper sources the
 environment itself, so it works from a desktop launcher as well as from
 a shell.
@@ -380,7 +386,7 @@ export KLAYOUT_BIN=/usr/bin/klayout
 To make the environment permanent, add to `~/.bashrc`:
 
 ```bash
-source /path/to/<repo>/setup/setup.sh
+source /path/to/<repo>/environment/setup.sh
 ```
 
 ---
@@ -388,7 +394,7 @@ source /path/to/<repo>/setup/setup.sh
 ## 6. Verifying the installation
 
 ```bash
-source setup/setup.sh
+source environment/setup.sh
 pdk status
 command -v xschem magic klayout netgen
 ngspice --version | head -2
@@ -441,11 +447,13 @@ netlist, then the netlist directory.
 
 ## 7. Installing the moslut toolkit
 
+From the repository root:
+
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -e "tools/moslut[dev]"
-pytest tools/moslut
+pip install -e ".[dev]"
+pytest
 ```
 
 The test suite constructs an analytic device model of its own, so it
@@ -453,14 +461,14 @@ passes with no simulation data present. 178 tests should pass; 161 of
 them need no databases.
 
 The characterization databases are not in the repository — they are
-several hundred megabytes each. Generate them by running the deck in
-`tools/moslut` (see its
-[README](tools/moslut/README.md#characterization)) and converting the
-result:
+several hundred megabytes each. Generate them by running the
+characterization deck (see
+[Characterization](../README.md#characterization) in the top-level
+README) and converting the result:
 
 ```bash
-python tools/moslut/scripts/characterize_nfet.py --float32
-python tools/moslut/scripts/characterize_pfet.py --float32
+python scripts/characterize_nfet.py --float32
+python scripts/characterize_pfet.py --float32
 ```
 
 Then:
@@ -475,8 +483,11 @@ serves the design interface at `http://127.0.0.1:8765/`.
 
 ## 8. Working on a project
 
+Design projects live outside this repository, wherever you keep them.
+The layout the `xschemrc` here supports is:
+
 ```
-projects/<name>/
+<project>/
 ├── README.md          purpose, specification, results
 ├── schematics/        Xschem .sch and .sym files — the source
 ├── scripts/           analysis and post-processing
@@ -486,10 +497,10 @@ projects/<name>/
 ```
 
 `schematics/` is the source of truth. `simulations/` is generated, is
-large, and contains absolute paths, so it is excluded from version
-control; it is recreated by opening the schematic and netlisting.
+large, and contains absolute paths, so keep it out of version control;
+it is recreated by opening the schematic and netlisting.
 
-`setup/xschemrc` directs netlists into the sibling `simulations/`
+`environment/xschemrc` directs netlists into the sibling `simulations/`
 directory automatically when a schematic is opened from `schematics/`.
 
 **Reference the PDK models through the Tcl variable, never an absolute
@@ -540,8 +551,8 @@ wrong — the device inside the PDK subcircuit is usually `m.x<inst>.m0` —
 or the deck's first line was consumed as the SPICE title, leaving the
 circuit without that device.
 
-**A tool resolves to the distribution version.** `setup/launchers` and
-`$EDA_PREFIX/bin` are prepended to `PATH` when the environment is
+**A tool resolves to the distribution version.** `environment/launchers`
+and `$EDA_PREFIX/bin` are prepended to `PATH` when the environment is
 sourced. Check with `command -v xschem`; if it points outside the
 repository, the environment has not been sourced in that shell.
 
