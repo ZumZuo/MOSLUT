@@ -7,11 +7,14 @@ Layers, lowest first:
                  by gm/ID
     design       DesignKit and the device-level primitives every block
                  shares
+    calculator   the operating point from whatever facts are known
     blocks       closed-form analysis of circuit topologies
     search       constrained sweeps, optimization and Pareto fronts
     compare      NFET versus PFET
+    corners      one design across process corners
     plotting     matplotlib helpers for all of the above
     characterize building a LUT from an ngspice RAW sweep
+    ui           the browser interface over all of it
 """
 
 from .design import (
@@ -25,7 +28,10 @@ from .design import (
 )
 from .lut import MOSLUT
 
+__version__ = "0.1.0"
+
 __all__ = [
+    "__version__",
     "MOSLUT",
     "DesignKit",
     "diode_bias",

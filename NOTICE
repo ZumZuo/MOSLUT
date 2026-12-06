@@ -1,0 +1,19 @@
+moslut
+Copyright 2026 Ziad Elgendy
+
+This product is licensed under the Apache License, Version 2.0; see
+LICENSE.
+
+moslut contains no process design kit. The following material in it is
+derived from one:
+
+GF180MCU Open PDK
+Copyright 2022 GlobalFoundries PDK Authors
+Licensed under the Apache License, Version 2.0
+https://github.com/google/gf180mcu-pdk
+
+  - The mismatch coefficients in moslut/design.py are read from the
+    statistical section of the PDK's model file, sm141064.spice.
+
+Lookup tables built with moslut are derived from the device models of
+the PDK being characterized, and are subject to that PDK's licence.

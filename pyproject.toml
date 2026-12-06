@@ -1,13 +1,37 @@
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
 name = "moslut"
-version = "0.1.0"
-description = "gm/ID lookup-table toolkit for analog IC design with GF180MCU MOS devices"
+dynamic = ["version"]
+description = "gm/ID lookup-table design for analog CMOS circuits: ngspice characterization, device queries, circuit blocks and a browser interface"
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "Ziad Elgendy" }]
+keywords = [
+    "analog",
+    "ic-design",
+    "gm-id",
+    "lookup-table",
+    "mosfet",
+    "ngspice",
+    "eda",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Intended Audience :: Education",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Scientific/Engineering :: Electronic Design Automation (EDA)",
+]
 
 dependencies = [
     "numpy>=1.22",
@@ -18,9 +42,17 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest>=7"]
 
+[project.urls]
+Homepage = "https://github.com/ZumZuo/moslut"
+Documentation = "https://github.com/ZumZuo/moslut/blob/main/DESIGN.md"
+Issues = "https://github.com/ZumZuo/moslut/issues"
+
 [project.scripts]
 moslut-characterize = "moslut.characterize:main"
 moslut-ui = "moslut.ui:main"
+
+[tool.hatch.version]
+path = "moslut/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["moslut"]
