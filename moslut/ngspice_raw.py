@@ -7,12 +7,12 @@ than just one.
 
 Prefer iter_raw_plots(): it yields one plot at a time and never holds
 more than a single plot's data, which matters because a full
-characterization RAW runs to hundreds of megabytes. read_raw() is the
-convenience wrapper that materializes them all.
+characterization RAW runs to gigabytes. read_raw() is the convenience
+wrapper that materializes them all.
 
 Binary is strongly preferred over ASCII for anything large. The same
-sweep is roughly half the bytes, parses about an order of magnitude
-faster, and needs no line-by-line text decoding.
+sweep is a third of the bytes and, needing no line-by-line text
+decoding, parses about forty times faster.
 """
 
 from pathlib import Path
@@ -198,8 +198,25 @@ def _read_ascii_block(handle, info, plot_index):
 
     table = np.empty((n_points, n_variables), dtype=float)
 
+    def truncated(point):
+        return ValueError(
+            f"Plot {plot_index}: the file ends inside point {point} of "
+            f"{n_points}. The file is truncated."
+        )
+
     for point in range(n_points):
-        first = _decode(handle.readline()).split()
+        # A point is its index and first value on one line, then one
+        # value per line, then -- as ngspice writes it -- an empty
+        # line before the next point.
+        raw_line = handle.readline()
+
+        while raw_line and not raw_line.strip():
+            raw_line = handle.readline()
+
+        if not raw_line:
+            raise truncated(point)
+
+        first = _decode(raw_line).split()
 
         if len(first) < 2:
             raise ValueError(
@@ -207,18 +224,39 @@ def _read_ascii_block(handle, info, plot_index):
                 f"{point}: {' '.join(first)!r}."
             )
 
-        if int(first[0]) != point:
+        try:
+            index = int(first[0])
+            table[point, 0] = float(first[1])
+
+        except ValueError as error:
+            raise ValueError(
+                f"Plot {plot_index}: malformed value line at point "
+                f"{point}: {' '.join(first)!r}."
+            ) from error
+
+        if index != point:
             raise ValueError(
                 f"Plot {plot_index}: expected point index {point} but "
                 f"found {first[0]}."
             )
 
-        table[point, 0] = float(first[1])
-
         for variable in range(1, n_variables):
-            table[point, variable] = float(
-                _decode(handle.readline()).strip()
-            )
+            raw_line = handle.readline()
+
+            if not raw_line:
+                raise truncated(point)
+
+            value = _decode(raw_line).strip()
+
+            try:
+                table[point, variable] = float(value)
+
+            except ValueError as error:
+                raise ValueError(
+                    f"Plot {plot_index}: point {point} has {value!r} "
+                    f"where the value of variable {variable} should "
+                    f"be."
+                ) from error
 
     return {
         name: np.ascontiguousarray(table[:, index])

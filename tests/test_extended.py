@@ -275,33 +275,95 @@ def test_truncated_binary_raw_is_reported(tmp_path):
         read_raw(path)
 
 
-def test_ascii_raw_still_reads(tmp_path):
-    path = tmp_path / "ascii.raw"
+def _write_ascii_raw(path, *, n_points=3, blank_between_points=True):
+    """
+    An ASCII RAW file laid out as ngspice writes one: each point is its
+    index and first value on one line, the remaining values one to a
+    line, and then an empty line.
+    """
 
     lines = [
         "Title: ascii probe",
         "Plotname: DC transfer characteristic",
         "Flags: real",
-        "No. Variables: 2",
-        "No. Points: 3",
+        "No. Variables: 3",
+        f"No. Points: {n_points}",
         "Variables:",
         "\t0\tv-sweep\tvoltage",
         "\t1\tgm\tadmittance",
+        "\t2\tv(d)\tvoltage",
         "Values:",
     ]
 
-    for point in range(3):
-        lines.append(f"{point}\t{point * 1.0:.6e}")
-        lines.append(f"\t{point * 2.0:.6e}")
+    for point in range(n_points):
+        lines.append(f" {point}\t{point * 1.0:.15e}")
+        lines.append(f"\t{point * 2.0:.15e}")
+        lines.append(f"\t{point * -3.0:.15e}")
+
+        if blank_between_points:
+            lines.append("")
 
     path.write_text("\n".join(lines) + "\n")
+
+    return path
+
+
+@pytest.mark.parametrize("blank_between_points", [True, False])
+def test_ascii_raw_still_reads(tmp_path, blank_between_points):
+    path = _write_ascii_raw(
+        tmp_path / "ascii.raw",
+        blank_between_points=blank_between_points,
+    )
 
     assert raw_format(path) == "ascii"
 
     plots = read_raw(path)
 
+    assert len(plots) == 1
     assert np.allclose(plots[0]["vectors"]["v-sweep"], [0.0, 1.0, 2.0])
     assert np.allclose(plots[0]["vectors"]["gm"], [0.0, 2.0, 4.0])
+    assert np.allclose(plots[0]["vectors"]["v(d)"], [0.0, -3.0, -6.0])
+
+
+def test_appended_ascii_plots_are_all_read(tmp_path):
+    first = _write_ascii_raw(tmp_path / "first.raw", n_points=3)
+    second = _write_ascii_raw(tmp_path / "second.raw", n_points=5)
+
+    path = tmp_path / "both.raw"
+    path.write_text(first.read_text() + second.read_text())
+
+    plots = read_raw(path)
+
+    assert [plot["n_points"] for plot in plots] == [3, 5]
+    assert np.allclose(plots[1]["vectors"]["gm"], [0, 2, 4, 6, 8])
+
+
+@pytest.mark.parametrize("lines_dropped", [1, 2, 3, 5])
+def test_truncated_ascii_raw_is_reported(tmp_path, lines_dropped):
+    path = _write_ascii_raw(tmp_path / "short.raw")
+
+    lines = path.read_text().splitlines()
+    path.write_text("\n".join(lines[:-lines_dropped]) + "\n")
+
+    if lines_dropped == 1:
+        # Only the empty line after the last point is gone, and the
+        # data is whole.
+        assert len(read_raw(path)) == 1
+        return
+
+    with pytest.raises(ValueError, match="truncated"):
+        read_raw(path)
+
+
+def test_ascii_value_that_is_not_a_number_is_reported(tmp_path):
+    path = _write_ascii_raw(tmp_path / "bad.raw")
+
+    path.write_text(
+        path.read_text().replace(f"\t{2.0:.15e}\n", "\tnot-a-number\n", 1)
+    )
+
+    with pytest.raises(ValueError, match="point 1 has 'not-a-number'"):
+        read_raw(path)
 
 
 # ----------------------------------------------------------------------
