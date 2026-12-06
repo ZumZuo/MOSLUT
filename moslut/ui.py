@@ -21,17 +21,18 @@ life of the process.
 
 import argparse
 import base64
+import errno
 import html
 import io
 import json
+import re
+import sys
 import threading
 import traceback
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
-
-import re
+from urllib.parse import urlparse, urlsplit
 
 import numpy as np
 
@@ -267,8 +268,10 @@ class Session:
                         f"No database pairs found in {self.data_dir}. "
                         f"Expected files named "
                         f"gf180_nfet_3v3_<corner>.npz and the matching "
-                        f"pfet. Build them with "
-                        f"scripts/characterize_nfet.py."
+                        f"pfet. Build them with scripts/run_corners.sh "
+                        f"(see Characterization in the README), or "
+                        f"start moslut-ui with --data pointing at the "
+                        f"directory that holds them."
                     )
 
                 self._corner_set = CornerSet.load(
@@ -3025,6 +3028,35 @@ class Api:
         }
 
 
+# The names a browser on this machine reaches the server by.
+LOCAL_NAMES = frozenset({"127.0.0.1", "localhost"})
+
+# A request is a form's worth of numbers; nothing legitimate comes
+# near this.
+MAX_REQUEST_BYTES = 1 << 20
+
+NOT_LOCAL = (
+    "moslut-ui answers only requests addressed to 127.0.0.1 or "
+    "localhost, from its own page."
+)
+
+
+def _named_host(value, *, is_origin):
+    """
+    The host a Host header or an Origin names, or None if it names
+    none -- "null", which is what a sandboxed or file:// page sends,
+    or anything malformed.
+    """
+
+    try:
+        parts = urlsplit(value if is_origin else "//" + value)
+
+        return parts.hostname
+
+    except ValueError:
+        return None
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "moslut"
 
@@ -3042,7 +3074,48 @@ class Handler(BaseHTTPRequestHandler):
 
         self.wfile.write(payload)
 
+    def _send_error(self, status, message):
+        self._send(
+            status,
+            json.dumps({"error": message}),
+            "application/json",
+        )
+
+    def _is_local(self):
+        """
+        Whether the request was addressed to this machine by a page of
+        this server.
+
+        Binding to the loopback interface keeps other machines out but
+        not other web pages: any site a browser on this machine has
+        open can make that browser send requests here, and a site that
+        points its own name at 127.0.0.1 (DNS rebinding) can read the
+        answers as well. Both give themselves away. The browser states
+        the name it used in Host, and the page a cross-site request
+        came from in Origin, and neither is under the page's control.
+        """
+
+        host = self.headers.get("Host")
+
+        if host is not None and (
+            _named_host(host, is_origin=False) not in LOCAL_NAMES
+        ):
+            return False
+
+        origin = self.headers.get("Origin")
+
+        if origin is not None and (
+            _named_host(origin, is_origin=True) not in LOCAL_NAMES
+        ):
+            return False
+
+        return True
+
     def do_GET(self):
+        if not self._is_local():
+            self._send(403, NOT_LOCAL, "text/plain; charset=utf-8")
+            return
+
         path = urlparse(self.path).path
 
         if path in ("/", "/index.html"):
@@ -3052,6 +3125,10 @@ class Handler(BaseHTTPRequestHandler):
         self._send(404, "not found", "text/plain; charset=utf-8")
 
     def do_POST(self):
+        if not self._is_local():
+            self._send_error(403, NOT_LOCAL)
+            return
+
         path = urlparse(self.path).path
 
         if not path.startswith("/api/"):
@@ -3069,21 +3146,33 @@ class Handler(BaseHTTPRequestHandler):
             or action.startswith("_")
             or not callable(handler)
         ):
-            self._send(
-                404,
-                json.dumps({"error": f"Unknown action '{action}'."}),
-                "application/json",
-            )
+            self._send_error(404, f"Unknown action '{action}'.")
             return
 
         try:
             length = int(self.headers.get("Content-Length") or 0)
 
-            payload = (
-                json.loads(self.rfile.read(length) or b"{}")
-                if length
-                else {}
+        except ValueError:
+            length = -1
+
+        # Checked before anything is read: a negative length would
+        # have the read wait for the connection to close.
+        if length < 0:
+            self._send_error(400, "The Content-Length is not a number.")
+            return
+
+        if length > MAX_REQUEST_BYTES:
+            self._send_error(
+                413,
+                f"The request is larger than {MAX_REQUEST_BYTES} bytes.",
             )
+            return
+
+        try:
+            payload = json.loads(self.rfile.read(length)) if length else {}
+
+            if not isinstance(payload, dict):
+                raise ValueError("The request body must be a JSON object.")
 
             result = handler(payload)
 
@@ -3097,22 +3186,23 @@ class Handler(BaseHTTPRequestHandler):
             # The library raises ValueError for anything a designer can
             # actually fix -- an unreachable gm/ID, a bias outside the
             # characterized range -- so surface the message verbatim.
-            self._send(
-                400,
-                json.dumps({"error": str(error)}),
-                "application/json",
-            )
+            self._send_error(400, str(error))
 
         except Exception as error:  # noqa: BLE001
-            self._send(
+            # A fault in the program rather than in the request. The
+            # traceback goes to the terminal the server was started
+            # from, where it can be read and reported; the page gets
+            # one line saying where to look.
+            print(
+                f"\nmoslut-ui: '{action}' failed:",
+                file=sys.stderr,
+            )
+            traceback.print_exc()
+
+            self._send_error(
                 500,
-                json.dumps(
-                    {
-                        "error": f"{type(error).__name__}: {error}",
-                        "traceback": traceback.format_exc(),
-                    }
-                ),
-                "application/json",
+                f"Internal error -- {type(error).__name__}: {error}. "
+                f"The traceback is in the terminal running moslut-ui.",
             )
 
 
@@ -3120,12 +3210,16 @@ def default_data_dir():
     """
     Where the databases are unless told otherwise.
 
-    The package's own data/ directory, resolved against this file, so
-    that `moslut-ui` finds them from any working directory -- the
-    repository root included, where a bare "data" would not exist.
+    The data/ directory beside the package, resolved against this file
+    rather than the working directory, so that `moslut-ui` finds the
+    databases wherever it is started from.
     """
 
     return Path(__file__).resolve().parents[1] / "data"
+
+
+class PortInUse(OSError):
+    """The port the interface was asked to listen on is taken."""
 
 
 def serve(data_dir=None, port=8765, VDD=3.3, open_browser=True):
@@ -3136,7 +3230,20 @@ def serve(data_dir=None, port=8765, VDD=3.3, open_browser=True):
 
     session = Session(data_dir, VDD=VDD)
 
-    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    try:
+        server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+
+    except OSError as error:
+        if error.errno != errno.EADDRINUSE:
+            raise
+
+        raise PortInUse(
+            f"Port {port} is already in use. If that is another "
+            f"moslut-ui, it is at http://127.0.0.1:{port}/ -- otherwise "
+            f"choose a free port with --port, for example "
+            f"--port {port + 1}."
+        ) from error
+
     server.api = Api(session)
 
     url = f"http://127.0.0.1:{port}/"
@@ -3179,7 +3286,7 @@ def main(argv=None):
         default=None,
         help=(
             "directory holding the gf180_*_3v3_<corner>.npz databases "
-            "(default: the package's own data/ directory)"
+            "(default: data/ beside the package)"
         ),
     )
     parser.add_argument("--port", type=int, default=8765)
@@ -3192,12 +3299,18 @@ def main(argv=None):
 
     args = parser.parse_args(argv)
 
-    serve(
-        data_dir=args.data,
-        port=args.port,
-        VDD=args.vdd,
-        open_browser=not args.no_browser,
-    )
+    try:
+        serve(
+            data_dir=args.data,
+            port=args.port,
+            VDD=args.vdd,
+            open_browser=not args.no_browser,
+        )
+
+    except PortInUse as error:
+        print(f"moslut-ui: {error}", file=sys.stderr)
+
+        return 1
 
     return 0
 

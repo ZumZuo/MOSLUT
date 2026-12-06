@@ -5,11 +5,13 @@ These run against the synthetic databases, so they need no simulation
 data and no network.
 """
 
+import http.client
 import json
 import threading
 import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -18,14 +20,17 @@ from conftest import write_lut
 from moslut.ui import (
     BLOCK_FORMS,
     BLOCK_ORDER,
+    MAX_REQUEST_BYTES,
     Api,
     Handler,
     Session,
     _to_si,
     display_label,
     format_value,
+    main,
     tabulate,
 )
+from moslut.ui_page import PAGE
 
 
 @pytest.fixture
@@ -650,6 +655,215 @@ def test_unknown_path_is_404(server):
         assert False, "should have raised"
     except urllib.error.HTTPError as error:
         assert error.code == 404
+
+
+def raw_request(base, method, path, headers, body=None):
+    """
+    One request with exactly the headers given, which urllib will not
+    send: it fills in Host and Content-Length itself.
+    """
+
+    address = urlsplit(base)
+
+    connection = http.client.HTTPConnection(
+        address.hostname, address.port, timeout=30
+    )
+
+    try:
+        connection.putrequest(
+            method, path, skip_host=True, skip_accept_encoding=True
+        )
+
+        for name, value in headers.items():
+            connection.putheader(name, value)
+
+        connection.endheaders(body)
+
+        response = connection.getresponse()
+
+        return response.status, response.read().decode()
+
+    finally:
+        connection.close()
+
+
+def own_host(base):
+    return urlsplit(base).netloc
+
+
+@pytest.mark.parametrize(
+    "host",
+    ["evil.example", "evil.example:8765", "127.0.0.1.evil.example",
+     "evil.localhost", "[::1", ""],
+)
+def test_requests_addressed_to_another_name_are_refused(server, host):
+    """
+    The name in Host is the one the browser looked up. A page that
+    points its own name at 127.0.0.1 gets here, but not under ours.
+    """
+
+    status, body = raw_request(server, "GET", "/", {"Host": host})
+
+    assert status == 403
+    assert "MOS LUT" not in body
+
+    status, body = raw_request(
+        server,
+        "POST",
+        "/api/state",
+        {"Host": host, "Content-Length": "0"},
+    )
+
+    assert status == 403
+    assert "corners" not in body
+    assert "127.0.0.1 or localhost" in json.loads(body)["error"]
+
+
+@pytest.mark.parametrize(
+    "origin",
+    ["https://evil.example", "http://evil.example:8765", "null",
+     "http://127.0.0.1.evil.example"],
+)
+def test_requests_from_another_site_are_refused(server, origin):
+    """A page elsewhere can aim a request here, but not hide its Origin."""
+
+    status, body = raw_request(
+        server,
+        "POST",
+        "/api/state",
+        {
+            "Host": own_host(server),
+            "Origin": origin,
+            "Content-Length": "0",
+        },
+    )
+
+    assert status == 403
+    assert "corners" not in body
+
+
+@pytest.mark.parametrize("name", ["127.0.0.1", "localhost", "LOCALHOST"])
+def test_requests_from_this_machine_are_answered(server, name):
+    port = urlsplit(server).port
+
+    status, body = raw_request(
+        server,
+        "POST",
+        "/api/state",
+        {
+            "Host": f"{name}:{port}",
+            "Origin": f"http://{name}:{port}",
+            "Content-Length": "0",
+        },
+    )
+
+    assert status == 200
+    assert json.loads(body)["corners"] == ["typical"]
+
+    # A client that is not a browser sends neither header, and is
+    # already on this machine to have connected at all.
+    status, _ = raw_request(
+        server, "POST", "/api/state", {"Content-Length": "0"}
+    )
+
+    assert status == 200
+
+
+def test_internal_errors_keep_the_traceback_in_the_terminal(
+    server, api, capsys
+):
+    def broken(payload):
+        return 1 / 0
+
+    api.broken = broken
+
+    status, body = post(server, "broken")
+
+    assert status == 500
+    assert set(body) == {"error"}
+    assert "ZeroDivisionError" in body["error"]
+    assert "terminal" in body["error"]
+    assert "Traceback" not in body["error"]
+    assert "test_ui.py" not in body["error"]
+
+    printed = capsys.readouterr().err
+
+    assert "'broken' failed" in printed
+    assert "Traceback (most recent call last)" in printed
+    assert "ZeroDivisionError" in printed
+
+
+@pytest.mark.parametrize("length", ["-1", "many"])
+def test_content_length_that_is_not_a_size_is_refused(server, length):
+    status, body = raw_request(
+        server,
+        "POST",
+        "/api/state",
+        {"Host": own_host(server), "Content-Length": length},
+    )
+
+    assert status == 400
+    assert "Content-Length" in json.loads(body)["error"]
+
+
+def test_oversized_request_is_refused_before_it_is_read(server):
+    # Nothing follows the headers: were the server to wait for the body
+    # it was promised, this would time out rather than answer.
+    status, body = raw_request(
+        server,
+        "POST",
+        "/api/state",
+        {
+            "Host": own_host(server),
+            "Content-Length": str(MAX_REQUEST_BYTES + 1),
+        },
+    )
+
+    assert status == 413
+    assert "larger than" in json.loads(body)["error"]
+
+
+@pytest.mark.parametrize("body", ["[1, 2]", '"state"', "3"])
+def test_request_body_must_be_an_object(server, body):
+    status, answer = raw_request(
+        server,
+        "POST",
+        "/api/state",
+        {"Host": own_host(server), "Content-Length": str(len(body))},
+        body.encode(),
+    )
+
+    assert status == 400
+    assert "JSON object" in json.loads(answer)["error"]
+
+
+def test_port_already_in_use_is_explained(server, ui_data, capsys):
+    port = urlsplit(server).port
+
+    code = main(
+        ["--port", str(port), "--data", str(ui_data), "--no-browser"]
+    )
+
+    assert code == 1
+
+    captured = capsys.readouterr()
+
+    assert f"Port {port} is already in use" in captured.err
+    assert f"--port {port + 1}" in captured.err
+    assert "Traceback" not in captured.err
+
+
+def test_page_escapes_the_error_text_it_shows():
+    """
+    An error quotes what was typed, and the page sets it as markup.
+    Whether the browser then shows the text or runs it is decided by
+    these two lines, which no test here can render.
+    """
+
+    assert "${escapeHtml(error.message)}" in PAGE
+    assert "${escapeHtml(e.message)}" in PAGE
+    assert "${error.message}" not in PAGE
+    assert "${e.message}" not in PAGE
 
 
 # ----------------------------------------------------------------------

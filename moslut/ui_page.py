@@ -905,8 +905,11 @@ function messages(result) {
   return html;
 }
 
+// An error message is plain text, and it quotes what was typed, so it
+// is escaped rather than trusted as markup.
 function fail(container, error) {
-  el(container).innerHTML = `<div class="error">${error.message}</div>`;
+  el(container).innerHTML =
+    `<div class="error">${escapeHtml(error.message)}</div>`;
 }
 
 function busy(container) {
@@ -2236,7 +2239,8 @@ async function boot() {
   try {
     STATE = await api("state");
   } catch (e) {
-    el("status").innerHTML = `<span style="color:var(--error)">${e.message}</span>`;
+    el("status").innerHTML =
+      `<span style="color:var(--error)">${escapeHtml(e.message)}</span>`;
     return;
   }
 
