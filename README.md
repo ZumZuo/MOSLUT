@@ -281,6 +281,9 @@ examples/standard_plots.py    the canonical g_m/I_D plot set
 examples/plots.py             the plotting helpers one by one
 ```
 
+The examples read the typical-corner databases from `data/`, so they
+run once those are built ([Characterization](#characterization)).
+
 ---
 
 ## Accuracy and scope

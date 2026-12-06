@@ -76,11 +76,18 @@ EXTRA_BUILD_ARGS="${EXTRA_BUILD_ARGS:---float32}"
 # Check everything that can be checked before a fifteen-minute run.
 # ----------------------------------------------------------------------
 
-MODELS="${PDK_ROOT:-}/gf180mcuD/libs.tech/ngspice"
+if [ -z "${PDK_ROOT:-}" ]; then
+    echo "PDK_ROOT is not set. It is the directory that holds gf180mcuD/:" >&2
+    echo "    export PDK_ROOT=/path/to/PDKs" >&2
+    exit 1
+fi
 
-if [ -z "${PDK_ROOT:-}" ] || [ ! -f "$MODELS/sm141064.ngspice" ]; then
+MODELS="$PDK_ROOT/gf180mcuD/libs.tech/ngspice"
+
+if [ ! -f "$MODELS/sm141064.ngspice" ]; then
     echo "PDK_ROOT must be the directory that holds gf180mcuD/." >&2
-    echo "  looked for: $MODELS/sm141064.ngspice" >&2
+    echo "  PDK_ROOT is: $PDK_ROOT" >&2
+    echo "  looked for:  $MODELS/sm141064.ngspice" >&2
     exit 1
 fi
 

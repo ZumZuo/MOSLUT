@@ -133,6 +133,14 @@ class MOSLUT:
     def __init__(self, path):
         self.path = Path(path)
 
+        if not self.path.is_file():
+            raise FileNotFoundError(
+                f"No database at {self.path}. The databases are built "
+                "from a PDK's device models and are not distributed "
+                "with moslut; scripts/run_corners.sh builds them (see "
+                "Characterization in the README)."
+            )
+
         with np.load(self.path) as data:
             self.device_type = str(data["device_type"].item())
             self.technology = str(data["technology"].item())

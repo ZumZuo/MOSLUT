@@ -3255,13 +3255,21 @@ def serve(data_dir=None, port=8765, VDD=3.3, open_browser=True):
         found = session.available_corners()
 
         print(
-            f"  corners:   {', '.join(found) if found else 'none found'}"
+            "  corners:   "
+            + (
+                ", ".join(found)
+                if found
+                else "none found -- build them with scripts/run_corners.sh, "
+                "or give their directory with --data"
+            )
         )
 
     except Exception:  # noqa: BLE001
         pass
 
-    print("  press Ctrl+C to stop")
+    # Flushed: output that is not going to a terminal is buffered, and
+    # `moslut-ui > log &` would otherwise show no address until it stops.
+    print("  press Ctrl+C to stop", flush=True)
 
     if open_browser:
         threading.Timer(0.5, lambda: webbrowser.open(url)).start()

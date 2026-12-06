@@ -7,7 +7,12 @@ data and no network.
 
 import http.client
 import json
+import queue
+import socket
+import subprocess
+import sys
 import threading
+import time
 import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
@@ -851,6 +856,67 @@ def test_port_already_in_use_is_explained(server, ui_data, capsys):
     assert f"Port {port} is already in use" in captured.err
     assert f"--port {port + 1}" in captured.err
     assert "Traceback" not in captured.err
+
+
+def test_address_is_printed_at_once_when_the_output_is_piped(tmp_path):
+    """
+    Python buffers output that is not going to a terminal, so the
+    start-up lines of `moslut-ui > log &` stayed in the buffer for as
+    long as the server ran -- and were lost when it was killed.
+    """
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+
+    process = subprocess.Popen(
+        [
+            sys.executable, "-m", "moslut.ui",
+            "--no-browser",
+            "--port", str(port),
+            "--data", str(tmp_path),
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+
+    lines = queue.Queue()
+
+    def read():
+        for line in process.stdout:
+            lines.put(line)
+
+    threading.Thread(target=read, daemon=True).start()
+
+    printed = []
+    deadline = time.monotonic() + 60.0
+
+    try:
+        while not any("Ctrl+C" in line for line in printed):
+            remaining = deadline - time.monotonic()
+
+            assert remaining > 0.0, (
+                f"no start-up lines within a minute; got {printed}"
+            )
+
+            try:
+                printed.append(lines.get(timeout=remaining))
+
+            except queue.Empty:
+                pass
+
+    finally:
+        process.terminate()
+        process.wait(timeout=10.0)
+
+    printed = "".join(printed)
+
+    assert f"http://127.0.0.1:{port}/" in printed
+
+    # An empty directory: the terminal says so and what to do about it.
+    assert "none found" in printed
+    assert "scripts/run_corners.sh" in printed
 
 
 def test_page_escapes_the_error_text_it_shows():

@@ -22,6 +22,23 @@ from conftest import (
 # Loading and validation
 # ----------------------------------------------------------------------
 
+def test_missing_database_says_how_to_build_one(tmp_path):
+    """
+    A clone has no databases, and running an example is the first thing
+    it is used for.
+    """
+
+    absent = tmp_path / "gf180_nfet_3v3_typical.npz"
+
+    with pytest.raises(FileNotFoundError) as caught:
+        MOSLUT.load(absent)
+
+    message = str(caught.value)
+
+    assert f"No database at {absent}" in message
+    assert "scripts/run_corners.sh" in message
+
+
 def test_metadata_and_axes(lut):
     assert lut.device_type == "nfet"
     assert lut.technology == "synthetic"
