@@ -1,5 +1,5 @@
 """
-Turn ngspice ASCII RAW sweeps into a canonical LUT .npz.
+Turn ngspice RAW sweeps into a canonical LUT .npz.
 
 One parameterized builder serves both device types. The NFET and PFET
 characterization decks are mirror images of each other -- the PFET
@@ -194,7 +194,11 @@ def validate_plot_grid(
         raise ValueError(
             f"Body-bias mismatch in plot {plot_index}: expected "
             f"VB={expected_vb:.3f} V for {body_label}={VSB:.3f} V, "
-            f"but got VB={actual_vb[0]:.3f} V."
+            f"but got VB={actual_vb[0]:.3f} V. Either the body-bias "
+            f"points given here are not the ones the deck swept, or "
+            f"the length ladder is not -- the plots are read as one "
+            f"per length within each body bias, so a ladder of the "
+            f"wrong size puts every later plot at the wrong bias."
         )
 
     plot_vgs = np.unique(sign * vectors["v(g)"])
@@ -329,8 +333,8 @@ def build_lut(
     model,
     W_char=2.8e-6,
     L_min=280e-9,
-    L_max=2.8e-6,
-    L_multiplier=1.08,
+    L_max=10e-6,
+    L_multiplier=1.05,
     VSB_values=None,
     technology="gf180mcu",
     corner=None,
@@ -338,7 +342,12 @@ def build_lut(
     verbose=True,
 ):
     """
-    Read an ngspice ASCII RAW sweep and write a canonical LUT .npz.
+    Read an ngspice RAW sweep, binary or ASCII, and write a canonical
+    LUT .npz.
+
+    The defaults for the width, the length ladder and the body-bias
+    points describe the decks in decks/; a deck that sweeps a different
+    grid needs the matching values here.
 
     Parameters
     ----------
@@ -410,6 +419,19 @@ def build_lut(
 
     VGS = np.unique(sign * first["v(g)"])
     VDS = np.unique(sign * first["v(d)"])
+
+    # Read with the wrong sign convention, every gate and drain voltage
+    # comes out negative. Caught here because the per-plot checks would
+    # otherwise report it as something else.
+    if VGS[-1] <= 0.0 and VDS[-1] <= 0.0 and (VGS[0] < 0.0 or VDS[0] < 0.0):
+        other = "an NFET" if device_type == "pfet" else "a PFET"
+
+        raise ValueError(
+            f"Read as {device_type}, {raw_file} has no positive gate or "
+            f"drain voltage: the gate runs {VGS[0]:.3f} to "
+            f"{VGS[-1]:.3f} V and the drain {VDS[0]:.3f} to "
+            f"{VDS[-1]:.3f} V. It looks like {other} sweep."
+        )
 
     n_l = len(L)
     n_vsb = len(VSB)
@@ -728,7 +750,9 @@ def plot_validation(built, *, target_vds=1.2, vsb_idx=0, n_curves=5):
 def main(argv=None):
     parser = argparse.ArgumentParser(
         description=(
-            "Build a MOS LUT .npz from an ngspice ASCII RAW sweep."
+            "Build a MOS LUT .npz from an ngspice RAW sweep (binary or "
+            "ASCII). The grid options default to what the decks in "
+            "decks/ sweep."
         ),
     )
 
@@ -740,7 +764,7 @@ def main(argv=None):
     parser.add_argument(
         "--raw",
         required=True,
-        help="input ngspice ASCII RAW file",
+        help="input ngspice RAW file, binary or ASCII",
     )
 
     parser.add_argument(
@@ -771,19 +795,21 @@ def main(argv=None):
         "--l-min",
         type=float,
         default=280e-9,
+        help="shortest length the deck swept, in m (default: 280e-9)",
     )
 
     parser.add_argument(
         "--l-max",
         type=float,
-        default=2.8e-6,
+        default=10e-6,
+        help="bound on the length ladder, in m (default: 10e-6)",
     )
 
     parser.add_argument(
         "--l-multiplier",
         type=float,
-        default=1.08,
-        help="geometric length step used by the deck (default 1.08)",
+        default=1.05,
+        help="geometric length step used by the deck (default: 1.05)",
     )
 
     parser.add_argument(

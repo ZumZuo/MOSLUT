@@ -14,6 +14,8 @@ https://github.com/google/gf180mcu-pdk
 
   - The mismatch coefficients in moslut/design.py are read from the
     statistical section of the PDK's model file, sm141064.spice.
+  - The device instance lines of the decks in decks/ are those the
+    PDK's Xschem symbols generate.
 
 Lookup tables built with moslut are derived from the device models of
 the PDK being characterized, and are subject to that PDK's licence.
