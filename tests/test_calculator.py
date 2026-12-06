@@ -30,6 +30,27 @@ def test_gmid_length_and_current_match_size(extended_lut):
     assert result["width_given"]
 
 
+def test_given_width_is_not_listed_as_solved(extended_lut):
+    lut = extended_lut
+    L = float(lut.L[1])
+
+    result = calculate(
+        lut, _bias(lut) + [("gm/ID", 12.0), ("L", L), ("W", 10e-6)]
+    )
+
+    assert result["solved"] == ["VGS"]
+    assert result["width_given"]
+    assert result["op"]["W"] == pytest.approx(10e-6, rel=1e-12)
+
+    # Nothing sizes it: the device is the characterized one, and its
+    # width is neither given nor solved.
+    unsized = calculate(lut, _bias(lut) + [("gm/ID", 12.0), ("L", L)])
+
+    assert unsized["solved"] == ["VGS"]
+    assert not unsized["width_given"]
+    assert unsized["op"]["W"] == pytest.approx(lut.W)
+
+
 def test_vstar_is_gmid_read_as_a_voltage(extended_lut):
     lut = extended_lut
     L = float(lut.L[1])
@@ -90,7 +111,11 @@ def test_current_width_and_gate_solve_the_length(extended_lut):
     )
 
     assert result["op"]["L"] == pytest.approx(L_true, rel=1e-4)
-    assert "L" in result["solved"]
+
+    # The width was typed, so only the length was worked out.
+    assert result["solved"] == ["L"]
+    assert result["op"]["W"] == pytest.approx(W, rel=1e-9)
+    assert result["width_given"]
 
 
 def test_gmid_and_intrinsic_gain_solve_the_length(extended_lut):

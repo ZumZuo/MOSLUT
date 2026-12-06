@@ -610,7 +610,11 @@ def calculate(lut, given, *, use_valid=False):
             )
 
         ratio = (target / reference) ** (1.0 / power)
-        solved.append("W")
+
+        # A width that was typed is not one that was worked out, whether
+        # it set the size itself or stood beside a current as a density.
+        if not {"W", "W_eff"} & {name for name, _ in given}:
+            solved.append("W")
     else:
         ratio = 1.0
 
