@@ -141,7 +141,7 @@ def test_width_dependent_expression_is_refused(extended_lut):
                                      ("L", float(lut.L[1]))])
 
 
-def test_no_size_means_the_characterised_device(extended_lut):
+def test_no_size_means_the_characterized_device(extended_lut):
     lut = extended_lut
 
     result = calculate(

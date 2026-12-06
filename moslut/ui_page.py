@@ -336,7 +336,7 @@ PAGE = r"""<!doctype html>
     margin-top: 4px;
   }
 
-  /* Which traces are at the characterised width, and how they scale. */
+  /* Which traces are at the characterized width, and how they scale. */
   .chart .cnote {
     text-align: center;
     font-size: 13px;
@@ -648,7 +648,7 @@ PAGE = r"""<!doctype html>
           <li><b>VDS</b> and <b>VSB</b> are always needed. Three more facts fix the gate, the length and the width: gm/ID, L and ID, say; or gm/ID, L and C<sub>gg</sub> to size by capacitance; or ID, W and VGS, and L is solved.</li>
           <li><b>Gate</b>: gm/ID, V*, VGS, or any quantity that does not depend on width (gm_gds, ft, id_w, ...). <b>Length</b>: L, or a second such quantity, and L is solved: gm/ID with gm_gds finds the length for an intrinsic gain.</li>
           <li><b>Width</b>: any one quantity that scales with it: ID, W, gm, gds, cgg, ro, ... A second one counts as their ratio, which has no width in it: ID with W fixes the current density, gm with ID is gm/ID.</li>
-          <li>Leave the width out and the currents, conductances and capacitances are those of the characterised device; the result says so.</li>
+          <li>Leave the width out and the currents, conductances and capacitances are those of the characterized device; the result says so.</li>
           <li>A comma list in one row gives one column per value. Device <b>both</b> puts the NFET and the PFET side by side with an N/P column; at the same gm/ID and ID their g<sub>m</sub> is the same and the columns show what differs.</li>
           <li><b>Also report</b> evaluates expressions at the result, separated by commas: <b>gm/cgd_tot</b>, <b>2*ID/gm</b>. Rows tagged <i>given</i> and <i>solved</i> show what was typed and what was found.</li>
           <li>cgd, cgs and the rest of the intrinsic matrix are the charge-model terms; cgd is about zero in saturation. The <b>_tot</b> quantities add the overlap or junction part and are the physical capacitances.</li>
@@ -698,7 +698,7 @@ PAGE = r"""<!doctype html>
           <li>Suffixes as in SPICE: <b>10u</b>, <b>817m</b>, <b>1.5Meg</b>. A comma list on L draws one curve per length.</li>
           <li>Press <b>Plot</b> beside a quantity to add it to the current chart; several on one chart are overlaid, sharing an axis when they share a unit and taking the right-hand axis otherwise. <b>+</b> adds a chart stacked beneath; <b>Columns</b> lays them out side by side.</li>
           <li><b>Y-Expr</b> plots an expression in the quantities: <b>gm/cgd</b>, <b>VGS - vth</b>, <b>2*ID/gm</b>; sqrt, log10, log, exp and abs are available.</li>
-          <li>When no ID or W row sets the width, currents, conductances, capacitances and charges are drawn for the characterised width, and a line under the chart names which traces those are and how each scales with W, so they can be rescaled by hand. Ratios, voltages and per-width densities need no such line.</li>
+          <li>When no ID or W row sets the width, currents, conductances, capacitances and charges are drawn for the characterized width, and a line under the chart names which traces those are and how each scales with W, so they can be rescaled by hand. Ratios, voltages and per-width densities need no such line.</li>
           <li>If no row holds a range, <b>Draw</b> reports the values at that point instead, as <b>Operating point</b> does.</li>
           <li>On the figure: hover to read values, drag to zoom, double-click to reset; type an x or y value in the readout to read the curves there.</li>
         </ul></details>
@@ -728,7 +728,7 @@ PAGE = r"""<!doctype html>
         <h2>Matching</h2>
         <details class="help"><summary>How to use this tab</summary><ul>
           <li>Describe the device as on <b>Operating point</b>, without L: VDS, VSB, the gate (gm/ID, V*, VGS, ...) and the size (ID, W, gm, ...).</li>
-          <li>Every characterised length is tried, with the gate and the width solved at each as the rows say, and the shortest one whose σ(I<sub>D</sub>)/I<sub>D</sub> meets the <b>mismatch budget</b> is chosen. The whole trade is tabulated beneath.</li>
+          <li>Every characterized length is tried, with the gate and the width solved at each as the rows say, and the shortest one whose σ(I<sub>D</sub>)/I<sub>D</sub> meets the <b>mismatch budget</b> is chosen. The whole trade is tabulated beneath.</li>
           <li>Held at a current and a gm/ID, the width follows the length, so the gate area and with it the mismatch depend on L alone.</li>
           <li>The figure is for a single device; a matched pair is √2 worse.</li>
         </ul></details>
@@ -1384,9 +1384,9 @@ function selectChart(index) {
 }
 
 function addChart() {
-  // A new chart starts as a copy of this one -- ADT's "Import" --
-  // with no traces, so the operating point carries over and only the
-  // quantities need choosing.
+  // A new chart starts as a copy of this one with no traces, so the
+  // operating point carries over and only the quantities need
+  // choosing.
   syncChart();
 
   const twin = JSON.parse(JSON.stringify(chart()));
@@ -1873,7 +1873,7 @@ function makeChart(host, panel) {
     const xShown = lead.s.x[lead.i];
     const cx = geom.sx(xShown);
 
-    // Series sampled on a coarser grid -- the characterised lengths
+    // Series sampled on a coarser grid -- the characterized lengths
     // under a continuous sweep -- only report where they have a point,
     // so one x heading never stands over values taken at another x.
     const near = hits.filter(h => Math.abs(geom.sx(h.s.x[h.i]) - cx) <= 3.5);
@@ -1894,7 +1894,7 @@ function makeChart(host, panel) {
 
     const rows = near.map(h => {
       const name = h.s.label ||
-        (h.s.kind === "points" ? "characterised" : (panel.ylabel || "value"));
+        (h.s.kind === "points" ? "characterized" : (panel.ylabel || "value"));
 
       return `<u style="color:${h.s.color}">&#9632;</u> ${name}: ` +
              `${readout(h.s.y[h.i])}`;

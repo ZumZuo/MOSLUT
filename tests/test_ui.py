@@ -357,8 +357,8 @@ def test_plot_reads_spice_suffixes_and_refuses_a_bare_length(api):
 
 def test_plot_charts_carry_their_own_operating_point(api):
     """
-    One chart sweeps V* while another sweeps the gate voltage -- the
-    ADT layout, where Plot 2D reads VSTAR and the rest read VGS.
+    One chart sweeps V* while another sweeps the gate voltage, each
+    from its own rows.
     """
 
     lut = api.session.lut("nfet")
@@ -463,7 +463,7 @@ def test_plot_sweeps_a_current_at_a_held_width(api):
 
 def test_plot_reports_the_characterized_device_as_ID(api):
     """
-    "As characterised" is a device -- the one the deck simulated -- so
+    "As characterized" is a device -- the one the deck simulated -- so
     ID and W are its current and width whenever nothing else is sized,
     and "id" is not offered a second time beside them.
     """
@@ -1009,7 +1009,7 @@ def test_classify_orders_groups_and_keeps_everything():
     assert titles.index("Gain") < titles.index("Frequency")
     assert titles.index("Frequency") < titles.index("Bias")
 
-    # Nothing is lost: the unrecognised key lands in a folded catch-all.
+    # Nothing is lost: the unrecognized key lands in a folded catch-all.
     assert ("Other", ["not_a_real_key"], True) in groups
 
     placed = [key for _, members, _ in groups for key in members]
@@ -1168,7 +1168,7 @@ def test_block_prose_reaches_the_page_typeset(api):
 
 
 # ----------------------------------------------------------------------
-# The characterised-width note
+# The characterized-width note
 # ----------------------------------------------------------------------
 
 
@@ -1210,7 +1210,7 @@ def test_unsized_chart_names_the_width_dependent_traces(api):
 
     (panel,) = result["chart"]["panels"]
 
-    # gm is at the characterised width and scales with it; V* has no
+    # gm is at the characterized width and scales with it; V* has no
     # width in it and is not mentioned.
     assert "g<sub>m</sub>" in panel["note"]
     assert "∝ W" in panel["note"]
@@ -1390,11 +1390,11 @@ def test_calculator_without_a_size_says_so(api):
 
     result = api.calculate({"rows": _known(lut)})
 
-    assert any("characterised W" in note for note in result["notes"])
+    assert any("characterized W" in note for note in result["notes"])
 
     by_section = {sec["title"]: sec for sec in result["sections"]}
 
-    assert "characterised W" in by_section["Operating point"]["note"]
+    assert "characterized W" in by_section["Operating point"]["note"]
     assert by_section["Design ratios"]["note"] == "independent of width"
     assert by_section["Geometry"]["note"] is None
 

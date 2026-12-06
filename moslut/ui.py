@@ -1315,7 +1315,7 @@ def _width_note(devices, names):
 
     note = (
         f"W was not given, so {', '.join(shown(n) for n in affected)} "
-        f"{'is' if len(affected) == 1 else 'are'} for the characterised "
+        f"{'is' if len(affected) == 1 else 'are'} for the characterized "
         f"{at}"
     )
 
@@ -1545,7 +1545,7 @@ def _quantity_ranges(lut):
         cached = name in lut._derived_cache
         values = np.asarray(lut.get(name), dtype=float)[valid]
 
-        # get() memoises every derived array; the full set is hundreds
+        # get() memoizes every derived array; the full set is hundreds
         # of megabytes, and a one-off range does not justify keeping it.
         if not cached:
             lut._derived_cache.pop(name, None)
@@ -2439,7 +2439,7 @@ def _calculation_report(cases, expressions=()):
         return entry
 
     width = f"{cases[0]['lut'].W * 1e6:.3g} \u00b5m"
-    at_char = f"at the characterised W = {width}"
+    at_char = f"at the characterized W = {width}"
 
     sections = []
     shown = set(_CALC_HIDDEN)
@@ -2519,7 +2519,7 @@ def _calculation_report(cases, expressions=()):
         notes.append(
             f"No size was given (ID, W, gm, Cgg, ...), so currents, "
             f"conductances, capacitances and charges are for the "
-            f"characterised W = {width}; each scales with W, and "
+            f"characterized W = {width}; each scales with W, and "
             f"r<sub>o</sub> with 1/W. Ratios, densities, voltages and "
             f"f<sub>T</sub> do not depend on it."
         )
@@ -2746,7 +2746,7 @@ class Api:
 
         if not table:
             raise ValueError(
-                "These rows could not be solved at any characterised "
+                "These rows could not be solved at any characterized "
                 "length."
             )
 
@@ -2810,7 +2810,7 @@ class Api:
             "W and the gate follow from the rows at each length. "
             if width_given
             else
-            f"No size was given, so W is the characterised "
+            f"No size was given, so W is the characterized "
             f"{lut.W * 1e6:.3g} \u00b5m at every length. "
         )
 
@@ -3003,7 +3003,7 @@ class Api:
             )
 
         else:
-            # No markers at the characterised lengths: with 74 of them
+            # No markers at the characterized lengths: with 74 of them
             # the dots bury the curve they were meant to annotate.
             fig, _ = plotting.plot_panels(
                 specs[0]["devices"],
