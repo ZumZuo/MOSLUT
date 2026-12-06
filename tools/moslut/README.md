@@ -104,15 +104,13 @@ Regenerating the databases requires ngspice and the GF180MCU PDK.
 moslut-ui
 ```
 
-serves a local page at `http://127.0.0.1:8765/` with seven panels:
+serves a local page at `http://127.0.0.1:8765/` with five panels:
 
 | panel | function |
 |---|---|
-| Operating point | every quantity at a bias, specified by g<sub>m</sub>/I<sub>D</sub> or by V<sub>GS</sub> |
-| Size a device | current and inversion level → width, transconductance, output resistance, capacitances |
+| Operating point | a calculator: give whatever is known (bias, g<sub>m</sub>/I<sub>D</sub>, V*, I<sub>D</sub>, W, C<sub>gg</sub>, g<sub>m</sub>/g<sub>ds</sub>, ...) and the gate, length and width are solved; NFET and PFET side by side |
 | Circuit blocks | mirrors, common-source stages, followers, cascodes, two OTA topologies |
-| Plots | the standard g<sub>m</sub>/I<sub>D</sub> plot set and design-space maps |
-| NFET / PFET | comparison at matched bias |
+| Plots | any quantity against any other, overlaid or stacked charts |
 | Matching | shortest channel length meeting a mismatch budget |
 | Corners | worst-case envelope across process corners |
 

@@ -239,6 +239,17 @@ PAGE = r"""<!doctype html>
   td.val { color: var(--ink); }
   td.num { text-align: right; }
 
+  table.calc th {
+    text-align: left;
+    font-weight: normal;
+    font-size: 13px;
+    color: var(--muted);
+    padding-bottom: 4px;
+  }
+
+  td.key .at.given  { color: var(--green); opacity: 1; }
+  td.key .at.solved { color: var(--green-deep); font-style: normal; opacity: 1; }
+
   .grid2 {
     display: grid;
     grid-template-columns: 1fr 1fr;
@@ -633,35 +644,22 @@ PAGE = r"""<!doctype html>
       <div class="panel">
         <h2>Operating point</h2>
         <details class="help"><summary>How to use this tab</summary><ul>
-          <li>Reads one bias point of the device the deck simulated, at its characterised width.</li>
-          <li><b>Specify by</b> gm/ID gives the inversion level and the gate voltage is solved; by vgs reads the table at the gate voltage typed, and the gm/ID field is ignored.</li>
-          <li><b>Restrict to valid region</b> keeps the solve inside the part of the table flagged valid (saturation, and enough current).</li>
-          <li>Ratios and per-width densities do not depend on W. The absolute values do, and are those of the characterised device; use <b>Size a device</b> for a real width.</li>
+          <li>Each row names something known about the device and holds its value; everything else is worked out. Suffixes as in SPICE: <b>10u</b>, <b>817m</b>, <b>1.5Meg</b>. An empty row is unused.</li>
+          <li><b>VDS</b> and <b>VSB</b> are always needed. Three more facts fix the gate, the length and the width: gm/ID, L and ID, say; or gm/ID, L and C<sub>gg</sub> to size by capacitance; or ID, W and VGS, and L is solved.</li>
+          <li><b>Gate</b>: gm/ID, V*, VGS, or any quantity that does not depend on width (gm_gds, ft, id_w, ...). <b>Length</b>: L, or a second such quantity, and L is solved: gm/ID with gm_gds finds the length for an intrinsic gain.</li>
+          <li><b>Width</b>: any one quantity that scales with it: ID, W, gm, gds, cgg, ro, ... A second one counts as their ratio, which has no width in it: ID with W fixes the current density, gm with ID is gm/ID.</li>
+          <li>Leave the width out and the currents, conductances and capacitances are those of the characterised device; the result says so.</li>
+          <li>A comma list in one row gives one column per value. Device <b>both</b> puts the NFET and the PFET side by side with an N/P column; at the same gm/ID and ID their g<sub>m</sub> is the same and the columns show what differs.</li>
+          <li><b>Also report</b> evaluates expressions at the result, separated by commas: <b>gm/cgd_tot</b>, <b>2*ID/gm</b>. Rows tagged <i>given</i> and <i>solved</i> show what was typed and what was found.</li>
+          <li>cgd, cgs and the rest of the intrinsic matrix are the charge-model terms; cgd is about zero in saturation. The <b>_tot</b> quantities add the overlap or junction part and are the physical capacitances.</li>
+          <li>When a target is met at two gate voltages or two lengths, the lower gate or the shorter length is used and a note lists the others; pin VGS or L to choose.</li>
         </ul></details>
         <div id="op-form"></div>
-        <button class="run" onclick="runOp()">Look up</button>
+        <button class="run" onclick="runOp()">Calculate</button>
       </div>
       <div class="panel">
         <h2>Result</h2>
-        <div id="op-out"><p class="muted">Choose a bias and look it up.</p></div>
-      </div>
-    </div>
-  </section>
-
-  <section id="tab-size">
-    <div class="layout">
-      <div class="panel">
-        <h2>Size a device</h2>
-        <details class="help"><summary>How to use this tab</summary><ul>
-          <li>Give the current, the inversion level and the bias; the width follows from the current density the table shows there.</li>
-          <li>Every absolute value in the result is scaled to that width, and the factor against the characterised device is stated.</li>
-        </ul></details>
-        <div id="size-form"></div>
-        <button class="run" onclick="runSize()">Size it</button>
-      </div>
-      <div class="panel">
-        <h2>Device</h2>
-        <div id="size-out"><p class="muted">Give a current and an inversion level.</p></div>
+        <div id="op-out"><p class="muted">Fill in what is known, then Calculate.</p></div>
       </div>
     </div>
   </section>
@@ -674,6 +672,7 @@ PAGE = r"""<!doctype html>
           <li>Pick a topology and fill in its numbers; each device is sized from the gm/ID and current it is given.</li>
           <li>The analysis lists gain, bandwidth, noise and headroom, then each device's operating point under <b>Devices</b>; assumptions and warnings follow at the end.</li>
           <li>Currents in µA, lengths in µm, capacitances in fF unless a field says otherwise.</li>
+          <li>Each <b>inversion</b> field takes gm/ID in 1/V or, with its chooser set to <b>V*</b>, V* = 2/(gm/ID) as a voltage: <b>150m</b>.</li>
         </ul></details>
         <label><span class="name">Topology</span>
           <select id="block-pick" onchange="renderBlockForm()"></select>
@@ -700,6 +699,7 @@ PAGE = r"""<!doctype html>
           <li>Press <b>Plot</b> beside a quantity to add it to the current chart; several on one chart are overlaid, sharing an axis when they share a unit and taking the right-hand axis otherwise. <b>+</b> adds a chart stacked beneath; <b>Columns</b> lays them out side by side.</li>
           <li><b>Y-Expr</b> plots an expression in the quantities: <b>gm/cgd</b>, <b>VGS - vth</b>, <b>2*ID/gm</b>; sqrt, log10, log, exp and abs are available.</li>
           <li>When no ID or W row sets the width, currents, conductances, capacitances and charges are drawn for the characterised width, and a line under the chart names which traces those are and how each scales with W, so they can be rescaled by hand. Ratios, voltages and per-width densities need no such line.</li>
+          <li>If no row holds a range, <b>Draw</b> reports the values at that point instead, as <b>Operating point</b> does.</li>
           <li>On the figure: hover to read values, drag to zoom, double-click to reset; type an x or y value in the readout to read the curves there.</li>
         </ul></details>
         <div class="chart-tabs" id="chart-tabs"></div>
@@ -722,31 +722,14 @@ PAGE = r"""<!doctype html>
     </div>
   </section>
 
-  <section id="tab-compare">
-    <div class="layout">
-      <div class="panel">
-        <h2>NFET against PFET</h2>
-        <details class="help"><summary>How to use this tab</summary><ul>
-          <li>Puts both devices at the same gm/ID, length and drain voltage.</li>
-          <li><b>Matched current</b> sizes each for that current, so gm is the same for both by construction; what differs is width, capacitance, speed and intrinsic gain, and the ratio column says by how much.</li>
-        </ul></details>
-        <div id="cmp-form"></div>
-        <button class="run" onclick="runCompare()">Compare</button>
-      </div>
-      <div class="panel">
-        <h2>Comparison</h2>
-        <div id="cmp-out"><p class="muted">Pick a bias point.</p></div>
-      </div>
-    </div>
-  </section>
-
   <section id="tab-match">
     <div class="layout">
       <div class="panel">
         <h2>Matching</h2>
         <details class="help"><summary>How to use this tab</summary><ul>
-          <li>For the current and gm/ID given, the length is swept and the shortest one whose σ(I<sub>D</sub>)/I<sub>D</sub> meets the <b>mismatch budget</b> is chosen.</li>
-          <li>The width follows from the current at each length, so the gate area, and with it the mismatch, depends on L alone.</li>
+          <li>Describe the device as on <b>Operating point</b>, without L: VDS, VSB, the gate (gm/ID, V*, VGS, ...) and the size (ID, W, gm, ...).</li>
+          <li>Every characterised length is tried, with the gate and the width solved at each as the rows say, and the shortest one whose σ(I<sub>D</sub>)/I<sub>D</sub> meets the <b>mismatch budget</b> is chosen. The whole trade is tabulated beneath.</li>
+          <li>Held at a current and a gm/ID, the width follows the length, so the gate area and with it the mismatch depend on L alone.</li>
           <li>The figure is for a single device; a matched pair is √2 worse.</li>
         </ul></details>
         <div id="match-form"></div>
@@ -788,10 +771,8 @@ let STATE = null;
 
 const TABS = [
   ["op", "Operating point"],
-  ["size", "Size a device"],
   ["block", "Circuit blocks"],
   ["plot", "Plots"],
-  ["compare", "NFET / PFET"],
   ["match", "Matching"],
   ["corner", "Corners"],
 ];
@@ -886,7 +867,7 @@ function readForm(container) {
 function rows(list) {
   if (!list || !list.length) return '<p class="muted">nothing to show</p>';
   return `<table>${list.map(r => {
-    const at = r.at ? `<span class="at"> ${r.at}</span>` : "";
+    const at = r.at ? ` <span class="at">${r.at}</span>` : "";
     return `<tr><td class="key">${r.label || r.key}${at}</td>
             <td class="val">${r.value}</td></tr>`;
   }).join("")}</table>`;
@@ -954,38 +935,30 @@ function buildForms() {
   const d = deviceDefaults();
 
   el("op-form").innerHTML =
-    field({name: "device", label: "Device", type: "choice", options: ["nfet", "pfet"]}) +
-    field({name: "mode", label: "Specify by", type: "choice",
-           options: ["gm_id", "vgs"], default: "gm_id"}) +
-    field({name: "gm_id", label: "gm/ID", type: "number", unit: "1/V", default: 15}) +
-    field({name: "VGS", label: "Gate voltage", type: "number", unit: "V", default: 0.9}) +
-    field({name: "L", label: "Length", type: "number", unit: "um", default: d.L}) +
-    field({name: "VDS", label: "Drain voltage", type: "number", unit: "V", default: d.VDS}) +
-    field({name: "VSB", label: "Body bias", type: "number", unit: "V", default: 0}) +
+    field({name: "device", label: "Device", type: "choice",
+           options: ["nfet", "pfet", "both"]}) +
+    `<h3 class="charts">What is known</h3>
+     <div id="op-rows">` + factRows([
+      {var: "gm/ID", value: "15"},
+      {var: "L", value: "1u"},
+      {var: "VDS", value: String(d.VDS)},
+      {var: "VSB", value: "0"},
+      {var: "ID", value: "100u"},
+    ]) + `</div>` +
+    field({name: "expressions", label: "Also report", type: "text",
+           placeholder: "gm/cgd_tot, 2*ID/gm"}) +
     field({name: "use_valid", label: "Restrict to valid region", type: "choice",
            options: ["no", "yes"]}) + cornerField();
 
-  el("size-form").innerHTML =
-    field({name: "device", label: "Device", type: "choice", options: ["nfet", "pfet"]}) +
-    field({name: "ID", label: "Drain current", type: "number", unit: "uA", default: 100}) +
-    field({name: "gm_id", label: "gm/ID", type: "number", unit: "1/V", default: 15}) +
-    field({name: "L", label: "Length", type: "number", unit: "um", default: d.L}) +
-    field({name: "VDS", label: "Drain voltage", type: "number", unit: "V", default: d.VDS}) +
-    field({name: "VSB", label: "Body bias", type: "number", unit: "V", default: 0}) +
-    cornerField();
-
-  el("cmp-form").innerHTML =
-    field({name: "gm_id", label: "gm/ID", type: "number", unit: "1/V", default: 10}) +
-    field({name: "L", label: "Length", type: "number", unit: "um", default: d.L}) +
-    field({name: "VDS", label: "Drain voltage", type: "number", unit: "V", default: d.VDS}) +
-    field({name: "ID", label: "Matched current", type: "number", unit: "uA", default: 50}) +
-    cornerField();
-
   el("match-form").innerHTML =
     field({name: "device", label: "Device", type: "choice", options: ["nfet", "pfet"]}) +
-    field({name: "ID", label: "Drain current", type: "number", unit: "uA", default: 20}) +
-    field({name: "gm_id", label: "gm/ID", type: "number", unit: "1/V", default: 10}) +
-    field({name: "VDS", label: "Drain voltage", type: "number", unit: "V", default: d.VDS}) +
+    `<h3 class="charts">The device, less its length</h3>
+     <div id="match-rows">` + factRows([
+      {var: "gm/ID", value: "10"},
+      {var: "ID", value: "20u"},
+      {var: "VDS", value: String(d.VDS)},
+      {var: "VSB", value: "0"},
+    ]) + `</div>` +
     field({name: "target", label: "Mismatch budget", type: "number", unit: "%", default: 2}) +
     cornerField();
 
@@ -1019,28 +992,89 @@ function renderCornerForm() {
 
 /* ---------------------------------------------------------------- */
 
+// ----------------------------------------------------------------------
+// Rows of facts
+//
+// The calculator and the matching tab take the same rows as a chart:
+// each names something known and holds its value.
+// ----------------------------------------------------------------------
+
+function factOptions(current) {
+  const slots = STATE.slot_variables && STATE.slot_variables.length
+    ? STATE.slot_variables
+    : ["gm/ID", "V*", "VGS", "ID", "W", "L", "VDS", "VSB"];
+  const others = STATE.devices.nfet.quantities.filter(
+    q => !slots.includes(q) && q !== "W_eff");
+  const option = v => `<option${v === current ? " selected" : ""}>${v}</option>`;
+
+  return `<optgroup label="bias and size">` + slots.map(option).join("") +
+    `</optgroup><optgroup label="any quantity">` +
+    others.map(option).join("") + `</optgroup>`;
+}
+
+function factRows(list) {
+  return list.map((row, i) =>
+    `<div class="oprow">
+      <select data-var="${i}">${factOptions(row.var)}</select>
+      <input type="text" data-val="${i}" value="${escapeHtml(row.value)}"
+        placeholder="value, or a comma list">
+    </div>`).join("");
+}
+
+function readRows(container) {
+  const box = el(container);
+
+  return Array.from(box.querySelectorAll("[data-var]")).map(select => ({
+    var: select.value,
+    value: box.querySelector(`[data-val="${select.dataset.var}"]`).value,
+  }));
+}
+
+// A calculator result: one column per case, the rows tagged with
+// whether they were given or solved, and N/P for the two devices.
+function report(r) {
+  const multi = r.columns.length > 1 || r.columns[0];
+
+  const head = multi
+    ? `<tr><th></th>` + r.columns.map(c => `<th>${c}</th>`).join("") +
+      (r.ratio ? `<th>${r.ratio}</th>` : "") + `</tr>`
+    : "";
+
+  const table = list => `<table class="calc">${head}` + list.map(x => {
+    const at = x.at ? ` <span class="at ${x.at}">${x.at}</span>` : "";
+    return `<tr><td class="key">${x.label}${at}</td>` +
+      x.values.map(v => `<td class="val">${v}</td>`).join("") +
+      (r.ratio ? `<td class="num">${x.ratio}</td>` : "") + `</tr>`;
+  }).join("") + `</table>`;
+
+  const notes = (r.notes || []).map(n => `<div class="note">${n}</div>`).join("");
+
+  return notes + r.sections.map(sec => {
+    const note = sec.note ? `<p class="secnote">${sec.note}</p>` : "";
+
+    if (sec.collapsed) {
+      return `<details class="fold"><summary>${sec.title}
+        <span class="count">${sec.rows.length}</span></summary>` +
+        note + table(sec.rows) + `</details>`;
+    }
+
+    return `<h3>${sec.title}</h3>` + note + table(sec.rows);
+  }).join("");
+}
+
 async function runOp() {
   busy("op-out");
   try {
     const v = readForm("op-form");
-    v.use_valid = v.use_valid === "yes";
-    const r = await api("operating_point", v);
-    el("op-out").innerHTML =
-      `<p class="muted">${r.device}: gm/ID reachable here is
-       ${r.gmid_range[0].toFixed(3)} to ${r.gmid_range[1].toFixed(3)} 1/V</p>` +
-      (r.note ? `<div class="note">${r.note}</div>` : "") +
-      sections(r.sections);
+    const r = await api("calculate", {
+      device: v.device,
+      corner: v.corner,
+      use_valid: v.use_valid === "yes",
+      expressions: v.expressions,
+      rows: readRows("op-rows"),
+    });
+    el("op-out").innerHTML = report(r);
   } catch (e) { fail("op-out", e); }
-}
-
-async function runSize() {
-  busy("size-out");
-  try {
-    const r = await api("size", readForm("size-form"));
-    el("size-out").innerHTML =
-      (r.note ? `<div class="note">${r.note}</div>` : "") +
-      sections(r.sections);
-  } catch (e) { fail("size-out", e); }
 }
 
 async function runBlock() {
@@ -2108,41 +2142,30 @@ async function runPlot() {
     };
 
     const r = await api("plot", payload);
+
+    // No row held a range: the answer is a set of values, not a chart.
+    if (r.values) {
+      el("plot-out").innerHTML =
+        `<p class="muted">No row holds a range, so these are the values
+         at that point.</p>` +
+        r.values.map((one, i) =>
+          (r.values.length > 1 ? `<h3>Chart ${i + 1}</h3>` : "") +
+          report(one)).join("");
+      return;
+    }
+
     renderFigure("plot-out", r, figure.columns);
   } catch (e) { fail("plot-out", e); }
-}
-
-async function runCompare() {
-  busy("cmp-out");
-  try {
-    const r = await api("compare", readForm("cmp-form"));
-    const table = list =>
-      `<table><tr><th>quantity</th><th>NFET</th><th>PFET</th><th>N/P</th></tr>` +
-      list.map(x =>
-        `<tr><td class="key">${x.label || x.key}</td><td>${x.nfet}</td>
-         <td>${x.pfet}</td><td class="num">${x.ratio}</td></tr>`).join("") +
-      `</table>`;
-
-    el("cmp-out").innerHTML =
-      "<h3>Matched sizing</h3>" + rows(r.summary) +
-      r.groups.map(sec => {
-        if (sec.collapsed) {
-          return `<details class="fold"><summary>${sec.title}
-            <span class="count">${sec.rows.length}</span></summary>` +
-            table(sec.rows) + `</details>`;
-        }
-        return `<h3>${sec.title}</h3>` + table(sec.rows);
-      }).join("");
-  } catch (e) { fail("cmp-out", e); }
 }
 
 async function runMatch() {
   busy("match-out");
   try {
-    const r = await api("matching", readForm("match-form"));
+    const r = await api("matching",
+      {...readForm("match-form"), rows: readRows("match-rows")});
     const head = r.columns.map(c =>
       `<th>${c.label}${c.unit ? ` <span class="unit">[${c.unit}]</span>` : ""}` +
-      `${c.note ? `<span class="at"> ${c.note}</span>` : ""}</th>`).join("");
+      `${c.note ? ` <span class="at">${c.note}</span>` : ""}</th>`).join("");
 
     el("match-out").innerHTML =
       "<h3>Shortest length that meets the budget</h3>" + rows(r.headline) +

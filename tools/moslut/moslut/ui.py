@@ -36,15 +36,14 @@ import re
 import numpy as np
 
 from . import blocks as blocks_module
-from . import compare as compare_module
+from . import calculator
 from . import plotting
 from .corners import CornerSet, worst_case
 from .design import (
+    _CAPACITANCE_PARTNER,
     DesignKit,
-    cap,
-    choose_length_for_matching,
     diode_bias,
-    scale_to_width,
+    sigma_id_rel,
 )
 from .lut import MOSLUT
 from .ui_page import PAGE
@@ -69,6 +68,28 @@ def _number(name, label, default, unit=None, step=None, hint=None):
     }
 
 
+def _inversion(name, label, default):
+    """
+    A gm/ID field that takes V* instead, if chosen.
+
+    V* = 2/(gm/ID) is the same inversion level read as a voltage, and
+    is how many designers think of it; the form converts it back.
+    """
+
+    return {
+        "name": name,
+        "label": label,
+        "type": "slot",
+        "chooser": f"{name}_by",
+        "choices": ["gm/ID", "V*"],
+        "chosen": "gm/ID",
+        "default": default,
+        "unit": None,
+        "hint": None,
+        "placeholder": "gm/ID in 1/V, or V* as 150m",
+    }
+
+
 def _choice(name, label, options, default=None):
     return {
         "name": name,
@@ -85,7 +106,7 @@ BLOCK_FORMS = {
     "current_mirror": [
         DEVICE_FIELD,
         _number("ID_in", "Input current", 20.0, "uA"),
-        _number("gm_id", "gm/ID", 10.0, "1/V"),
+        _inversion("gm_id", "Inversion", 10.0),
         _number("L", "Length", 1.0, "um"),
         _number("ratio", "Mirror ratio", 2.0),
         _number("VDS_out", "Output VDS", 1.2, "V",
@@ -95,25 +116,25 @@ BLOCK_FORMS = {
     "diode_load": [
         _choice("device", "Device", ["pfet", "nfet"]),
         _number("ID", "Current", 50.0, "uA"),
-        _number("gm_id", "gm/ID", 10.0, "1/V"),
+        _inversion("gm_id", "Inversion", 10.0),
         _number("L", "Length", 1.0, "um"),
     ],
     "common_source": [
         DEVICE_FIELD,
         _choice("load", "Load", ["current_source", "resistive", "diode"]),
         _number("ID", "Current", 50.0, "uA"),
-        _number("gm_id", "gm/ID", 12.0, "1/V"),
+        _inversion("gm_id", "Inversion", 12.0),
         _number("L", "Length", 1.0, "um"),
         _number("CL", "Load capacitance", 1.0, "pF"),
         _number("V_out_dc", "Output DC", 1.65, "V"),
-        _number("gm_id_load", "Load gm/ID", 10.0, "1/V"),
+        _inversion("gm_id_load", "Load inversion", 10.0),
         _number("L_load", "Load length", 2.0, "um"),
         _number("VSB", "Body bias", 0.0, "V"),
     ],
     "source_follower": [
         DEVICE_FIELD,
         _number("ID", "Current", 50.0, "uA"),
-        _number("gm_id", "gm/ID", 12.0, "1/V"),
+        _inversion("gm_id", "Inversion", 12.0),
         _number("L", "Length", 1.0, "um"),
         _number("VDS", "VDS", 1.5, "V"),
         _number("CL", "Load capacitance", 1.0, "pF"),
@@ -123,16 +144,16 @@ BLOCK_FORMS = {
     "differential_pair": [
         DEVICE_FIELD,
         _number("ID_tail", "Tail current", 40.0, "uA"),
-        _number("gm_id", "gm/ID", 15.0, "1/V"),
+        _inversion("gm_id", "Inversion", 15.0),
         _number("L", "Length", 1.0, "um"),
         _number("VDS", "VDS", 1.2, "V"),
     ],
     "cascode_stage": [
         DEVICE_FIELD,
         _number("ID", "Current", 20.0, "uA"),
-        _number("gm_id_in", "Input gm/ID", 12.0, "1/V"),
+        _inversion("gm_id_in", "Input inversion", 12.0),
         _number("L_in", "Input length", 1.0, "um"),
-        _number("gm_id_cas", "Cascode gm/ID", 12.0, "1/V"),
+        _inversion("gm_id_cas", "Cascode inversion", 12.0),
         _number("L_cas", "Cascode length", 1.0, "um"),
         _number("VDS_in", "Input VDS", 0.4, "V"),
         _number("VDS_cas", "Cascode VDS", 1.0, "V"),
@@ -141,11 +162,11 @@ BLOCK_FORMS = {
         _choice("input_device", "Input pair", ["nfet", "pfet"]),
         _number("ID_tail", "Tail current", 20.0, "uA"),
         _number("CL", "Load capacitance", 2.0, "pF"),
-        _number("gm_id_in", "Input gm/ID", 15.0, "1/V"),
+        _inversion("gm_id_in", "Input inversion", 15.0),
         _number("L_in", "Input length", 1.0, "um"),
-        _number("gm_id_load", "Load gm/ID", 10.0, "1/V"),
+        _inversion("gm_id_load", "Load inversion", 10.0),
         _number("L_load", "Load length", 1.0, "um"),
-        _number("gm_id_tail", "Tail gm/ID", 10.0, "1/V"),
+        _inversion("gm_id_tail", "Tail inversion", 10.0),
         _number("L_tail", "Tail length", 2.0, "um"),
         _number("V_tail", "Tail node", 0.30, "V"),
     ],
@@ -153,15 +174,15 @@ BLOCK_FORMS = {
         _choice("input_device", "Input pair", ["nfet", "pfet"]),
         _number("ID_tail", "Tail current", 20.0, "uA"),
         _number("CL", "Load capacitance", 2.0, "pF"),
-        _number("gm_id_in", "Input gm/ID", 15.0, "1/V"),
+        _inversion("gm_id_in", "Input inversion", 15.0),
         _number("L_in", "Input length", 1.0, "um"),
-        _number("gm_id_cas", "Cascode gm/ID", 12.0, "1/V"),
+        _inversion("gm_id_cas", "Cascode inversion", 12.0),
         _number("L_cas", "Cascode length", 1.0, "um"),
-        _number("gm_id_load", "Load gm/ID", 10.0, "1/V"),
+        _inversion("gm_id_load", "Load inversion", 10.0),
         _number("L_load", "Load length", 1.0, "um"),
-        _number("gm_id_load_cas", "Load cascode gm/ID", 10.0, "1/V"),
+        _inversion("gm_id_load_cas", "Load cascode inversion", 10.0),
         _number("L_load_cas", "Load cascode length", 1.0, "um"),
-        _number("gm_id_tail", "Tail gm/ID", 10.0, "1/V"),
+        _inversion("gm_id_tail", "Tail inversion", 10.0),
         _number("L_tail", "Tail length", 2.0, "um"),
         _number("V_tail", "Tail node", 0.30, "V"),
     ],
@@ -561,7 +582,7 @@ def _build_labels():
         "gain_ratio": f"{_sub('g', 'm')}/{_sub('g', 'ds')} ratio",
         "ft_ratio": f"{_sub('f', 'T')} ratio",
         "cgg_ratio": f"{_sub('C', 'gg')} ratio",
-        "cgg_tot": _sub("C", "gg"),
+        "cgg_tot": _sub("C", "gg,total"),
         "qinv": _sub("Q", "inv"),
         "gm_mismatch_rel": "Solver residual",
     }
@@ -630,6 +651,7 @@ _SI_UNITS = {
     "cbg": "F", "cbd": "F", "cbs": "F", "cbb": "F",
     "cgdo": "F", "cgso": "F", "capbd": "F", "capbs": "F",
     "cgd_tot": "F", "cgs_tot": "F", "cdb_tot": "F", "csb_tot": "F",
+    "cgg_tot": "F",
     "GBW": "Hz", "f_3db": "Hz", "f_p_mirror": "Hz", "f_p2": "Hz",
     "ft": "Hz", "ft_est": "Hz", "ft_in": "Hz",
     "power": "W", "area": "m2", "SR": "V/s",
@@ -948,37 +970,6 @@ def _present(mapping, keys):
     return [key for key in keys if key in mapping]
 
 
-def at_width(sized, quantity):
-    """
-    A size() entry expressed at the sized width.
-
-    The four quantities size() already rescaled are returned as they
-    are; everything else is inherited at the characterization width
-    and is scaled here.
-    """
-
-    if quantity in MOSLUT.SCALED_BY_SIZE:
-        return sized[quantity]
-
-    return scale_to_width(sized, quantity)
-
-
-def physical_capacitance(sized, terminal):
-    """
-    Terminal capacitance at the sized width, overlap included.
-
-    Prefers the database's own total when it has one, so the value is
-    the physical capacitance rather than the intrinsic half.
-    """
-
-    total = f"{terminal}_tot"
-
-    if total in sized:
-        return scale_to_width(sized, total)
-
-    return cap(sized, terminal)
-
-
 # ----------------------------------------------------------------------
 # Request handling
 # ----------------------------------------------------------------------
@@ -1006,6 +997,24 @@ def _to_si(fields, payload):
             else:
                 values[name] = raw
 
+            continue
+
+        if field["type"] == "slot":
+            number = (
+                float(raw) if isinstance(raw, (int, float))
+                else parse_eng(raw)
+            )
+
+            if payload.get(field["chooser"]) == "V*":
+                if not 0 < number < 3:
+                    raise ValueError(
+                        f"{field['label']}: V* = {number:g} V is not an "
+                        f"inversion level; did you mean {number:g}m?"
+                    )
+
+                number = 2.0 / number
+
+            values[name] = number
             continue
 
         number = float(raw)
@@ -1243,76 +1252,14 @@ def _figure_to_chart(fig):
 # are unaffected by construction and are left alone.
 # ----------------------------------------------------------------------
 
-# Conductances and currents. Capacitances and terminal charges are
-# recognised by name, so a database carrying more of them needs no
-# change here.
-_WIDTH_PROPORTIONAL = frozenset({"gm", "gds", "gmb", "id", "isub"})
-
-
-def _width_exponent(quantity):
-    """
-    The power of the width ratio a lookup quantity scales with.
-
-    Returns 1 for the extensive quantities, -1 for ro, and 0 for
-    everything that does not move with device width.
-    """
-
-    if quantity == "ro":
-        return -1
-
-    if quantity in _WIDTH_PROPORTIONAL:
-        return 1
-
-    # cgbo is CGBO * L_eff: proportional to length, not to width.
-    if quantity.endswith("_w") or quantity == "cgbo":
-        return 0
-
-    return 1 if quantity[:1] in ("c", "q") else 0
-
-
-def _width_power(name):
-    """_width_exponent for any spelling, with the sizing names included."""
-
-    lowered = str(name).lower()
-
-    if lowered in ("w", "w_eff"):
-        return 1
-
-    return _width_exponent(lowered)
+# The width classification lives with the calculator, which needs it
+# to separate the width from the bias.
+_width_exponent = calculator.width_exponent
+_width_power = calculator.width_power
 
 
 def _depends_on_width(quantity):
-    """
-    Whether a trace moves when the device is made wider.
-
-    A table quantity answers by its exponent. An expression is a matter
-    of algebra -- gm/cgd has no width in it although both halves do --
-    so it is probed instead: every name that scales with width is
-    doubled, and the expression either moves or does not. Each name
-    gets its own constant, so differences do not cancel by accident.
-    """
-
-    if quantity in SIZING_QUANTITIES:
-        return True
-
-    if not plotting.is_expression(quantity):
-        return _width_power(quantity) != 0
-
-    names = plotting.expression_names(quantity)
-
-    base = {name: 1.3 + 0.7 * index for index, name in enumerate(names)}
-    wider = {
-        name: value * 2.0 ** _width_power(name)
-        for name, value in base.items()
-    }
-
-    before = plotting.evaluate_expression(quantity, base)
-    after = plotting.evaluate_expression(quantity, wider)
-
-    if not (np.isfinite(before) and np.isfinite(after)):
-        return True
-
-    return not np.isclose(before, after, rtol=1e-9, atol=0.0)
+    return calculator.depends_on_width(quantity, SIZING_QUANTITIES)
 
 
 def _width_note(devices, names):
@@ -2213,6 +2160,398 @@ def _plan_chart(kit, slots, device):
     }
 
 
+# ----------------------------------------------------------------------
+# The calculator
+#
+# The Operating point tab takes the same rows as a chart, but every row
+# holds a number: whatever is known about the device -- a bias, gm/ID,
+# a current, a capacitance, an intrinsic gain -- and the rest is worked
+# out. A row holding a comma list gives one column per value.
+# ----------------------------------------------------------------------
+
+# The page's spelling of a row, as the result key it shows up under.
+_ROW_KEYS = {"gm/ID": "gm_id", "V*": "vstar"}
+
+# Rows whose values are voltages, lengths, widths or currents, and so
+# can be checked for a forgotten suffix and a wrong sign.
+_CHECKED_ROWS = frozenset({"L", "VDS", "VSB", "VGS", "ID", "W"})
+
+
+def _given_from_rows(rows, lut):
+    """
+    The facts a form states, and the one row that holds a list.
+
+    Returns (given, varied): given is a list of (name, value) in SI
+    units, varied is (name, [values]) or None.
+    """
+
+    known = (
+        set(SLOT_VARIABLES) | set(lut.available_quantities) | {"W_eff"}
+    )
+    lowered = {name.lower(): name for name in known}
+
+    given = []
+    varied = None
+    seen = set()
+
+    for row in rows or []:
+        variable = (row.get("var") or "").strip()
+        kind, value = parse_slot(row.get("value"))
+
+        if not variable or kind == "empty":
+            continue
+
+        if not plotting.is_expression(variable) and variable not in known:
+            if variable.lower() not in lowered:
+                raise ValueError(
+                    f"'{variable}' is not something a row can set."
+                )
+
+            variable = lowered[variable.lower()]
+
+        if variable in seen:
+            raise ValueError(f"{variable} is set on two rows.")
+
+        seen.add(variable)
+
+        if kind == "range":
+            raise ValueError(
+                f"{variable} holds a range. A range is a sweep, and "
+                f"sweeps are drawn on the Plots tab; here give one "
+                f"value, or a comma list for one column per value."
+            )
+
+        values = value if kind == "list" else [value]
+
+        if variable in _CHECKED_ROWS:
+            values = [_sane(variable, one) for one in values]
+
+        if kind == "list":
+            if varied is not None:
+                raise ValueError(
+                    f"{varied[0]} and {variable} both hold lists; only "
+                    f"one row can, and each of its values becomes a "
+                    f"column."
+                )
+
+            varied = (variable, values)
+        else:
+            given.append((variable, values[0]))
+
+    return given, varied
+
+
+def _row_key(variable):
+    return _ROW_KEYS.get(variable, variable)
+
+
+def _calculate_cases(kit, device, rows, *, use_valid=False):
+    """
+    One calculation per device and per value of the listed row.
+
+    Returns a list of cases, each {"heading", "lut", "result",
+    "given"}, in column order.
+    """
+
+    devices = _devices_for(kit, device or "nfet")
+    cases = []
+
+    for label, lut in devices:
+        given, varied = _given_from_rows(rows, lut)
+        values = varied[1] if varied else [None]
+
+        for value in values:
+            facts = list(given)
+            parts = [label] if len(devices) > 1 else []
+
+            if varied:
+                facts.append((varied[0], value))
+                key = _row_key(varied[0])
+                parts.append(
+                    f"{display_label(key)} = {format_value(key, value)}"
+                )
+
+            heading = ", ".join(parts)
+
+            try:
+                result = calculator.calculate(
+                    lut, facts, use_valid=use_valid
+                )
+
+            except calculator.ConstraintError:
+                raise
+
+            except ValueError as error:
+                if not heading:
+                    raise
+
+                raise ValueError(f"{heading}: {error}") from error
+
+            cases.append({
+                "heading": heading,
+                "lut": lut,
+                "result": result,
+                "given": {_row_key(name) for name, _ in facts},
+            })
+
+    return cases
+
+
+_CALC_LAYOUT = (
+    # title, keys, collapsed, note
+    ("Geometry", ("W", "W_eff", "L", "area"), False, None),
+    ("Bias", ("VGS", "VDS", "VSB"), False, None),
+    ("Operating point", ("ID", "gm", "gds", "gmb", "ro"), False, None),
+    (
+        "Design ratios",
+        ("gm_id", "gm_gds", "gds_id", "gmb_gm", "vstar"),
+        False,
+        "independent of width",
+    ),
+    (
+        "Per-width densities",
+        ("id_w", "gm_w", "gds_w", "cgg_w"),
+        False,
+        "independent of width",
+    ),
+    ("Headroom", ("vth", "vov", "vdsat", "vdseff"), False, None),
+    ("Capacitance", ("cgg", "cgs", "cgd", "cdb", "csb"), False, None),
+    ("Speed", ("ft", "ft_est"), False, None),
+    (
+        "Intrinsic charge matrix",
+        tuple(f"c{row}{column}" for row in "gdsb" for column in "gdsb"),
+        True,
+        None,
+    ),
+    (
+        "Overlap and junction",
+        ("cgdo", "cgso", "cgbo", "capbd", "capbs"),
+        True,
+        None,
+    ),
+    ("Terminal charges", ("qg", "qd", "qs", "qb", "qinv"), True, None),
+    ("Leakage", ("isub",), True, None),
+)
+
+# Shown elsewhere, or the same number under another name.
+_CALC_HIDDEN = frozenset({"id", "W_char"})
+
+
+def _physical_capacitance(op, terminal):
+    """Intrinsic plus overlap or junction, from an already-sized op."""
+
+    total = f"{terminal}_tot"
+
+    if total in op:
+        return abs(op[total])
+
+    value = abs(op[terminal])
+    partner = _CAPACITANCE_PARTNER.get(terminal)
+
+    if partner is not None and partner in op:
+        value += abs(op[partner])
+
+    return value
+
+
+def _expression_value(expression, op):
+    try:
+        return plotting.evaluate_expression("=" + expression, op)
+    except (KeyError, ValueError):
+        raise ValueError(
+            f"'{expression}' names something this database does not "
+            f"carry."
+        ) from None
+
+
+def _calculation_report(cases, expressions=()):
+    """
+    The cases as sectioned rows, one value per column.
+
+    A row says whether it was given or solved for. With the NFET and
+    the PFET side by side and nothing listed, an N/P column follows.
+    """
+
+    ratio = (
+        len(cases) == 2
+        and {case["lut"].device_type for case in cases} == {"nfet", "pfet"}
+    )
+
+    ops = [case["result"]["op"] for case in cases]
+    given = set().union(*(case["given"] for case in cases))
+    solved = set().union(*(case["result"]["solved"] for case in cases))
+    width_given = cases[0]["result"]["width_given"]
+
+    totals = any(f"{t}_tot" in ops[0] for t in ("cgd", "cgs"))
+
+    def value_of(op, key, section):
+        if section == "Capacitance" and not key.endswith("_tot"):
+            return _physical_capacitance(op, key)
+
+        return op.get(key)
+
+    def row(key, section="", label=None, values=None):
+        if values is None:
+            values = [value_of(op, key, section) for op in ops]
+
+        formatted = [
+            format_value(key, value)
+            if label is None
+            else (
+                _engineering(value, "")
+                if isinstance(value, float) and np.isfinite(value)
+                else "-"
+            )
+            for value in values
+        ]
+
+        entry = {
+            "key": key,
+            "label": label or display_label(key),
+            "at": (
+                "given" if key in given
+                and not (section == "Capacitance" and key[-4:] != "_tot")
+                else "solved" if key in solved
+                else ""
+            ),
+            "values": formatted,
+            "raw": [
+                float(value)
+                if isinstance(value, float) and np.isfinite(value)
+                else None
+                for value in values
+            ],
+        }
+
+        if ratio:
+            n, p = values
+
+            entry["ratio"] = (
+                f"{n / p:.4g}"
+                if isinstance(n, float) and isinstance(p, float)
+                and np.isfinite(n) and np.isfinite(p) and p != 0
+                else "-"
+            )
+
+        return entry
+
+    width = f"{cases[0]['lut'].W * 1e6:.3g} \u00b5m"
+    at_char = f"at the characterised W = {width}"
+
+    sections = []
+    shown = set(_CALC_HIDDEN)
+
+    for title, keys, collapsed, note in _CALC_LAYOUT:
+        if title == "Capacitance":
+            keys = tuple(
+                f"{key}_tot" if f"{key}_tot" in ops[0] else key
+                for key in keys
+            )
+
+        present = [key for key in keys if key in ops[0]]
+        shown.update(present)
+
+        if not present:
+            continue
+
+        extensive = any(_width_power(key) for key in present)
+
+        if title == "Capacitance":
+            note = (
+                "physical: intrinsic plus overlap or junction"
+                if totals
+                else "intrinsic only; this database has no overlap terms"
+            )
+
+        if extensive and not width_given and title != "Geometry":
+            note = f"{note}; {at_char}" if note else at_char
+
+        rows = [row(key, title) for key in present]
+
+        sections.append(
+            section(
+                title,
+                rows,
+                # A fold holding something given or solved opens, so
+                # the number asked about is never hidden.
+                collapsed=collapsed and not any(r["at"] for r in rows),
+                note=note,
+            )
+        )
+
+    leftover = [
+        key for key in ops[0]
+        if key not in shown and isinstance(ops[0][key], float)
+    ]
+
+    if leftover:
+        rows = [row(key) for key in sorted(leftover)]
+
+        sections.append(
+            section(
+                "Other",
+                rows,
+                collapsed=not any(r["at"] for r in rows),
+                note=None if width_given else (
+                    f"extensive values {at_char}"
+                ),
+            )
+        )
+
+    if expressions:
+        rows = [
+            row(
+                expression,
+                label=html.escape(expression),
+                values=[_expression_value(expression, op) for op in ops],
+            )
+            for expression in expressions
+        ]
+
+        sections.insert(0, section("Expressions", rows))
+
+    notes = []
+
+    if not width_given:
+        notes.append(
+            f"No size was given (ID, W, gm, Cgg, ...), so currents, "
+            f"conductances, capacitances and charges are for the "
+            f"characterised W = {width}; each scales with W, and "
+            f"r<sub>o</sub> with 1/W. Ratios, densities, voltages and "
+            f"f<sub>T</sub> do not depend on it."
+        )
+
+    for case in cases:
+        for note in case["result"]["notes"]:
+            prefix = f"{case['heading']}: " if case["heading"] else ""
+            notes.append(typeset(prefix + note))
+
+    return {
+        "columns": [case["heading"] for case in cases],
+        "ratio": "N/P" if ratio else None,
+        "sections": sections,
+        "notes": notes,
+    }
+
+
+def _expressions_from(payload):
+    raw = payload.get("expressions") or []
+
+    if isinstance(raw, str):
+        raw = raw.split(",")
+
+    expressions = [
+        str(text).strip().lstrip("=").strip()
+        for text in raw
+        if str(text).strip().lstrip("=").strip()
+    ]
+
+    for expression in expressions:
+        plotting.expression_names("=" + expression)
+
+    return expressions
+
+
 class Api:
     """The JSON actions the page can invoke."""
 
@@ -2224,271 +2563,17 @@ class Api:
     def state(self, payload):
         return self.session.describe()
 
-    def operating_point(self, payload):
-        lut = self.session.lut(
-            payload.get("device", "nfet"),
-            payload.get("corner"),
-        )
+    def calculate(self, payload):
+        kit = self.session.kit(payload.get("corner"))
 
-        L = float(payload["L"]) * 1e-6
-        VDS = float(payload["VDS"])
-        VSB = float(payload.get("VSB") or 0.0)
-
-        use_valid = bool(payload.get("use_valid"))
-
-        if payload.get("mode") == "vgs":
-            VGS = float(payload["VGS"])
-
-            result = {
-                quantity: lut.lookup(
-                    quantity,
-                    L=L,
-                    VDS=VDS,
-                    VGS=VGS,
-                    VSB=VSB,
-                )
-                for quantity in lut.available_quantities
-            }
-
-            result = {"VGS": VGS, "L": L, "VDS": VDS, "VSB": VSB, **result}
-
-        else:
-            result = lut.lookup_by_gmid(
-                float(payload["gm_id"]),
-                L=L,
-                VDS=VDS,
-                VSB=VSB,
-                use_valid=use_valid,
-            )
-
-        low, high = lut.gmid_range(
-            L=L,
-            VDS=VDS,
-            VSB=VSB,
-            use_valid=use_valid,
-        )
-
-        def rows_for(keys):
-            return tabulate(
-                [(key, result[key], "") for key in _present(result, keys)]
-            )
-
-        # No width has been chosen here, so the width-independent
-        # quantities are the answer and the absolute ones are only
-        # meaningful once a device is sized. The latter are folded away.
-        sections = [
-            section("Bias", rows_for(("L", "VGS", "VDS", "VSB"))),
-            section(
-                "Design ratios",
-                rows_for(
-                    ("gm_id", "gm_gds", "gds_id", "gmb_gm", "vstar")
-                ),
-                note="independent of width",
-            ),
-            section(
-                "Per-width densities",
-                rows_for(("id_w", "gm_w", "gds_w", "cgg_w")),
-                note="independent of width",
-            ),
-            section(
-                "Headroom",
-                rows_for(("vth", "vov", "vdsat", "vdseff")),
-            ),
-            section("Speed", rows_for(("ft", "ft_est"))),
-            section(
-                f"Absolute values at W = {lut.W * 1e6:.3f} um",
-                rows_for(
-                    ("id", "gm", "gds", "gmb", "ro", "isub")
-                    + tuple(
-                        f"c{row}{column}"
-                        for row in "gdsb"
-                        for column in "gdsb"
-                    )
-                    + ("cgdo", "cgso", "capbd", "capbs")
-                    + ("qg", "qd", "qs", "qb", "qinv")
-                ),
-                collapsed=True,
-                note=(
-                    "the characterized device, not a sized one -- use "
-                    "Size a device for a real width"
-                ),
-            ),
-        ]
-
-        return {
-            "sections": [s for s in sections if s["rows"]],
-            "gmid_range": [low, high],
-            "device": lut.model,
-        }
-
-    def size(self, payload):
-        lut = self.session.lut(
-            payload.get("device", "nfet"),
-            payload.get("corner"),
-        )
-
-        sized = lut.size(
-            ID=float(payload["ID"]) * 1e-6,
-            gm_id=float(payload["gm_id"]),
-            L=float(payload["L"]) * 1e-6,
-            VDS=float(payload["VDS"]),
-            VSB=float(payload.get("VSB") or 0.0),
+        cases = _calculate_cases(
+            kit,
+            payload.get("device"),
+            payload.get("rows"),
             use_valid=bool(payload.get("use_valid")),
         )
 
-        # Every number below is at the sized width. The quantities
-        # size() inherits at the characterization width are scaled
-        # here rather than reported raw, because a current of 1.87 uA
-        # next to a request for 100 uA is not information.
-        def scaled(quantity):
-            return at_width(sized, quantity)
-
-        geometry = [
-            ("W", sized["W"], "drawn"),
-            ("W_eff", sized["W_eff"], ""),
-            ("W_offset", sized["W"] - sized["W_eff"], "drawn - effective"),
-            ("L", sized["L"], ""),
-            ("nf", sized.get("nf", 1.0), ""),
-            ("area", sized["W"] * sized["L"], ""),
-        ]
-
-        bias = [
-            (key, sized[key], "")
-            for key in _present(sized, ("VGS", "VDS", "VSB"))
-        ]
-
-        operating = [
-            ("ID", sized["ID"], ""),
-            ("gm", sized["gm"], ""),
-            ("gds", sized["gds"], ""),
-            ("gmb", scaled("gmb"), ""),
-            ("ro", sized["ro"], ""),
-        ]
-
-        ratios = [
-            (key, sized[key], "")
-            for key in _present(
-                sized,
-                ("gm_id", "gm_gds", "gds_id", "gmb_gm", "vstar", "id_w"),
-            )
-        ]
-
-        headroom = [
-            (key, sized[key], "")
-            for key in _present(sized, ("vth", "vov", "vdsat", "vdseff"))
-        ]
-
-        capacitance = [
-            (terminal, physical_capacitance(sized, terminal), "")
-            for terminal in _present(
-                sized, ("cgg", "cgs", "cgd", "cdb", "csb")
-            )
-        ]
-
-        speed = [
-            (key, sized[key], "")
-            for key in _present(sized, ("ft", "ft_est"))
-        ]
-
-        # The folds are far from the note at the top, so each states
-        # the width again. Everything here is scaled, not raw.
-        at_this_width = (
-            f"at the sized width, W_eff = "
-            f"{sized['W_eff'] * 1e6:.3f} \u00b5m"
-        )
-
-        matrix = [
-            (f"c{row}{column}", scaled(f"c{row}{column}"), "")
-            for row in "gdsb"
-            for column in "gdsb"
-            if f"c{row}{column}" in sized
-        ]
-
-        extrinsic = [
-            (key, scaled(key), "")
-            for key in _present(
-                sized, ("cgdo", "cgso", "capbd", "capbs")
-            )
-        ]
-
-        charges = [
-            (key, scaled(key), "")
-            for key in _present(sized, ("qg", "qd", "qs", "qb", "qinv"))
-        ]
-
-        leakage = [
-            (key, scaled(key), "")
-            for key in _present(sized, ("isub",))
-        ]
-
-        sections = [
-            section("Geometry", tabulate(geometry)),
-            section("Bias", tabulate(bias)),
-            section("Operating point", tabulate(operating)),
-            section(
-                "Design ratios",
-                tabulate(ratios),
-                note="independent of width",
-            ),
-            section("Headroom", tabulate(headroom)),
-            section(
-                "Capacitance",
-                tabulate(capacitance),
-                note=(
-                    "physical values: intrinsic plus overlap or "
-                    "junction"
-                    if any(f"{t}_tot" in sized for t in ("cgd", "cgs"))
-                    else "intrinsic only; this database has no overlap "
-                    "terms"
-                ),
-            ),
-            section("Speed", tabulate(speed)),
-            section(
-                "Intrinsic charge matrix",
-                tabulate(matrix),
-                collapsed=True,
-                note=at_this_width,
-            ),
-        ]
-
-        if extrinsic:
-            sections.append(
-                section(
-                    "Overlap and junction",
-                    tabulate(extrinsic),
-                    collapsed=True,
-                    note=at_this_width,
-                )
-            )
-
-        sections.append(
-            section(
-                "Terminal charges",
-                tabulate(charges),
-                collapsed=True,
-                note=at_this_width,
-            )
-        )
-
-        if leakage:
-            sections.append(
-                section(
-                    "Leakage",
-                    tabulate(leakage),
-                    collapsed=True,
-                    note=at_this_width,
-                )
-            )
-
-        return {
-            "sections": [s for s in sections if s["rows"]],
-            "note": typeset(
-                f"Every value is at the sized width. The device was "
-                f"characterized at {lut.W * 1e6:.3f} um and the "
-                f"per-width quantities have been scaled by "
-                f"{sized['W_eff'] / lut.W_eff:.4g}x."
-            ),
-        }
+        return _calculation_report(cases, _expressions_from(payload))
 
     def block(self, payload):
         name = payload.get("block", "ota_5t")
@@ -2589,96 +2674,104 @@ class Api:
             ],
         }
 
-    def compare(self, payload):
+    def matching(self, payload):
+        """
+        The shortest length whose mismatch meets a budget.
+
+        The rows describe the device as on the calculator, less its
+        length: the length is what is swept, and at each one the rest
+        -- the gate, the width -- is solved as the rows say.
+        """
+
         kit = self.session.kit(payload.get("corner"))
+        device = payload.get("device", "nfet")
+        lut = kit.device(device)
 
-        gm_id = float(payload["gm_id"])
-        L = float(payload["L"]) * 1e-6
-        VDS = float(payload["VDS"])
+        given, varied = _given_from_rows(payload.get("rows"), lut)
 
-        comparison = compare_module.compare_at(
-            kit,
-            gm_id=gm_id,
-            L=L,
-            VDS=VDS,
+        if varied is not None:
+            raise ValueError(
+                f"{varied[0]} holds a list; matching takes one value "
+                f"per row."
+            )
+
+        if any(name == "L" for name, _ in given):
+            raise ValueError(
+                "Matching chooses the length itself, so leave L out of "
+                "the rows."
+            )
+
+        target = parse_eng(payload.get("target")) / 100.0
+
+        if not target > 0:
+            raise ValueError("The mismatch budget must be positive.")
+
+        table = []
+        width_given = True
+
+        for L in lut.L:
+            try:
+                result = calculator.calculate(
+                    lut, given + [("L", float(L))],
+                    use_valid=bool(payload.get("use_valid")),
+                )
+
+            except calculator.ConstraintError as error:
+                raise ValueError(
+                    f"{error} (L is supplied by the sweep.)"
+                ) from error
+
+            except ValueError:
+                continue
+
+            op = result["op"]
+            width_given = result["width_given"]
+
+            try:
+                sigma = sigma_id_rel(
+                    kit, device=device, gm_id=op["gm_id"],
+                    W=op["W"], L=float(L),
+                )
+            except ValueError:
+                continue
+
+            table.append({
+                "L": float(L), "W": op["W"], "sigma_id_rel": sigma,
+                "gm_gds": op["gm_gds"], "gm_id": op["gm_id"],
+                "area": op["W"] * float(L),
+            })
+
+        if not table:
+            raise ValueError(
+                "These rows could not be solved at any characterised "
+                "length."
+            )
+
+        chosen = next(
+            (row for row in table if row["sigma_id_rel"] <= target), None
         )
 
-        def row_for(quantity):
-            entry = comparison[quantity]
+        if chosen is None:
+            best = min(table, key=lambda row: row["sigma_id_rel"])
 
-            return {
-                "key": quantity,
-                "label": display_label(quantity),
-                "nfet": format_value(quantity, entry["nfet"]),
-                "pfet": format_value(quantity, entry["pfet"]),
-                "ratio": f"{entry['ratio']:.4f}",
-            }
+            raise ValueError(
+                f"No length reaches \u03c3(I_D)/I_D \u2264 "
+                f"{target * 100:.4g} %. The best available is "
+                f"{best['sigma_id_rel'] * 100:.4g} % at L = "
+                f"{best['L'] * 1e6:.4f} \u00b5m. Loosen the budget, "
+                f"raise ID, or lower gm/ID."
+            )
 
         rows = [
-            row_for(quantity)
-            for quantity in compare_module.DEFAULT_QUANTITIES
-        ]
-
-        # The same grouping the block and corner tables use, so the
-        # eight quantities read as densities, gain and bias rather than
-        # as an undifferentiated list.
-        groups = [
-            section(
-                title,
-                [row_for(key) for key in keys],
-                collapsed=collapsed,
-            )
-            for title, keys, collapsed in classify(
-                compare_module.DEFAULT_QUANTITIES
-            )
-        ]
-
-        matched = compare_module.matched_current(
-            kit,
-            ID=float(payload.get("ID", 50.0)) * 1e-6,
-            gm_id=gm_id,
-            L=L,
-            VDS=VDS,
-        )
-
-        summary = tabulate(
-            [
-                ("W", matched["nfet"]["W"], "NFET, drawn"),
-                ("W", matched["pfet"]["W"], "PFET, drawn"),
-                ("W_ratio", matched["W_ratio_eff"], "effective, P/N"),
-                ("gm", matched["gm"], "identical by construction"),
-                ("gain_ratio", matched["gain_ratio"], "P/N"),
-                ("ft_ratio", matched["ft_ratio"], "P/N"),
-            ]
-        )
-
-        return {
-            "rows": rows,
-            "groups": groups,
-            "summary": summary,
-        }
-
-    def matching(self, payload):
-        kit = self.session.kit(payload.get("corner"))
-
-        chosen = choose_length_for_matching(
-            kit,
-            device=payload.get("device", "nfet"),
-            ID=float(payload["ID"]) * 1e-6,
-            gm_id=float(payload["gm_id"]),
-            VDS=float(payload["VDS"]),
-            sigma_id_rel_target=float(payload["target"]) / 100.0,
-        )
-
-        table = [
             {
                 "L": f"{row['L'] * 1e6:.4f}",
                 "W": f"{row['W'] * 1e6:.3f}",
+                "gm_id": f"{row['gm_id']:.3g}",
                 "sigma": f"{row['sigma_id_rel'] * 100:.3f}",
                 "gain": f"{row['gm_gds']:.0f}",
                 "area": f"{row['area'] * 1e12:.2f}",
             }
-            for row in chosen["table"]
+            for row in table
         ]
 
         # Bare column names left the reader guessing which width, and
@@ -2691,6 +2784,7 @@ class Api:
                 "unit": "\u00b5m",
                 "note": "drawn",
             },
+            {"key": "gm_id", "label": display_label("gm_id"), "unit": "1/V"},
             {
                 "key": "sigma",
                 "label": display_label("sigma_id_rel"),
@@ -2709,22 +2803,29 @@ class Api:
             },
         ]
 
+        note = (
+            "W and the gate follow from the rows at each length. "
+            if width_given
+            else
+            f"No size was given, so W is the characterised "
+            f"{lut.W * 1e6:.3g} \u00b5m at every length. "
+        )
+
         return {
             "headline": tabulate(
                 [
                     ("L", chosen["L"], ""),
                     ("W", chosen["W"], "drawn"),
+                    ("gm_id", chosen["gm_id"], ""),
                     ("sigma_id_rel", chosen["sigma_id_rel"], ""),
                     ("area", chosen["area"], ""),
                 ]
             ),
-            "table": table,
+            "table": rows,
             "columns": columns,
             "note": typeset(
-                f"Sized at the requested current and gm/ID, so W "
-                f"follows from the table and the gate area depends on "
-                f"L alone. Mismatch is the single-device \u03c3(I_D)/I_D; "
-                f"a matched pair is \u221a2 worse."
+                note + "Mismatch is the single-device \u03c3(I_D)/I_D; "
+                "a matched pair is \u221a2 worse."
             ),
         }
 
@@ -2796,6 +2897,29 @@ class Api:
             raise ValueError("Add a chart and put a quantity on it.")
 
         columns = int(payload.get("columns") or 1)
+
+        # Nothing swept anywhere: there is no curve to draw, but there
+        # is an operating point, so report it as the calculator does.
+        if not any(
+            ":" in str(row.get("value") or "")
+            for chart in charts
+            for row in chart.get("rows") or []
+        ):
+            return {
+                "values": [
+                    _calculation_report(
+                        _calculate_cases(
+                            kit, chart.get("device"), chart.get("rows")
+                        ),
+                        [
+                            name[1:].strip()
+                            for name in chart.get("quantities") or []
+                            if plotting.is_expression(name)
+                        ],
+                    )
+                    for chart in charts
+                ],
+            }
 
         specs = []
         notes = []

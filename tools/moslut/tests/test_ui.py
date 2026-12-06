@@ -223,72 +223,6 @@ def test_state_describes_both_devices(api):
     assert state["constants"]["avt_n"] > 0
 
 
-def test_operating_point_by_gmid(api):
-    lut = api.session.lut("nfet")
-
-    result = api.operating_point(
-        {
-            "device": "nfet",
-            "mode": "gm_id",
-            "gm_id": 12.0,
-            "L": lut.L[1] * 1e6,
-            "VDS": lut.VDS[2],
-            "VSB": 0.0,
-        }
-    )
-
-    keys = set(flatten(result))
-
-    assert {"VGS", "id_w", "gm_gds", "cgdo"} <= keys
-
-    low, high = result["gmid_range"]
-    assert low < 12.0 < high
-
-
-def test_operating_point_by_vgs(api):
-    lut = api.session.lut("nfet")
-
-    result = api.operating_point(
-        {
-            "device": "nfet",
-            "mode": "vgs",
-            "VGS": lut.VGS[25],
-            "L": lut.L[1] * 1e6,
-            "VDS": lut.VDS[2],
-        }
-    )
-
-    assert "gm_id" in flatten(result)
-
-
-def test_size_reports_both_widths_and_their_offset(api):
-    lut = api.session.lut("nfet")
-
-    result = api.size(
-        {
-            "device": "nfet",
-            "ID": 100.0,
-            "gm_id": 12.0,
-            "L": lut.L[1] * 1e6,
-            "VDS": lut.VDS[2],
-        }
-    )
-
-    rows = flatten(result)
-
-    assert rows["W"]["at"] == "drawn"
-    assert rows["W"]["value"].endswith("µm")
-    assert rows["W_eff"]["value"].endswith("µm")
-
-    # Stated outright rather than left to be spotted in the last digits.
-    assert rows["W_offset"]["value"].endswith("nm")
-    assert rows["W_offset"]["raw"] == pytest.approx(lut.dW, rel=1e-9)
-
-    # Formatted throughout, never a raw float.
-    for row in rows.values():
-        assert "e-" not in row["value"], row["key"]
-
-
 @pytest.mark.parametrize("name", BLOCK_ORDER)
 def test_every_block_runs_from_its_own_defaults(api, name):
     lut = api.session.lut("nfet")
@@ -323,68 +257,6 @@ def test_every_block_runs_from_its_own_defaults(api, name):
 def test_unknown_block_is_rejected(api):
     with pytest.raises(ValueError, match="Unknown block"):
         api.block({"block": "flux_capacitor", "values": {}})
-
-
-def test_compare_returns_both_devices_and_a_ratio(api):
-    lut = api.session.lut("nfet")
-
-    result = api.compare(
-        {"gm_id": 10.0, "L": lut.L[1] * 1e6, "VDS": lut.VDS[2], "ID": 50.0}
-    )
-
-    assert result["rows"]
-
-    for row in result["rows"]:
-        assert {"key", "nfet", "pfet", "ratio"} <= set(row)
-
-    summary = {
-        (row["key"], row["at"]): row["value"]
-        for row in result["summary"]
-    }
-
-    assert ("W_ratio", "effective, P/N") in summary
-
-    # The same symbol appears twice, distinguished by its qualifier.
-    assert summary[("W", "NFET, drawn")].endswith("µm")
-    assert summary[("W", "PFET, drawn")].endswith("µm")
-    assert summary[("gm", "identical by construction")].endswith("S")
-
-    # Every quantity gets a typeset symbol, never a raw identifier.
-    for row in result["rows"]:
-        assert row["label"]
-        assert "_" not in row["label"]
-
-
-def test_matching_returns_a_trade_table(api):
-    lut = api.session.lut("nfet")
-
-    result = api.matching(
-        {
-            "device": "nfet",
-            "ID": 20.0,
-            "gm_id": 10.0,
-            "VDS": lut.VDS[2],
-            "target": 50.0,
-        }
-    )
-
-    assert result["headline"]
-    assert len(result["table"]) == len(lut.L)
-
-    # Units live in the column headers now, so the cells are bare
-    # numbers and the columns carry the symbol, unit and qualifier.
-    assert result["table"][0]["L"].replace(".", "").isdigit()
-
-    columns = {c["key"]: c for c in result["columns"]}
-
-    assert set(columns) == {"L", "W", "sigma", "gain", "area"}
-    assert columns["L"]["unit"] == "µm"
-    assert columns["W"]["note"] == "drawn"
-    assert columns["area"]["unit"] == "µm²"
-
-    # "sigma" and "gain" were bare words; they now name what they are.
-    assert "sub" in columns["sigma"]["label"]
-    assert "sub" in columns["gain"]["label"]
 
 
 def _chart(lut, rows, quantities=("gm_gds",), **extra):
@@ -446,8 +318,10 @@ def test_plots_render_to_png(api, rows):
 def test_plot_needs_exactly_one_range(api):
     lut = api.session.lut("nfet")
 
-    with pytest.raises(ValueError, match="Nothing is swept"):
-        api.plot({"charts": [_chart(lut, {"L": f"{lut.L[1]:.4g}"})]})
+    # Nothing swept is not an error any more: it is a set of values.
+    assert "values" in api.plot(
+        {"charts": [_chart(lut, {"gm/ID": "10", "L": f"{lut.L[1]:.4g}"})]}
+    )
 
     with pytest.raises(ValueError, match="both ranges"):
         api.plot({"charts": [_chart(lut, {
@@ -736,9 +610,11 @@ def test_api_round_trip_over_http(server):
 def test_library_errors_become_400_with_the_message(server):
     status, body = post(
         server,
-        "operating_point",
-        {"device": "nfet", "mode": "gm_id", "gm_id": 999.0,
-         "L": 0.5, "VDS": 1.0},
+        "calculate",
+        {"device": "nfet", "rows": [
+            {"var": "gm/ID", "value": "999"}, {"var": "L", "value": "0.5u"},
+            {"var": "VDS", "value": "1"}, {"var": "VSB", "value": "0"},
+        ]},
     )
 
     assert status == 400
@@ -870,178 +746,6 @@ def test_every_key_a_block_returns_has_a_label(api):
         assert "_" not in row["label"], row["key"]
 
 
-def test_size_reports_everything_at_the_sized_width(api):
-    """
-    A sizing result is about one device. Quantities inherited at the
-    characterization width are scaled here rather than reported raw:
-    a drain current of 1.87 uA beside a request for 100 uA is not
-    information.
-    """
-
-    lut = api.session.lut("nfet")
-
-    ID = 100e-6
-
-    result = api.size(
-        {
-            "device": "nfet",
-            "ID": ID * 1e6,
-            "gm_id": 12.0,
-            "L": lut.L[1] * 1e6,
-            "VDS": lut.VDS[2],
-        }
-    )
-
-    rows = flatten(result)
-
-    # The lower-case id is gone entirely; there is one current, and it
-    # is the one that was asked for.
-    assert "id" not in rows
-    assert rows["ID"]["raw"] == pytest.approx(ID, rel=1e-9)
-
-    sized = api.session.lut("nfet").size(
-        ID=ID,
-        gm_id=12.0,
-        L=lut.L[1],
-        VDS=lut.VDS[2],
-    )
-
-    ratio = sized["W_eff"] / lut.W_eff
-
-    # Capacitance and charge are scaled by the width ratio.
-    assert rows["qg"]["raw"] == pytest.approx(
-        sized["qg"] * ratio,
-        rel=1e-9,
-    )
-
-    # Nothing is annotated any more, because nothing is at the wrong
-    # width.
-    assert not any(row["at"].startswith("at W") for row in rows.values())
-
-
-def test_size_groups_and_folds_the_bulk(api):
-    lut = api.session.lut("nfet")
-
-    result = api.size(
-        {
-            "device": "nfet",
-            "ID": 100.0,
-            "gm_id": 12.0,
-            "L": lut.L[1] * 1e6,
-            "VDS": lut.VDS[2],
-        }
-    )
-
-    names = titles(result)
-
-    assert names[:3] == ["Geometry", "Bias", "Operating point"]
-    assert "Design ratios" in names
-    assert "Capacitance" in names
-
-    folded = {
-        sec["title"] for sec in result["sections"] if sec["collapsed"]
-    }
-
-    # The 16-entry matrix and the charges are reference material, not
-    # a sizing readout.
-    assert "Intrinsic charge matrix" in folded
-    assert "Terminal charges" in folded
-
-    # The sections a designer reads are open.
-    for sec in result["sections"]:
-        if sec["title"] in ("Geometry", "Operating point", "Capacitance"):
-            assert not sec["collapsed"]
-
-
-def test_size_capacitance_section_is_physical(api):
-    """The headline capacitances include overlap, not just intrinsic."""
-
-    lut = api.session.lut("nfet")
-
-    result = api.size(
-        {
-            "device": "nfet",
-            "ID": 100.0,
-            "gm_id": 12.0,
-            "L": lut.L[1] * 1e6,
-            "VDS": lut.VDS[2],
-        }
-    )
-
-    by_section = {sec["title"]: sec for sec in result["sections"]}
-
-    physical = {
-        row["key"]: row["raw"]
-        for row in by_section["Capacitance"]["rows"]
-    }
-
-    intrinsic = {
-        row["key"]: row["raw"]
-        for row in by_section["Intrinsic charge matrix"]["rows"]
-    }
-
-    # In saturation the intrinsic gate-drain term is negligible while
-    # the physical one is not.
-    assert physical["cgd"] > 10.0 * abs(intrinsic["cgd"])
-
-
-def test_size_note_states_the_scaling_that_was_applied(api):
-    lut = api.session.lut("nfet")
-
-    result = api.size(
-        {
-            "device": "nfet",
-            "ID": 100.0,
-            "gm_id": 12.0,
-            "L": lut.L[1] * 1e6,
-            "VDS": lut.VDS[2],
-        }
-    )
-
-    note = result["note"]
-
-    assert "at the sized width" in note
-    assert f"{lut.W * 1e6:.3f} um" in note
-
-
-def test_operating_point_folds_the_absolute_values(api):
-    """
-    No width has been chosen, so the ratios and densities are the
-    answer and the absolute values are reference material.
-    """
-
-    lut = api.session.lut("nfet")
-
-    result = api.operating_point(
-        {
-            "device": "nfet",
-            "mode": "gm_id",
-            "gm_id": 12.0,
-            "L": lut.L[1] * 1e6,
-            "VDS": lut.VDS[2],
-        }
-    )
-
-    open_sections = [
-        sec["title"] for sec in result["sections"] if not sec["collapsed"]
-    ]
-
-    assert "Design ratios" in open_sections
-    assert "Per-width densities" in open_sections
-
-    absolute = [
-        sec for sec in result["sections"] if sec["collapsed"]
-    ]
-
-    assert len(absolute) == 1
-    assert f"{lut.W * 1e6:.3f} um" in absolute[0]["title"]
-
-    # The absolute current lives there, not in an open section.
-    assert {"id", "gm", "cgg"} <= {
-        row["key"] for row in absolute[0]["rows"]
-    }
-
-
 def test_small_voltages_get_a_prefix_not_four_decimals():
     """
     A 2.2 mV offset rendered as "0.0022 V" is technically right and
@@ -1141,29 +845,6 @@ def test_corner_envelope_is_grouped_like_a_block(api):
     assert "Other" not in names
 
 
-def test_compare_quantities_are_grouped(api):
-    lut = api.session.lut("nfet")
-
-    result = api.compare(
-        {
-            "gm_id": 10.0,
-            "L": lut.L[1] * 1e6,
-            "VDS": lut.VDS[2],
-            "ID": 50.0,
-        }
-    )
-
-    names = [sec["title"] for sec in result["groups"]]
-
-    assert "Per-width densities" in names
-    assert "Other" not in names
-
-    # The flat list is still there for anything that wants it.
-    assert len(result["rows"]) == sum(
-        len(sec["rows"]) for sec in result["groups"]
-    )
-
-
 def test_area_uses_a_squared_sign():
     assert format_value("area", 1.1e-10) == "110.000 µm²"
     assert "um2" not in format_value("area", 1.1e-10)
@@ -1172,34 +853,6 @@ def test_area_uses_a_squared_sign():
 # ----------------------------------------------------------------------
 # Saying what a number refers to
 # ----------------------------------------------------------------------
-
-def test_folded_sizing_sections_state_their_width(api):
-    """
-    The folds sit far below the note at the top of the tab. Each one
-    repeats the width so a reader who scrolls straight to the charge
-    matrix is not left guessing.
-    """
-
-    lut = api.session.lut("nfet")
-
-    result = api.size(
-        {
-            "device": "nfet",
-            "ID": 100.0,
-            "gm_id": 12.0,
-            "L": lut.L[1] * 1e6,
-            "VDS": lut.VDS[2],
-        }
-    )
-
-    folded = [sec for sec in result["sections"] if sec["collapsed"]]
-
-    assert folded
-
-    for sec in folded:
-        assert sec["note"], sec["title"]
-        assert "sized width" in sec["note"]
-
 
 def test_blocks_name_their_matched_pairs(api):
     """
@@ -1430,3 +1083,226 @@ def test_length_sweep_draws_no_grid_markers(api):
     kinds = {s["kind"] for s in result["chart"]["panels"][0]["series"]}
 
     assert kinds == {"line"}
+
+
+# ----------------------------------------------------------------------
+# The calculator
+# ----------------------------------------------------------------------
+
+
+def _rows(**values):
+    return [{"var": var, "value": value} for var, value in values.items()]
+
+
+def _known(lut, **extra):
+    """Bias rows for the synthetic table, plus whatever else is known."""
+
+    rows = {
+        "gm/ID": "12",
+        "L": f"{lut.L[1]:.6g}",
+        "VDS": f"{lut.VDS[2]:.6g}",
+        "VSB": "0",
+    }
+    rows.update(extra)
+
+    return _rows(**{k: v for k, v in rows.items() if v is not None})
+
+
+def test_calculator_sizes_like_the_old_size_tab(api):
+    lut = api.session.lut("nfet")
+
+    result = api.calculate({"rows": _known(lut, ID="100u")})
+    rows = flatten(result)
+
+    sized = lut.size(ID=100e-6, gm_id=12.0, L=float(f"{lut.L[1]:.6g}"),
+                     VDS=float(f"{lut.VDS[2]:.6g}"))
+
+    assert rows["W"]["raw"][0] == pytest.approx(sized["W"], rel=1e-6)
+    assert rows["W"]["at"] == "solved"
+    assert rows["VGS"]["at"] == "solved"
+    assert rows["ID"]["at"] == "given"
+    assert rows["gm_id"]["at"] == "given"
+
+    # The lower-case id is the same current again; it is not repeated.
+    assert "id" not in rows
+
+    assert titles(result)[:3] == ["Geometry", "Bias", "Operating point"]
+
+    for row in rows.values():
+        assert "e-" not in row["values"][0], row["key"]
+        assert "_" not in row["label"], row["key"]
+
+
+def test_calculator_sizes_by_capacitance(api):
+    lut = api.session.lut("nfet")
+
+    result = api.calculate({"rows": _known(lut, cgg="50f")})
+    rows = flatten(result)
+
+    assert rows["W"]["at"] == "solved"
+
+    # The intrinsic matrix holds the cgg that was given, so its fold
+    # opens rather than hiding the number asked about.
+    matrix = {sec["title"]: sec for sec in result["sections"]}[
+        "Intrinsic charge matrix"
+    ]
+
+    assert not matrix["collapsed"]
+    given = {row["key"]: row for row in matrix["rows"]}["cgg"]
+    assert given["at"] == "given"
+    assert given["raw"][0] == pytest.approx(50e-15, rel=1e-9)
+
+
+def test_calculator_capacitance_section_is_physical(api):
+    lut = api.session.lut("nfet")
+
+    result = api.calculate({"rows": _known(lut, ID="100u")})
+    by_section = {sec["title"]: sec for sec in result["sections"]}
+
+    physical = {
+        r["key"].replace("_tot", ""): r["raw"][0]
+        for r in by_section["Capacitance"]["rows"]
+    }
+    intrinsic = {
+        r["key"]: r["raw"][0]
+        for r in by_section["Intrinsic charge matrix"]["rows"]
+    }
+
+    assert physical["cgd"] > 10.0 * abs(intrinsic["cgd"])
+
+
+def test_calculator_without_a_size_says_so(api):
+    lut = api.session.lut("nfet")
+
+    result = api.calculate({"rows": _known(lut)})
+
+    assert any("characterised W" in note for note in result["notes"])
+
+    by_section = {sec["title"]: sec for sec in result["sections"]}
+
+    assert "characterised W" in by_section["Operating point"]["note"]
+    assert by_section["Design ratios"]["note"] == "independent of width"
+    assert by_section["Geometry"]["note"] is None
+
+
+def test_calculator_both_devices_side_by_side(api):
+    lut = api.session.lut("nfet")
+
+    result = api.calculate(
+        {"device": "both", "rows": _known(lut, ID="50u")}
+    )
+
+    assert result["columns"] == ["NFET", "PFET"]
+    assert result["ratio"] == "N/P"
+
+    rows = flatten(result)
+
+    # Same current, same gm/ID: the same gm, whatever else differs.
+    assert float(rows["gm"]["ratio"]) == pytest.approx(1.0, rel=1e-6)
+    assert len(rows["W"]["values"]) == 2
+
+
+def test_calculator_list_gives_a_column_per_value(api):
+    lut = api.session.lut("nfet")
+
+    lengths = f"{lut.L[1]:.6g}, {lut.L[2]:.6g}"
+    result = api.calculate({"rows": _known(lut, L=lengths)})
+
+    assert len(result["columns"]) == 2
+    assert all(column.startswith("L = ") for column in result["columns"])
+    assert result["ratio"] is None
+
+    L_row = flatten(result)["L"]
+    assert L_row["raw"][0] < L_row["raw"][1]
+
+
+def test_calculator_reports_expressions(api):
+    lut = api.session.lut("nfet")
+
+    result = api.calculate(
+        {"rows": _known(lut, ID="100u"), "expressions": "2*ID/gm, gm/cgg"}
+    )
+
+    first = result["sections"][0]
+
+    assert first["title"] == "Expressions"
+    vstar = flatten(result)["vstar"]["raw"][0]
+    assert first["rows"][0]["raw"][0] == pytest.approx(vstar, rel=1e-6)
+
+
+def test_calculator_refuses_a_range(api):
+    lut = api.session.lut("nfet")
+
+    with pytest.raises(ValueError, match="Plots tab"):
+        api.calculate({"rows": _known(lut, ID="1u:10u")})
+
+
+def test_calculator_two_lists_refused(api):
+    lut = api.session.lut("nfet")
+
+    with pytest.raises(ValueError, match="only one row can"):
+        api.calculate({"rows": _known(lut, L=f"{lut.L[1]:.6g}, "
+                                            f"{lut.L[2]:.6g}",
+                                       ID="1u, 2u")})
+
+
+def test_matching_takes_rows(api):
+    lut = api.session.lut("nfet")
+
+    rows = _known(lut, L=None, ID="20u")
+    result = api.matching({"device": "nfet", "rows": rows, "target": "50"})
+
+    assert result["headline"]
+    assert len(result["table"]) == len(lut.L)
+
+    columns = {c["key"]: c for c in result["columns"]}
+
+    assert set(columns) == {"L", "W", "gm_id", "sigma", "gain", "area"}
+    assert columns["L"]["unit"] == "µm"
+    assert columns["W"]["note"] == "drawn"
+    assert "sub" in columns["sigma"]["label"]
+
+    # Held at one current and gm/ID, the width follows the length.
+    widths = [float(row["W"]) for row in result["table"]]
+    assert widths == sorted(widths)
+
+
+def test_matching_accepts_vstar_and_refuses_a_length(api):
+    lut = api.session.lut("nfet")
+
+    rows = _known(lut, L=None, ID="20u")
+    rows[0] = {"var": "V*", "value": f"{2 / 12:.6g}"}
+
+    result = api.matching({"device": "nfet", "rows": rows, "target": "50"})
+    assert float(result["table"][0]["gm_id"]) == pytest.approx(12.0, rel=1e-2)
+
+    with pytest.raises(ValueError, match="leave L out"):
+        api.matching({"device": "nfet", "rows": _known(lut, ID="20u"),
+                      "target": "50"})
+
+
+def test_plot_with_nothing_swept_reports_values(api):
+    lut = api.session.lut("nfet")
+
+    chart = _chart(lut, {"L": f"{lut.L[1]:.4g}", "ID": "100u"},
+                   quantities=("gm", "=2*ID/gm"))
+
+    result = api.plot({"charts": [chart]})
+
+    (values,) = result["values"]
+
+    assert values["sections"][0]["title"] == "Expressions"
+    assert flatten(values)["W"]["at"] == "solved"
+
+
+def test_block_inversion_takes_vstar():
+    fields = BLOCK_FORMS["differential_pair"]
+
+    by_gmid = _to_si(fields, {"gm_id": "12.5"})
+    by_vstar = _to_si(fields, {"gm_id": "160m", "gm_id_by": "V*"})
+
+    assert by_gmid["gm_id"] == pytest.approx(12.5)
+    assert by_vstar["gm_id"] == pytest.approx(12.5)
+
+    with pytest.raises(ValueError, match="did you mean 160m"):
+        _to_si(fields, {"gm_id": "160", "gm_id_by": "V*"})
