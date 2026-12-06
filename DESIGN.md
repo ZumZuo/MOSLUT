@@ -75,21 +75,26 @@ capacitances the model reports, and therefore encode a layout: a single
 finger with unshared source and drain diffusions. This is the one respect
 in which the database is layout-specific (§6.3).
 
+The decks for both devices are in `decks/`, as templates in which the
+PDK location, the corner and the output file are placeholders;
+`scripts/run_corners.sh` fills them in and runs the result.
+
 ### 1.2 Sweep structure
 
 The characterization is a two-dimensional DC sweep nested inside two
 loops:
 
 ```spice
+set filetype=binary
 while vsb_val le vsb_stop            ; body bias
+    let L = 280n
     while L le L_stop                ; channel length
         alterparam bulk = $&vsb_val
         alterparam L_val = $&L
         reset
         save all + <instance parameters>
         dc vgs 0 3.3 0.01  vds 0.1 3.3 0.1
-        set filetype=binary
-        write nfet_all.raw
+        write nfet_typical.raw
         set appendwrite
         let L = L * L_mul
     end
@@ -107,8 +112,10 @@ this and verifies it against each plot's body-node voltage.
 
 The length ladder is geometric. Short-channel behaviour changes rapidly
 per unit length and slowly once the device is long; a constant ratio
-places grid points where the curvature is. A ratio of 1.08 from 280 nm
-to a 2.8 µm bound yields 30 lengths, the last at 2.609 µm.
+places grid points where the curvature is. A ratio of 1.05 from 280 nm
+to a 10 µm bound yields 74 lengths, the last at 9.862 µm. With seven
+body biases that is 518 plots, and about fifteen minutes of simulation
+for one device at one corner.
 
 ### 1.3 Saved quantities
 
@@ -135,9 +142,9 @@ different characterization, not a longer `save` list.
 ### 1.4 Output format
 
 Binary RAW (`set filetype=binary`) is used in preference to ASCII. For
-this sweep — 45 vectors × 10 923 points × 210 plots — the binary file is
-roughly 800 MB and is parsed in about 0.1 s; the ASCII equivalent is
-about twice the size and parses in minutes.
+this sweep — 45 vectors × 10 923 points × 518 plots — the binary file is
+2.0 GB and is parsed in about a second; the ASCII equivalent is three
+times the size and takes over a minute.
 
 ---
 
@@ -194,9 +201,14 @@ V<sub>GS</sub>/V<sub>DS</sub> grid identical to the first plot's, and for the
 expected point count. The plot count must equal n<sub>L</sub> × n<sub>VSB</sub>;
 when it does not, the error states how many lengths the file implies,
 since the usual cause is a length ladder that no longer matches the
-deck. Geometry declared bias-independent must be constant across each
-sweep; geometry that varies only with length must agree across body
-biases.
+deck. The converter is told the ladder rather than reading it — a RAW
+file records the node voltages of every point but not the parameter the
+deck's loop stepped — so a ladder of the wrong size is usually caught
+earlier still, by the first plot whose body bias is not the one its
+index implies. A sweep read with the other device's sign convention has
+no positive gate or drain voltage, and is reported as that. Geometry
+declared bias-independent must be constant across each sweep; geometry
+that varies only with length must agree across body biases.
 
 Every row of the capacitance matrix must sum to zero. The tolerance is
 calibrated to the storage precision — 10⁴ × ε of the stored dtype — and
@@ -215,19 +227,20 @@ The database is a NumPy `.npz` archive containing:
 
 Geometry is stored at its true dimensionality. `weff` and `nf` are
 constant; `leff` and `cgbo` vary with length only. Broadcasting them to
-four dimensions would cost about 60 MB to encode 62 distinct values.
+four dimensions would cost about 90 MB to encode 150 distinct values.
 Geometry remains float64 whatever the storage precision, so that a
 stored length compares equal to the axis it came from.
 
 ### 3.4 Precision
 
-With `--float32`, a database is 220 MB rather than 514 MB and, because
+With `--float32`, a database is 550 MB rather than 1.3 GB and, because
 `MOSLUT` preserves the stored dtype, occupies the same reduced footprint
-in memory. The worst relative deviation from a float64 build is 6 × 10⁻⁸
-and g<sub>m</sub>/I<sub>D</sub> inversions agree to six significant figures.
+in memory: about 0.8 GB for a device rather than 1.5 GB. The worst
+relative deviation from a float64 build is 6 × 10⁻⁸ and
+g<sub>m</sub>/I<sub>D</sub> inversions agree to six significant figures.
 Float32 carries about seven significant digits against the three or four
-a compact model is good for, and it is what makes a five-corner set
-practical: 2.9 GB resident rather than 5.8 GB.
+a compact model is good for, and it halves what a set of corners costs:
+both devices at five corners are 7.6 GB resident rather than 15 GB.
 
 ---
 
@@ -299,8 +312,8 @@ parallel unit devices: *m* copies give exactly *m* · W<sub>eff</sub>.
 
 The complementary width ratio makes the opposite signs visible. At
 g<sub>m</sub>/I<sub>D</sub> = 10 V⁻¹, L = 1 µm, V<sub>DS</sub> = 1.2 V the PFET
-requires 4.298× the effective width of the NFET; normalizing both by
-drawn width gives 4.236, a 1.4 % error arising entirely from assuming a
+requires 4.299× the effective width of the NFET; normalizing both by
+drawn width gives 4.238, a 1.4 % error arising entirely from assuming a
 common offset.
 
 L<sub>eff</sub> is stored on the same basis. On this model bin it equals the
@@ -343,20 +356,22 @@ on request.
 
 Miller multiplication is proportional to C<sub>gd</sub>. An analysis using
 the intrinsic component alone therefore omits it almost entirely. For a
-common-source stage with a gain of 300:
+common-source stage with a gain of 313 — 100 µA at
+g<sub>m</sub>/I<sub>D</sub> = 15 V⁻¹ and L = 1 µm, under a 2 µm
+current-source load at 10 V⁻¹, the output at mid-supply:
 
 | input capacitance | |
 |---|---|
-| intrinsic C<sub>gd</sub> only | 92 fF |
-| with overlap | 1674 fF |
+| intrinsic C<sub>gd</sub> only | 329 fF |
+| with overlap | 6914 fF |
 
 The transit frequency is affected in the same direction: with
 C<sub>gg,total</sub> in the denominator, f<sub>T</sub> at the reference
-bias is 627 MHz against 729 MHz from the intrinsic C<sub>gg</sub>. Both are
+bias is 627 MHz against 728 MHz from the intrinsic C<sub>gg</sub>. Both are
 reported, as `ft` and `ft_est` respectively.
 
 Where an explicit load capacitance dominates a node the correction is
-small — the 5T OTA with a 2 pF load moves by about 1.5 % — but for a
+small — the 5T OTA with a 2 pF load moves by about 1.4 % — but for a
 self-loaded node, a mirror pole, or a cascaded stage it is decisive.
 
 A database without the extrinsic terms still loads; blocks built on it
@@ -411,10 +426,10 @@ array, but the query path never uses it.
 
 Interpolation between length grid points is linear in L over a
 geometric axis. Quantities that vary as 1/L are therefore approximated
-by a chord over each 8 % interval. At a midpoint the difference from
-logarithmic interpolation is 0.5 % in g<sub>m</sub>/g<sub>ds</sub> and under
-0.3 % in the current densities. This is a known limitation; the grid
-spacing keeps it small.
+by a chord over each 5 % interval. At a midpoint the difference from
+logarithmic interpolation is at most 0.1 % in g<sub>m</sub>/g<sub>ds</sub> and
+under 0.04 % in the current densities. This is a known limitation; the
+grid spacing keeps it small.
 
 ---
 
@@ -460,8 +475,11 @@ at every corner:
 
 ```
 gm/ID=30 1/V cannot be solved for L=0.6500 um, VSB=0.000 V, VDS=1.200 V:
-it failed at corner 1 of 2 (L=0.6002 um, VSB=0.000 V, VDS=1.200 V).
+it failed at corner 1 of 2 (L=0.6418 um, VSB=0.000 V, VDS=1.200 V).
 gm/ID reachable at every bracketing corner is 0.3157 to 27.9 1/V.
+Underlying cause: gm/ID=30 1/V is not available at LUT corner
+L=0.6418 um, VSB=0.000 V, VDS=1.200 V. Available range over all grid
+points is approximately 0.316 to 27.9 1/V.
 ```
 
 `gmid_range()` returns that intersection directly. On the reference
@@ -472,8 +490,9 @@ the NFET and 0.44–27.1 V⁻¹ for the PFET.
 
 Corner solutions are cached on (g<sub>m</sub>/I<sub>D</sub>, l, vsb, vds,
 use_valid). A design sweep re-requests fixed load and tail devices many
-times; a 1575-point OTA sweep completes in about 2 s cached against 13 s
-uncached.
+times: the 4662-point OTA sweep of `examples/ota_5t.py` takes about
+fifteen seconds starting from an empty cache and under three when
+repeated, against more than four minutes with the cache disabled.
 
 ---
 
@@ -492,7 +511,7 @@ and g_m finite and positive
 V<sub>dsat</sub> is the model's own saturation voltage. In a database
 that did not record it, V<sub>ov</sub> is used as the square-law proxy; it
 excludes more of moderate inversion, since V<sub>ov</sub> exceeds
-V<sub>dsat</sub> there. With V<sub>dsat</sub>, 62 % of the NFET grid and
+V<sub>dsat</sub> there. With V<sub>dsat</sub>, 60 % of the NFET grid and
 56 % of the PFET grid satisfy the default criteria.
 
 The mask is opt-in. Every function that can honour it accepts
@@ -557,7 +576,7 @@ sweeps the characterized lengths at fixed current and inversion level,
 where W follows from the table and area becomes a function of L alone,
 and returns the shortest length meeting a target together with the full
 trade-off. For a 20 µA NFET mirror at g<sub>m</sub>/I<sub>D</sub> = 10 V⁻¹, a
-2 % target is met at L = 0.96 µm.
+2 % target is met at L = 0.95 µm.
 
 ### 10.5 Scope
 
@@ -705,11 +724,12 @@ four reasons.
    raises; there is no smooth penalty to extrapolate. A grid handles
    this with exception capture, while a gradient method requires a
    barrier that distorts the optimum.
-3. L is discrete: 30 characterized lengths. A continuous optimum is
+3. L is discrete: 74 characterized lengths. A continuous optimum is
    rounded to one of them regardless.
 4. The enumerated table is the product. The Pareto front and the
    contour map are what a designer uses; an optimizer discards them.
-   1575 OTA evaluations complete in about 2 s.
+   The 4662 OTA evaluations of the example complete in about fifteen
+   seconds.
 
 One-dimensional constraint satisfaction along a monotone variable —
 the inversion level that yields exactly a specified bandwidth at a
@@ -734,7 +754,8 @@ reports the pass count of each constraint individually.
 Each section of the model file — `typical`, `ff`, `ss`, `fs`, `sf` —
 defines the same subcircuit names, so ngspice loads one at a time, and
 `.lib` is resolved before `.control` executes. One netlist per corner
-is required; `scripts/run_corners.sh` generates them from a template.
+is required; `scripts/run_corners.sh` generates them from the templates
+in `decks/`.
 
 Independently of that constraint, a corner is not a coordinate to
 interpolate between. The design question is whether specification is
@@ -748,8 +769,9 @@ nominal value, spread, and the corner responsible for each extreme. A
 corner at which the design cannot be biased is recorded rather than
 treated as an error.
 
-Across `typical`, `ff` and `ss` a 1:2 mirror's diode drop spans 0.73 V
-to 0.95 V while V* does not change — as it must not, being 2/(g<sub>m</sub>/I<sub>D</sub>)
+Across `typical`, `ff` and `ss` the diode drop of a 1:2 NFET mirror at
+g<sub>m</sub>/I<sub>D</sub> = 10 V⁻¹ and L = 1 µm spans 0.73 V to 0.94 V
+while V* does not change — as it must not, being 2/(g<sub>m</sub>/I<sub>D</sub>)
 and therefore a design input. That invariant is a useful check on any
 corner run.
 
@@ -757,8 +779,9 @@ corner run.
 
 ## 15. Verification
 
-The databases are not tracked in version control and no test depends
-on them. Of 178 tests, 161 execute without simulation data.
+The databases are not tracked in version control, and the test suite
+does not need them: everything but the tests marked `slow` runs on a
+synthetic device, and those are skipped when `data/` is absent.
 
 ### 15.1 Synthetic device
 

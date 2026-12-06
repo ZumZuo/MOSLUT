@@ -61,7 +61,7 @@ Built and verified on **Ubuntu 26.04** with:
 | Magic | 8.3 | layout editing and extraction |
 | KLayout | 0.29 | layout viewing and DRC |
 | Netgen | 1.5 | LVS |
-| Python | 3.14 | tooling (3.9 or later is sufficient) |
+| Python | 3.14 | tooling (3.11 or later is sufficient) |
 
 **ngspice 42 or later is required.** Earlier versions do not report the
 BSIM4 instance parameters that the characterization flow saves, and the
@@ -457,21 +457,21 @@ pytest
 ```
 
 The test suite constructs an analytic device model of its own, so it
-passes with no simulation data present. 178 tests should pass; 161 of
-them need no databases.
+passes with no simulation data present; the tests that need the real
+databases are skipped until those exist.
 
 The characterization databases are not in the repository — they are
-several hundred megabytes each. Generate them by running the
-characterization deck (see
-[Characterization](../README.md#characterization) in the top-level
-README) and converting the result:
+about 550 MB each. With the environment sourced, `PDK_ROOT` and
+`ngspice` are already set, and each database is one command and about
+fifteen minutes:
 
 ```bash
-python scripts/characterize_nfet.py --float32
-python scripts/characterize_pfet.py --float32
+scripts/run_corners.sh nfet typical
+scripts/run_corners.sh pfet typical
 ```
 
-Then:
+[Characterization](../README.md#characterization) in the top-level
+README has the details. Then:
 
 ```bash
 moslut-ui

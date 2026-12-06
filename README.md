@@ -9,13 +9,14 @@ result as a dense multidimensional table. Design then proceeds in the
 g<sub>m</sub>/I<sub>D</sub> coordinate system — by inversion level and
 channel length rather than by gate voltage — with the table supplying
 every small-signal quantity the compact model knows. A Python library
-exposes device queries, circuit-block analysis, design-space search and
-process-corner envelopes; a browser interface exposes the same
-functionality without code.
+(`moslut`) exposes device queries, an operating-point calculator,
+circuit-block analysis, design-space search and process-corner
+envelopes; a browser interface exposes the same functionality without
+code.
 
 The method follows Silveira, Flandre and Jespers [1] and the systematic
 treatment in Jespers and Murmann [2]. The implementation is specific to
-GF180MCU in its characterization deck and its process constants, and
+GF180MCU in its characterization decks and its process constants, and
 general in everything else.
 
 ```python
@@ -38,7 +39,7 @@ ota = ota_5t(
 )
 
 ota["Av"], ota["GBW"], ota["PM_est"]
-# (247.5, 11.69e6, 85.9)
+# (248.0, 11.69e6, 85.9)
 ```
 
 ---
@@ -47,11 +48,13 @@ ota["Av"], ota["GBW"], ota["PM_est"]
 
 - [Overview](#overview)
 - [Installation](#installation)
-- [The browser interface](#the-browser-interface)
 - [Characterization](#characterization)
+- [The browser interface](#the-browser-interface)
 - [Library](#library)
 - [Accuracy and scope](#accuracy-and-scope)
+- [Repository layout](#repository-layout)
 - [Documentation](#documentation)
+- [Licence](#licence)
 - [References](#references)
 
 ---
@@ -73,17 +76,24 @@ and a design question can be asked as it is naturally posed:
 > be to carry 100 µA?
 
 The databases cover both 3.3 V devices over channel length, body bias,
-drain voltage and gate voltage — 34 quantities on a (30, 7, 33, 331)
-grid — including the intrinsic charge-based capacitance matrix, the
-overlap and junction capacitances, the model's own saturation voltage,
-and the effective device geometry. Circuit blocks built on the tables
-report their assumptions alongside their results.
+drain voltage and gate voltage: 34 quantities on a (74, 7, 33, 331)
+grid — 74 lengths from 0.28 µm to 9.86 µm, seven body biases up to
+1.2 V, and V<sub>DS</sub> and V<sub>GS</sub> up to 3.3 V in steps of
+0.1 V and 10 mV. They include the intrinsic charge-based capacitance
+matrix, the overlap and junction capacitances, the model's own
+saturation voltage, and the effective device geometry. Circuit blocks
+built on the tables report their assumptions alongside their results.
 
 ---
 
 ## Installation
 
+Python 3.11 or later.
+
 ```bash
+git clone https://github.com/ZumZuo/moslut.git
+cd moslut
+
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
@@ -92,9 +102,60 @@ pytest
 
 The package depends on NumPy, SciPy and Matplotlib only. The test
 suite constructs an analytic device model of its own and therefore
-passes without any simulation data present.
+passes without any simulation data present; the tests that need the
+real databases are skipped until those exist.
 
-Regenerating the databases requires ngspice and the GF180MCU PDK.
+The install is editable (`-e`) so that the interface finds the
+databases in the repository's `data/` directory. With a regular
+install, tell it where they are: `moslut-ui --data path/to/data`.
+
+---
+
+## Characterization
+
+The databases are not in the repository — one is about 550 MB — and
+are built on your own machine from the PDK. That needs ngspice 42 or
+later and an installed GF180MCU: the `gf180mcuD` tree that Open_PDKs or
+ciel installs. [environment/](environment/README.md) describes both
+installations.
+
+```bash
+export PDK_ROOT=/path/to/PDKs      # the directory that holds gf180mcuD/
+
+scripts/run_corners.sh nfet typical
+scripts/run_corners.sh pfet typical
+```
+
+Each command fills in a deck template from [decks/](decks/), runs it in
+ngspice, and converts the result to
+`data/gf180_<device>_3v3_typical.npz`. One corner of one device takes
+about fifteen minutes to simulate and needs 2 GB for its RAW file,
+which is deleted once it has been converted.
+
+Without a corner name the script builds all five — `typical`, `ff`,
+`ss`, `fs`, `sf` — which the Corners panel and `moslut.corners` then
+use. Each corner of both devices occupies about 1.5 GB of memory once
+loaded, so build the ones you will use.
+
+The deck sweeps a single 2.8 µm device: a two-dimensional DC sweep in
+V<sub>GS</sub> and V<sub>DS</sub>, nested inside loops over body bias
+and a geometric ladder of channel lengths, with one binary RAW plot
+appended per combination. The reasoning behind each saved quantity is
+in [DESIGN.md §1](DESIGN.md#1-characterization).
+
+A RAW file from the same test bench netlisted elsewhere — from an
+Xschem schematic, say — is converted on its own:
+
+```bash
+python scripts/characterize_nfet.py --float32 --raw path/to/nfet.raw
+python scripts/characterize_pfet.py --float32 --raw path/to/pfet.raw
+```
+
+A 2 GB binary sweep becomes a 550 MB database in about thirty seconds.
+The converter cannot read the length ladder out of a RAW file, so a
+sweep on a different grid needs the matching `--l-min`, `--l-max`,
+`--l-multiplier`, `--vsb` and `--width`; it refuses a file whose plot
+count or body biases disagree with them.
 
 ---
 
@@ -114,35 +175,19 @@ serves a local page at `http://127.0.0.1:8765/` with five panels:
 | Matching | shortest channel length meeting a mismatch budget |
 | Corners | worst-case envelope across process corners |
 
-The server is built on the Python standard library, binds to the
-loopback interface only, and reads the local databases. Results are
-typeset as symbols with subscripts, and every quantity is labelled with
-the width it refers to.
+Each panel has its own instructions under "How to use this tab".
+Results are typeset as symbols with subscripts, and every quantity is
+labelled with the width it refers to.
 
----
+`--data` names the directory holding the databases, `--port` the port,
+`--vdd` the supply, and `--no-browser` keeps it from opening a window.
+The first request loads the databases, which takes about ten seconds
+and 1.5 GB of memory for one corner.
 
-## Characterization
-
-The device is swept in ngspice under Xschem control: a two-dimensional
-DC sweep in V<sub>GS</sub> and V<sub>DS</sub>, nested inside loops over
-body bias and a geometric ladder of channel lengths, with one binary
-RAW plot appended per combination. The deck and the reasoning behind
-each saved quantity are given in [DESIGN.md §1](DESIGN.md#1-characterization).
-
-The RAW output is converted with
-
-```bash
-python scripts/characterize_nfet.py --float32
-python scripts/characterize_pfet.py --float32
-```
-
-A binary sweep of roughly 800 MB becomes a 220 MB database in about fifteen
-seconds. All five process corners of a device are simulated and
-converted with a single command:
-
-```bash
-scripts/run_corners.sh nfet path/to/nfet_template.spice
-```
+The server is built on the Python standard library. It binds to the
+loopback interface only and answers only requests addressed to
+`127.0.0.1` or `localhost`, so neither another machine nor a page on
+another site can use it.
 
 ---
 
@@ -152,12 +197,15 @@ scripts/run_corners.sh nfet path/to/nfet_template.spice
 |---|---|
 | `moslut.lut` | `MOSLUT`: the characterized device, queried by bias or by g<sub>m</sub>/I<sub>D</sub> |
 | `moslut.design` | `DesignKit`; width scaling; diode-connected bias; mismatch and noise |
+| `moslut.calculator` | the operating point from whatever facts are known |
 | `moslut.blocks` | closed-form analysis of eight circuit topologies |
 | `moslut.search` | constrained sweeps, optimization and Pareto fronts |
 | `moslut.compare` | NFET against PFET at matched bias |
 | `moslut.corners` | process-corner envelopes |
 | `moslut.plotting` | the standard plot set |
 | `moslut.characterize` | RAW sweep to database |
+| `moslut.ngspice_raw` | reader for ngspice RAW files, binary or ASCII |
+| `moslut.ui` | the browser interface |
 
 ### Device queries
 
@@ -176,6 +224,26 @@ surrounding the request and interpolates the resulting operating points;
 it never interpolates the g<sub>m</sub>/I<sub>D</sub> ratio directly.
 Derived quantities are formed from interpolated primitives, so the
 returned operating point satisfies its own algebra.
+
+### Operating point from what is known
+
+```python
+from moslut.calculator import calculate
+
+point = calculate(
+    nmos,
+    [("gm/ID", 15), ("L", 1e-6), ("VDS", 1.2), ("VSB", 0.0), ("cgg", 50e-15)],
+)
+
+point["solved"]                       # ['VGS', 'W']
+point["op"]["W"], point["op"]["ID"]   # 22.7e-6, 15.2e-6
+```
+
+A device at a fixed drain and body bias has three unknowns — the gate,
+the length and the width — and `calculate` takes any facts that pin
+them: here an inversion level and a length fix the gate, and a gate
+capacitance of 50 fF fixes the width. Give a current and a width
+instead of a length and the length is solved.
 
 ### Design-space search
 
@@ -205,11 +273,12 @@ print_worst_case(worst_case(lambda kit: ota_5t(kit, ...), corners))
 ### Examples
 
 ```
+examples/basic.py             lookup and sizing
 examples/ota_5t.py            sizing, constrained search, Pareto front
 examples/current_mirror.py    systematic error and matching
 examples/compare_devices.py   NFET against PFET
 examples/standard_plots.py    the canonical g_m/I_D plot set
-examples/basic.py             lookup and sizing
+examples/plots.py             the plotting helpers one by one
 ```
 
 ---
@@ -228,9 +297,9 @@ first-generation database without the overlap terms still loads, and
 blocks built on it report their bandwidth figures as optimistic.
 
 **Effective width.** Current density and every per-width quantity are
-normalized by the effective width, which the PDK offsets from the drawn
-width by +20 nm for the NFET and −20 nm for the PFET. Sizing returns
-both widths.
+normalized by the effective width, which in this PDK is 20 nm narrower
+than the drawn width for the NFET and 20 nm wider for the PFET. Sizing
+returns both widths.
 
 **Mismatch.** Threshold and current-factor coefficients are read from
 the PDK's statistical model rather than estimated, together with its
@@ -250,6 +319,21 @@ The complete list is in [DESIGN.md §16](DESIGN.md#16-assumptions-collected).
 
 ---
 
+## Repository layout
+
+```
+moslut/         the package
+decks/          ngspice characterization decks, as templates
+scripts/        simulate and convert; convert only
+examples/       runnable design examples
+tests/          the test suite
+DESIGN.md       the technical reference
+environment/    optional: installing the open-source tools and PDKs
+data/, raw/     databases and RAW sweeps, built locally and not tracked
+```
+
+---
+
 ## Documentation
 
 [**DESIGN.md**](DESIGN.md) is the technical reference: the
@@ -257,6 +341,22 @@ characterization procedure, the numerical methods, the conventions the
 data obeys, the equations of every circuit block, the rationale for the
 search and corner strategies, the testing approach, and every assumption
 in one place.
+
+[**environment/**](environment/README.md) is a separate, optional
+guide: how the surrounding open-source flow — ngspice, Xschem, Magic,
+KLayout, Netgen, and the GF180MCU and SKY130 PDKs — was built and
+configured on the machine MOS LUT was developed on, with the scripts
+that switch between PDKs.
+
+---
+
+## Licence
+
+Apache-2.0; see [LICENSE](LICENSE) and [NOTICE](NOTICE).
+
+MOS LUT contains no PDK. The databases you build with it are derived
+from the PDK's device models and remain subject to the PDK's own
+licence — Apache-2.0 for GF180MCU.
 
 ---
 
