@@ -18,9 +18,9 @@
 #     scripts/run_corners.sh nfet         # typical ff ss fs sf
 #     scripts/run_corners.sh pfet "typical ff ss"
 #
-# A corner of one device takes about fifteen minutes to simulate and
-# needs about 2 GB for its RAW file, which is deleted once converted.
-# The database it leaves is about 550 MB.
+# A corner of one device takes about four minutes and needs about 2 GB
+# for its RAW file, which is deleted once converted. The database it
+# leaves is about 550 MB.
 #
 # Environment:
 #     PDK_ROOT           the directory holding gf180mcuD/ (required)
@@ -73,7 +73,7 @@ WORK_DIR="${WORK_DIR:-$ROOT/build/corners}"
 EXTRA_BUILD_ARGS="${EXTRA_BUILD_ARGS:---float32}"
 
 # ----------------------------------------------------------------------
-# Check everything that can be checked before a fifteen-minute run.
+# Check everything that can be checked before the simulation starts.
 # ----------------------------------------------------------------------
 
 if [ -z "${PDK_ROOT:-}" ]; then

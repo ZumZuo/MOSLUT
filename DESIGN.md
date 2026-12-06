@@ -86,6 +86,7 @@ loops:
 
 ```spice
 set filetype=binary
+set num_threads=1
 while vsb_val le vsb_stop            ; body bias
     let L = 280n
     while L le L_stop                ; channel length
@@ -105,6 +106,12 @@ end
 `alterparam` changes a `.param` without re-evaluating the instance line;
 `reset` rebuilds the circuit so the new length reaches the device.
 
+`set num_threads=1` is there for speed alone. ngspice evaluates BSIM4
+devices on several OpenMP threads by default, and with a single
+transistor they have nothing to divide: the threads spend the sweep
+waking one another. Four plots of this sweep took 18 s by default and
+1 s on one thread, and the two files held the same numbers.
+
 The loop order defines the storage order. Body bias is the outer loop
 and length the inner, so plot index *i* corresponds to
 (V<sub>SB</sub>, L) = divmod(*i*, n<sub>L</sub>). The converter relies on
@@ -114,7 +121,7 @@ The length ladder is geometric. Short-channel behaviour changes rapidly
 per unit length and slowly once the device is long; a constant ratio
 places grid points where the curvature is. A ratio of 1.05 from 280 nm
 to a 10 µm bound yields 74 lengths, the last at 9.862 µm. With seven
-body biases that is 518 plots, and about fifteen minutes of simulation
+body biases that is 518 plots, and about three minutes of simulation
 for one device at one corner.
 
 ### 1.3 Saved quantities

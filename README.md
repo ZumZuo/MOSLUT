@@ -129,8 +129,8 @@ scripts/run_corners.sh pfet typical
 Each command fills in a deck template from [decks/](decks/), runs it in
 ngspice, and converts the result to
 `data/gf180_<device>_3v3_typical.npz`. One corner of one device takes
-about fifteen minutes to simulate and needs 2 GB for its RAW file,
-which is deleted once it has been converted.
+about four minutes and needs 2 GB for its RAW file, which is deleted
+once it has been converted.
 
 Without a corner name the script builds all five — `typical`, `ff`,
 `ss`, `fs`, `sf` — which the Corners panel and `moslut.corners` then

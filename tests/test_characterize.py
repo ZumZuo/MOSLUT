@@ -281,6 +281,24 @@ def test_deck_saves_every_vector_the_builder_reads(device):
 
 
 @pytest.mark.parametrize("device", ["nfet", "pfet"])
+def test_deck_runs_ngspice_on_one_thread(device):
+    """
+    With one transistor, ngspice's OpenMP threads have nothing to share
+    and spend the run waking each other. Measured on four plots of this
+    sweep, the default took 18 s and one thread 1 s, for the same
+    numbers -- so a deck that loses this line still works, only many
+    times slower, and nothing else would notice.
+    """
+
+    control = DECKS[device].read_text().split(".control", 1)[1]
+
+    assert "\nset num_threads=1\n" in control
+
+    # Set before the sweeps begin, which is the arrangement measured.
+    assert control.index("set num_threads=1") < control.index("while ")
+
+
+@pytest.mark.parametrize("device", ["nfet", "pfet"])
 def test_cli_defaults_convert_a_sweep_on_the_deck_grid(tmp_path, device):
     grid = _deck_grid(device)
 

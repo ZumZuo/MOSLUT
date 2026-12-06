@@ -36,6 +36,13 @@ VDS D 0 3.3
 
 .control
 set filetype=binary
+
+* One thread. ngspice evaluates BSIM4 devices on several OpenMP threads
+* by default, and with a single transistor they have nothing to share:
+* they spend the run waking each other, which makes the sweep many
+* times slower. The numbers are the same either way.
+set num_threads=1
+
 shell rm -f @OUT@
 let vsb_val = 0
 let vsb_step = 0.2

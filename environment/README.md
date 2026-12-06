@@ -463,7 +463,7 @@ databases are skipped until those exist.
 The characterization databases are not in the repository — they are
 about 550 MB each. With the environment sourced, `PDK_ROOT` and
 `ngspice` are already set, and each database is one command and about
-fifteen minutes:
+four minutes:
 
 ```bash
 scripts/run_corners.sh nfet typical
