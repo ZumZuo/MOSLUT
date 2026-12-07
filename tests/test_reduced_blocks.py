@@ -534,9 +534,10 @@ def test_intrinsic_load_table_makes_the_result_optimistic(
     extended_nfet_path, synthetic_pfet_path,
 ):
     # The driver's table is complete, but the load's has only the
-    # intrinsic matrix, and the load's drain capacitance is part of
-    # C_out, so the result is still optimistic and the note says which
-    # table is to blame. C_in reads only the driver, so it is not named.
+    # intrinsic matrix, and the load's drain and gate-drain capacitances
+    # are part of C_out, so the result is still optimistic and the note
+    # says which table is to blame. C_in reads only the driver, so it is
+    # not named.
     kit = DesignKit(
         nmos=MOSLUT.load(extended_nfet_path),
         pmos=MOSLUT.load(synthetic_pfet_path),
@@ -548,9 +549,9 @@ def test_intrinsic_load_table_makes_the_result_optimistic(
     (warning,) = [w for w in result["warnings"] if "optimistic" in w]
 
     assert warning == (
-        "the junction term of cdb is missing from the synthetic_pfet "
-        "(typical) table and kit.cgdo_p is zero, so C_out, f_3db and GBW "
-        "are optimistic"
+        "the overlap term of cgd and the junction term of cdb are missing "
+        "from the synthetic_pfet (typical) table and kit.cgdo_p is zero, so "
+        "C_out, f_3db and GBW are optimistic"
     )
     assert not any(
         "Miller effect is modelled" in a for a in result["assumptions"]

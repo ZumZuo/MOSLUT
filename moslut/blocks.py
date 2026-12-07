@@ -1049,11 +1049,23 @@ def common_source(
     which_load = "p" if kit._normalise(device) == "n" else "n"
 
     # C_in reads only the driver, while C_out, and the bandwidths that
-    # follow from it, read the driver's drain and the load.
+    # follow from it, read the driver's drain and the load. A current
+    # source has its gate at an AC ground, so its cgd loads the output
+    # as well as its cdb. A diode has its gate on the output and its
+    # source on the rail, so its cgs and cgb load the output, while its
+    # cgd joins the gate to the drain, which is the same node, and so
+    # carries no current (and no overlap stand-in is added for it).
     output_needs = [(device, ("cgd", "cdb"), True)]
 
+    load_pairs = {
+        "current_source": ("cdb", "cgd"),
+        "diode": ("cdb", "cgs", "cgb"),
+    }
+
     if m_load is not None:
-        output_needs.append((which_load, ("cdb",), True))
+        output_needs.append(
+            (which_load, load_pairs[load], load == "current_source")
+        )
 
     capacitance = _capacitance_groups(
         kit,
@@ -1117,11 +1129,18 @@ def common_source(
             + C_out_extra
         )
 
-        if m_load is not None:
-            C_out += cap(m_load, "cdb") + _overlap(
-                kit,
-                which_load,
-                m_load["W"],
+        if load == "current_source":
+            C_out += (
+                cap(m_load, "cdb")
+                + cap(m_load, "cgd")
+                + _overlap(kit, which_load, m_load["W"])
+            )
+
+        elif load == "diode":
+            C_out += (
+                cap(m_load, "cdb")
+                + cap(m_load, "cgs")
+                + cap(m_load, "cgb")
             )
 
         bandwidth["C_out"] = float(C_out)

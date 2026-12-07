@@ -341,3 +341,73 @@ def test_mirror_pole_by_hand(device, extended_kit):
     m3 = result["devices"]["M3"]
 
     assert result["f_p_mirror"] == m3["gm"] / (TWO_PI * result["C_mirror"])
+
+
+# ----------------------------------------------------------------------
+# The common-source output node carries the load's own capacitance
+# ----------------------------------------------------------------------
+
+@pytest.mark.parametrize("device", ["n", "p"])
+def test_common_source_output_capacitance_by_hand(device, extended_kit):
+    # A current source has its gate at an AC ground, so its gate-drain
+    # capacitance loads the output, and a diode has its gate on the
+    # output and its source on the rail, so its gate-source and
+    # gate-bulk capacitances do, while its gate-drain one is shorted.
+    def parts(m, *pairs):
+        total = 0.0
+
+        for pair in pairs:
+            value = abs(scale_to_width(m, pair))
+
+            partner = {"cgd": "cgdo", "cgs": "cgso", "cdb": "capbd"}.get(pair)
+
+            if partner:
+                value += abs(scale_to_width(m, partner))
+
+            total += value
+
+        return total
+
+    current = _cs("current_source")(extended_kit, device)
+    diode = _cs("diode")(extended_kit, device)
+    resistive = _cs("resistive")(extended_kit, device)
+
+    for result, load in (
+        (current, ("cdb", "cgd")),
+        (diode, ("cdb", "cgs", "cgb")),
+        (resistive, ()),
+    ):
+        m1 = result["devices"]["M1"]
+
+        expected = 1e-12 + parts(m1, "cdb", "cgd")
+
+        if load:
+            expected += parts(result["devices"]["MLOAD"], *load)
+
+        assert result["C_out"] == pytest.approx(expected, rel=1e-12, abs=0)
+
+    # The diode's gate is a large part of the node, about the size of
+    # the driver's own drain and gate-drain capacitance together.
+    load = diode["devices"]["MLOAD"]
+
+    assert parts(load, "cgs", "cgb") > 0.5 * parts(
+        diode["devices"]["M1"], "cdb", "cgd",
+    )
+
+
+def test_common_source_names_the_load_capacitance_it_lacks(tmp_path):
+    kit = _kit(tmp_path, TOTALS_ARRAYS, keep_p=_without("CGS_TOT"))
+
+    diode = _cs("diode")(kit, "n")
+    current = _cs("current_source")(kit, "n")
+
+    # Only the diode reads the load's cgs.
+    assert "C_out" not in diode
+    assert "C_out" in current
+
+    (warning,) = _left_out(diode)
+
+    assert warning == (
+        "C_out, f_3db and GBW are left out, as the synthetic_pfet (typical) "
+        "table lacks cgs_tot, with no intrinsic terms to stand in for them"
+    )
