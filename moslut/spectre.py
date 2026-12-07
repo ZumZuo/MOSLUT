@@ -633,13 +633,20 @@ def _read_length(path, device, device_path, index):
 
         for name in SAVED:
             variable = f"{device_path}:{name}"
+            present = variable in plot
 
-            if variable in plot:
-                found.setdefault(name, np.empty((n_vsb, n_vds, n_vgs)))
+            if position == 0:
+                if present:
+                    found[name] = np.empty((n_vsb, n_vds, n_vgs))
+
+            elif present != (name in found):
+                raise ValueError(
+                    f"{where} {'has' if present else 'has no'} {variable}, "
+                    f"unlike plot 0."
+                )
+
+            if present:
                 found[name][j, k, :] = plot.get(variable)
-
-            elif name in found:
-                raise ValueError(f"{where} has no {variable}, unlike plot 0.")
 
     missing = [name for name in REQUIRED if name not in found]
 
@@ -888,22 +895,9 @@ def read(folder, profile, device, corner=None, out=None, *, dtype="float32",
 
         device_path = info.get("device_path", device_path)
 
-    shape = device.shape
-    raw = {}
-    missing = []
-
-    for index in range(len(device.L)):
-        name = _length_name(index)
-        path = _result_file(folder, name)
-
-        if path is None:
-            missing.append(name)
-            continue
-
-        found = _read_length(path, device, device_path, index)
-
-        for quantity, values in found.items():
-            raw.setdefault(quantity, np.full(shape, np.nan))[index] = values
+    names = [_length_name(index) for index in range(len(device.L))]
+    paths = [_result_file(folder, name) for name in names]
+    missing = [name for name, path in zip(names, paths) if path is None]
 
     if missing:
         raise ValueError(
@@ -913,6 +907,15 @@ def read(folder, profile, device, corner=None, out=None, *, dtype="float32",
             f"the server, which does only what is missing, and copy "
             f"results/ back."
         )
+
+    shape = device.shape
+    raw = {}
+
+    for index, path in enumerate(paths):
+        found = _read_length(path, device, device_path, index)
+
+        for quantity, values in found.items():
+            raw.setdefault(quantity, np.full(shape, np.nan))[index] = values
 
     lost = [q for q, v in raw.items() if np.isnan(v).any()]
 
