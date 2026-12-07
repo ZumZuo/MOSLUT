@@ -302,6 +302,14 @@ def test_a_right_profile_passes_every_check(tmp_path):
     assert any("all 38 operating-point names" in message for _, message in result.checks)
 
 
+def test_a_device_that_answers_is_there_even_if_the_listing_is_cut(tmp_path):
+    stdout = _canned(_all_names()).replace("   308 : m.xm1.m0 d g s b", "+ cut")
+    result = pdk_tools.assess(_gf180(tmp_path), "nfet_03v3", stdout, "", 0)
+
+    assert result.ok, result.lines()
+    assert ("ok", "the device is at m.xm1.m0, as the profile says") in result.checks
+
+
 def test_a_wrong_device_path_is_found_from_the_listing(tmp_path):
     profile = _gf180(tmp_path, GF180.replace('device = "m.xm1.m0"', 'device = "m.xm1.m1"'))
 

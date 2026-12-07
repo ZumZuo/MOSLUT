@@ -77,10 +77,12 @@ Two open PDKs ship:
 
 - `gf180mcu`, the GlobalFoundries GF180MCU kit (`gf180mcuD`), with
   `nfet_03v3` and `pfet_03v3` at the corners typical, ff, ss, fs and
-  sf. This is the setup of the decks in `decks/` that the existing
-  GF180 tables were built with (W = 2.8 um, L from 280 nm to 10 um in
-  steps of about 5 %, VSB from 0 to 1.2 V in 0.2 V steps, VGS from 0
-  to 3.3 V in 10 mV steps and VDS from 0.1 to 3.3 V in 0.1 V steps).
+  sf. This is the setup that the existing GF180 tables were built
+  with, which is W = 2.8 um, 74 lengths from 280 nm to about 9.9 um in
+  steps of x1.05, VSB from 0 to 1.2 V in 0.2 V steps, VDS from 0.1 to
+  3.3 V in 0.1 V steps and VGS from 0 to 3.3 V in 10 mV steps, so
+  5,658,114 points per array and a table of about 550 MB. Its devices
+  also carry the Pelgrom constants of the PDK's mismatch section.
 - `sky130`, the SkyWater SKY130 kit (`sky130A`), with `nfet_01v8` and
   `pfet_01v8` at the corners tt, ff, ss, fs and sf, as
   `sky130.lib.spice` names them.
@@ -257,16 +259,15 @@ The ngspice setup of the profile works.
 
 The two notes are what we expect from these models, as SKY130 runs
 with tnoimod=1, where the model doesn't compute qinv, and the PFET has
-no gate-bulk overlap. For the GF180 setup of the decks in `decks/` it
-gives
+no gate-bulk overlap. For `gf180mcu` it gives
 
 ```
-gf180mcu nfet_03v3 (ngspice, corner typical), 0.03 s
+gf180mcu nfet_03v3 (ngspice, corner typical), 0.02 s
   ok       sm141064.ngspice has the sections typical, ff, ss, fs, sf for the corners typical, ff, ss, fs, sf
   ok       the library loads
   ok       the device is at m.xm1.m0, as the profile says
   ok       the scale is 1, as the library sets no scale
-  ok       L = 0.28 um and 10 um at W = 2.8 um come out as asked, so the grid is inside the model bins
+  ok       L = 0.28 um and 9.862 um at W = 2.8 um come out as asked, so the grid is inside the model bins
   ok       all 38 operating-point names the table uses exist
   ok       at VGS = 1.98 V, VDS = 1.65 V and L = 0.28 um, id = 0.0006057 A and gm = 0.0005636 S
 
@@ -275,7 +276,7 @@ gf180mcu pfet_03v3 (ngspice, corner typical), 0.02 s
   ok       the library loads
   ok       the device is at m.xm1.m0, as the profile says
   ok       the scale is 1, as the library sets no scale
-  ok       L = 0.28 um and 10 um at W = 2.8 um come out as asked, so the grid is inside the model bins
+  ok       L = 0.28 um and 9.862 um at W = 2.8 um come out as asked, so the grid is inside the model bins
   ok       all 38 operating-point names the table uses exist
   ok       at VGS = 1.98 V, VDS = 1.65 V and L = 0.28 um, id = 0.0002313 A and gm = 0.0002747 S
 

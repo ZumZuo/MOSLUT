@@ -744,8 +744,14 @@ def assess(profile, device, stdout, stderr, returncode, result=None, corner=None
     elements, scale = parse_listing(sections["listing"])
     transistors = _transistors(elements)
     names = [name for name, _ in transistors]
+    shown = parse_show(sections.get("shortest", ""))
 
-    if expected in names:
+    # ngspice may cut a long listing short, so a device that answers to
+    # "show" at the profile's path is there even when the listing
+    # doesn't have it.
+    answers = shown.get("id") is not None
+
+    if expected in names or answers:
         result.add("ok", f"the device is at {expected}, as the profile says")
 
     elif len(transistors) == 1:
@@ -781,8 +787,6 @@ def assess(profile, device, stdout, stderr, returncode, result=None, corner=None
             f"the library sets scale = {library_scale:g}, so the profile's "
             f"[ngspice] scale should be {library_scale:g}, not {setup.scale:g}",
         )
-
-    shown = parse_show(sections.get("shortest", ""))
 
     if not shown:
         if expected in names:
