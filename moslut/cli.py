@@ -5,7 +5,7 @@ package under one name:
     moslut info FILE...          what a table holds
     moslut check FILE...         what a table offers and what looks wrong
     moslut ui ...                the browser interface
-    moslut characterise ...      a table built from an ngspice RAW sweep
+    moslut characterise ...      tables built with ngspice from a PDK profile
 
 For `moslut info` we read only the small members of a table and the
 headers of its grid arrays, so it takes milliseconds even on a 550 MB
@@ -52,8 +52,8 @@ _PASSED_ON = {
     "ui": (_ui, "open the browser interface (options as for moslut-ui)"),
     "characterise": (
         _characterise,
-        "build a table from an ngspice RAW sweep (options as for "
-        "moslut-characterise)",
+        "build tables from a PDK profile with ngspice, or from a RAW "
+        "file with --from-raw (options as for moslut-characterise)",
     ),
 }
 

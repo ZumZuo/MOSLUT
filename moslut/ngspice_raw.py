@@ -60,6 +60,7 @@ def _read_header(handle, plot_index):
         "n_variables": None,
         "n_points": None,
         "names": [],
+        "unreported": [],
     }
 
     # Skip to the next plot's Title line.
@@ -139,6 +140,12 @@ def _read_header(handle, plot_index):
                     )
 
                 info["names"].append(fields[1])
+
+                # ngspice marks a vector it could not find with dims=0
+                # and writes zeros for it, so we keep a list of these
+                # rather than have them read as data.
+                if any(field.startswith("dims=") for field in fields[3:]):
+                    info["unreported"].append(fields[1])
 
 
 def _check_header(info, plot_index):
@@ -288,8 +295,10 @@ def iter_raw_plots(path):
     Yields
     ------
     dict
-        "title", "plotname", "flags", "n_points", "n_variables" and
-        "vectors", the last mapping each vector name to a 1-D array.
+        "title", "plotname", "flags", "n_points", "n_variables",
+        "vectors", which maps each vector name to a 1-D array, and
+        "unreported", the names that ngspice flagged with dims= because
+        it had no such vector, which it fills with zeros.
     """
 
     path = Path(path)
@@ -317,6 +326,7 @@ def iter_raw_plots(path):
                 "n_points": info["n_points"],
                 "n_variables": info["n_variables"],
                 "vectors": vectors,
+                "unreported": list(info["unreported"]),
             }
 
             plot_index += 1

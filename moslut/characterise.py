@@ -31,7 +31,12 @@ gives them.
 """
 
 import argparse
+import os
 import re
+import shutil
+import subprocess
+import sys
+import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -317,12 +322,90 @@ def _raw_provenance(raw_file, title):
 # Builder
 # ----------------------------------------------------------------------
 
+# The title moslut.ngspice_deck gives each plot, which is lowercased by
+# ngspice like everything else in the file.
+_TITLE = re.compile(
+    r"^moslut l=(?P<l>\S+)(?: scale=(?P<scale>\S+))? vsb=(?P<vsb>\S+)$"
+)
+
+
+def _vectors(device_path):
+    """
+    The vector names of the tables above for the device at
+    `device_path`, which is m.xm1.m0 in the GF180MCU decks.
+    """
+
+    path = device_path.lower()
+
+    def rename(group):
+        return {
+            name: vector.replace("m.xm1.m0", path)
+            for name, vector in group.items()
+        }
+
+    return (
+        rename(DEVICE_VECTORS),
+        rename(OPTIONAL_DEVICE_VECTORS),
+        rename(GEOMETRY_VECTORS),
+        rename(LENGTH_VECTORS),
+        path,
+    )
+
+
+def _title_point(title):
+    """The (L, VSB) a plot's title asks for, or None for another title."""
+
+    match = _TITLE.match((title or "").strip().lower())
+
+    if match is None:
+        return None
+
+    try:
+        scale = float(match.group("scale") or 1.0)
+
+        return float(match.group("l")) * scale, float(match.group("vsb"))
+
+    except ValueError:
+        return None
+
+
+def _plots(raw_files):
+    """Every plot of the RAW files, in order, with the file it came from."""
+
+    for raw_file in raw_files:
+        for plot in iter_raw_plots(raw_file):
+            yield raw_file, plot
+
+
+def _index(values, value, *, rtol=0.0, atol=0.0):
+    """The position of `value` in `values`, or None when it isn't there."""
+
+    found = np.flatnonzero(np.isclose(values, value, rtol=rtol, atol=atol))
+
+    return int(found[0]) if found.size == 1 else None
+
+
+def _increasing_vsb(values):
+    VSB = np.atleast_1d(np.asarray(values, dtype=float))
+
+    if VSB.ndim != 1 or VSB.size == 0 or np.any(np.diff(VSB) <= 0):
+        raise ValueError(
+            f"The body-bias points must be strictly increasing, got "
+            f"{', '.join(f'{value:g}' for value in VSB.ravel())} V. The "
+            f"deck has to sweep them in that order too."
+        )
+
+    return VSB
+
+
 def build_lut(
     *,
     raw_file,
     output_file,
     device_type,
-    model,
+    model=None,
+    device_path="m.xm1.m0",
+    L=None,
     W_char=2.8e-6,
     L_min=280e-9,
     L_max=10e-6,
@@ -330,6 +413,8 @@ def build_lut(
     VSB_values=None,
     technology="gf180mcu",
     corner=None,
+    meta=None,
+    source=None,
     dtype="float64",
     verbose=True,
 ):
@@ -337,15 +422,25 @@ def build_lut(
     Read an ngspice RAW sweep, binary or ASCII, and write a canonical
     LUT .npz through database.write().
 
-    The defaults for the width, the length ladder and the body-bias
-    points describe the decks in decks/; a deck that sweeps a different
-    grid needs the matching values here.
+    A RAW file written by a deck from moslut.ngspice_deck gives each
+    plot a title with the length and the body bias it was asked for, so
+    we place every plot by its title, whatever order the plots come in,
+    and the grid comes from the titles when L and VSB_values are not
+    given. A RAW file from a deck written by hand has no such titles,
+    and for it we take the plots as one per length within each body
+    bias, with the lengths in L or else the geometric ladder of L_min,
+    L_max and L_multiplier, and the body biases in VSB_values. Those
+    defaults are what the old GF180MCU decks swept.
 
     Parameters
     ----------
-    raw_file, output_file : path-like
-        The RAW file to read and the table to write, where ".npz" is
-        added to an output name that doesn't end in it.
+    raw_file : path-like, or a list of them
+        The RAW file to read, or several when the sweep was shared
+        between ngspice processes.
+
+    output_file : path-like
+        The table to write, where ".npz" is added to a name that
+        doesn't end in it.
 
     device_type : {"nfet", "pfet"}
         Selects the sign convention used to recover the sweep axes.
@@ -353,15 +448,33 @@ def build_lut(
     model : str
         PDK model name, stored as metadata.
 
+    device_path : str
+        The name under which ngspice reports the operating point of
+        the device, which is m.xm1.m0 for the instance XM1 of a
+        GF180MCU device.
+
+    L : array-like, optional
+        The lengths the deck swept, in m.
+
     W_char : float
         Device width used in the characterisation deck, in m.
 
     L_min, L_max, L_multiplier : float
-        The geometric length ladder the deck swept.
+        The geometric length ladder of a deck without titles, used when
+        L is not given.
 
     VSB_values : array-like, optional
-        Body-bias points in increasing order, which is the order the
-        deck has to sweep them in.
+        Body-bias points in increasing order.
+
+    meta : dict, optional
+        The description of the table, as PDK profiles give it through
+        Profile.table_meta(), which replaces model, technology, corner
+        and W_char. The width the model computes with and what the RAW
+        file says about the simulator are added to it.
+
+    source : str, optional
+        What the table records as its source, in place of the name and
+        title of the RAW file.
 
     dtype : {"float64", "float32"}
         Storage precision. float32 halves the file and still carries
@@ -380,11 +493,19 @@ def build_lut(
 
     sign = _sweep_sign(device_type)
 
-    if VSB_values is None:
-        VSB_values = DEFAULT_VSB_VALUES
+    raw_files = (
+        [Path(raw_file)]
+        if isinstance(raw_file, (str, Path))
+        else [Path(name) for name in raw_file]
+    )
 
-    raw_file = Path(raw_file)
+    if not raw_files:
+        raise ValueError("There is no RAW file to read.")
+
     output_file = Path(output_file)
+
+    if meta is not None:
+        W_char = float(meta.get("W", W_char))
 
     # We add .npz to a name without it, as np.savez_compressed did when
     # it wrote the table, since the interface and CornerSet look for
@@ -403,39 +524,79 @@ def build_lut(
             f"dtype must be 'float64' or 'float32', got '{dtype}'."
         )
 
-    VSB = np.atleast_1d(np.asarray(VSB_values, dtype=float))
+    (
+        device_vectors,
+        optional_device_vectors,
+        geometry_vectors,
+        length_vectors,
+        path,
+    ) = _vectors(device_path)
 
     # The table stores VSB as an increasing axis and the plots are
     # placed in the order given, so we check this before reading the
     # file rather than have the writer refuse the table at the end.
-    if VSB.ndim != 1 or VSB.size == 0 or np.any(np.diff(VSB) <= 0):
-        raise ValueError(
-            f"The body-bias points must be strictly increasing, got "
-            f"{', '.join(f'{value:g}' for value in VSB.ravel())} V. The "
-            f"deck has to sweep them in that order too."
-        )
+    if VSB_values is not None:
+        _increasing_vsb(VSB_values)
 
-    log(f"Reading {raw_file} ({raw_format(raw_file)})")
+    for raw in raw_files:
+        log(f"Reading {raw} ({raw_format(raw)})")
 
-    plots = iter_raw_plots(raw_file)
+    plots = _plots(raw_files)
 
-    first_plot = next(plots, None)
+    first = next(plots, None)
 
-    if first_plot is None:
-        raise ValueError(f"{raw_file} contains no plots.")
+    if first is None:
+        raise ValueError(f"{raw_files[0]} contains no plots.")
 
-    provenance = _raw_provenance(raw_file, first_plot["title"])
+    first_raw, first_plot = first
+
+    provenance = _raw_provenance(first_raw, first_plot["title"])
+
+    if source is not None:
+        provenance["source"] = source
+
+    titled = _title_point(first_plot["title"]) is not None
+
+    # With titles and no grid given, we read the titles of every plot
+    # first, which costs one more pass over the file.
+    if titled and (L is None or VSB_values is None):
+        points = [_title_point(plot["title"]) for _, plot in _plots(raw_files)]
+
+        if any(point is None for point in points):
+            raise ValueError(
+                "Some plots of the RAW file have a moslut title and some "
+                "don't, so we can't tell where they go."
+            )
+
+        if L is None:
+            L = np.unique(np.array([point[0] for point in points]))
+
+        if VSB_values is None:
+            VSB_values = np.unique(
+                np.round(np.array([point[1] for point in points]), 12)
+            )
+
+    if VSB_values is None:
+        VSB_values = DEFAULT_VSB_VALUES
+
+    VSB = _increasing_vsb(VSB_values)
+
+    if L is None:
+        L = make_geometric_axis(L_min, L_max, L_multiplier)
+
+    L = np.atleast_1d(np.asarray(L, dtype=float))
+
+    if L.ndim != 1 or L.size == 0 or np.any(np.diff(L) <= 0):
+        raise ValueError("The lengths must be strictly increasing.")
 
     # ------------------------------------------------------------------
     # Axes
     # ------------------------------------------------------------------
 
-    L = make_geometric_axis(L_min, L_max, L_multiplier)
+    vectors = first_plot["vectors"]
 
-    first = first_plot["vectors"]
-
-    VGS = np.unique(sign * first["v(g)"])
-    VDS = np.unique(sign * first["v(d)"])
+    VGS = np.unique(sign * vectors["v(g)"])
+    VDS = np.unique(sign * vectors["v(d)"])
 
     # Read with the wrong sign convention, every gate and drain voltage
     # comes out negative. Caught here because the per-plot checks would
@@ -444,7 +605,7 @@ def build_lut(
         other = "an NFET" if device_type == "pfet" else "a PFET"
 
         raise ValueError(
-            f"Read as {device_type}, {raw_file} has no positive gate or "
+            f"Read as {device_type}, {first_raw} has no positive gate or "
             f"drain voltage: the gate runs {VGS[0]:.3f} to "
             f"{VGS[-1]:.3f} V and the drain {VDS[0]:.3f} to "
             f"{VDS[-1]:.3f} V. It looks like {other} sweep."
@@ -466,28 +627,43 @@ def build_lut(
     expected_plots = n_l * n_vsb
 
     # ------------------------------------------------------------------
-    # Fill, VSB outer and L inner, matching the deck's loop order
+    # Fill
     # ------------------------------------------------------------------
 
     shape = (n_l, n_vsb, n_vds, n_vgs)
 
-    # Which optional quantities did this deck actually record?
-    available = set(first)
+    # ngspice writes a column of zeros, flagged with dims=, for a name
+    # the device doesn't have, so those count as not recorded.
+    unreported = set(first_plot.get("unreported", ()))
+    available = set(vectors) - unreported
 
-    wanted = dict(DEVICE_VECTORS)
+    wanted = dict(device_vectors)
 
-    for name, vector_name in OPTIONAL_DEVICE_VECTORS.items():
+    for name, vector_name in optional_device_vectors.items():
         if vector_name in available:
             wanted[name] = vector_name
 
     for name, parameter in OPTIONAL_INSTANCE_PARAMETERS.items():
-        vector_name = f"@m.xm1.m0[{parameter}]"
+        vector_name = f"@{path}[{parameter}]"
 
         if vector_name in available:
             wanted[name] = vector_name
 
     for name, parameter in INSTANCE_PARAMETERS.items():
-        wanted[name] = f"@m.xm1.m0[{parameter}]"
+        wanted[name] = f"@{path}[{parameter}]"
+
+    absent = sorted(
+        name
+        for name, vector_name in wanted.items()
+        if vector_name not in available
+    )
+
+    if absent:
+        raise ValueError(
+            f"The RAW file has no {', '.join(absent)} for the device "
+            f"{path}, or ngspice wrote them as zeros because the device "
+            f"doesn't report them. Check the device name in the profile."
+        )
 
     missing = [
         name
@@ -503,24 +679,55 @@ def build_lut(
         for name in wanted
     }
 
-    geometry = {name: [] for name in GEOMETRY_VECTORS}
-    per_length = {name: np.full(n_l, np.nan) for name in LENGTH_VECTORS}
+    filled = np.zeros((n_l, n_vsb), dtype=bool)
+
+    geometry = {name: [] for name in geometry_vectors}
+    per_length = {name: np.full(n_l, np.nan) for name in length_vectors}
 
     seen = 0
 
-    for plot_index, plot in enumerate(
-        _chain(first_plot, plots)
-    ):
-        if plot_index >= expected_plots:
-            raise ValueError(
-                f"The RAW file holds more than the expected "
-                f"{expected_plots} plots ({n_l} L values x {n_vsb} "
-                f"VSB values). Check L_multiplier: the deck and this "
-                f"builder must agree on the length ladder."
-            )
+    for plot_index, (raw, plot) in enumerate(_chain(first, plots)):
+        if titled:
+            point = _title_point(plot["title"])
 
-        # VSB outer, L inner, matching the deck's loop order.
-        vsb_idx, l_idx = divmod(plot_index, n_l)
+            if point is None:
+                raise ValueError(
+                    f"Plot {plot_index} of {raw.name} has the title "
+                    f"{plot['title']!r}, while the plots before it have "
+                    f"moslut titles."
+                )
+
+            l_idx = _index(L, point[0], rtol=1e-9)
+            vsb_idx = _index(VSB, point[1], atol=1e-9)
+
+            if l_idx is None or vsb_idx is None:
+                raise ValueError(
+                    f"Plot {plot_index} of {raw.name} is for L = "
+                    f"{point[0]:g} m and VSB = {point[1]:g} V, which is "
+                    f"not a point of the grid we were given."
+                )
+
+            if filled[l_idx, vsb_idx]:
+                raise ValueError(
+                    f"The RAW file holds L = {point[0]:g} m at VSB = "
+                    f"{point[1]:g} V twice (plot {plot_index} of "
+                    f"{raw.name}), which is what ngspice writes when a "
+                    f"step of its loop failed."
+                )
+
+        else:
+            if plot_index >= expected_plots:
+                raise ValueError(
+                    f"The RAW file holds more than the expected "
+                    f"{expected_plots} plots ({n_l} L values x {n_vsb} "
+                    f"VSB values). Check L_multiplier: the deck and this "
+                    f"builder must agree on the length ladder."
+                )
+
+            # VSB outer, L inner, matching the old decks' loop order.
+            vsb_idx, l_idx = divmod(plot_index, n_l)
+
+        filled[l_idx, vsb_idx] = True
 
         vectors = plot["vectors"]
 
@@ -541,8 +748,8 @@ def build_lut(
 
         # Geometry: bias-independent, so one sample per plot is
         # enough, but check the whole vector really is constant.
-        for name, vector_name in GEOMETRY_VECTORS.items():
-            if vector_name not in vectors:
+        for name, vector_name in geometry_vectors.items():
+            if vector_name not in vectors or vector_name in unreported:
                 continue
 
             values = vectors[vector_name]
@@ -556,8 +763,8 @@ def build_lut(
 
             geometry[name].append(float(values[0]))
 
-        for name, vector_name in LENGTH_VECTORS.items():
-            if vector_name not in vectors:
+        for name, vector_name in length_vectors.items():
+            if vector_name not in vectors or vector_name in unreported:
                 continue
 
             value = float(vectors[vector_name][0])
@@ -575,6 +782,17 @@ def build_lut(
                 )
 
         seen += 1
+
+    if titled and not filled.all():
+        gaps = np.argwhere(~filled)
+
+        l_idx, vsb_idx = gaps[0]
+
+        raise ValueError(
+            f"The RAW file has no plot for {len(gaps)} of the "
+            f"{expected_plots} points of the grid, the first being L = "
+            f"{L[l_idx]:g} m at VSB = {VSB[vsb_idx]:g} V."
+        )
 
     if seen != expected_plots:
         raise ValueError(
@@ -685,16 +903,20 @@ def build_lut(
             },
             **arrays,
         },
-        meta={
-            "device_type": device_type,
-            "technology": technology,
-            "model": model,
-            "corner": corner if corner is not None else "unspecified",
-            "W": W_char,
-            "W_eff": extras.get("W_EFF"),
-            "nf": extras.get("NF"),
-            **provenance,
-        },
+        meta=(
+            {**meta, "W_eff": extras.get("W_EFF"), **provenance}
+            if meta is not None
+            else {
+                "device_type": device_type,
+                "technology": technology,
+                "model": model or f"{device_type}_03v3",
+                "corner": corner if corner is not None else "unspecified",
+                "W": W_char,
+                "W_eff": extras.get("W_EFF"),
+                "nf": extras.get("NF"),
+                **provenance,
+            }
+        ),
         dtype=storage.name,
     )
 
@@ -713,6 +935,259 @@ def build_lut(
         "capacitance_report": report,
         "output_file": output_file,
     }
+
+
+# ----------------------------------------------------------------------
+# Running ngspice from a profile
+# ----------------------------------------------------------------------
+
+# ngspice exits with 0 after most of what goes wrong inside a .control
+# block, so we look for these in its output. They are what the decks
+# print when a step of the loop fails (a length outside the model's
+# bins, a vector or parameter that isn't there, a write that failed),
+# and a run that went well prints none of them.
+_SILENT_FAILURES = re.compile(
+    r"^\s*Error\b|skipped|ignored|could not find a valid modelname|"
+    r"no writable vector|is not available|No such file or directory|"
+    r"circuit not parsed",
+    re.IGNORECASE,
+)
+
+
+def _ngspice(executable=None):
+    """The ngspice program, from `executable`, $MOSLUT_NGSPICE or PATH."""
+
+    name = executable or os.environ.get("MOSLUT_NGSPICE") or "ngspice"
+    found = shutil.which(name)
+
+    if found is None:
+        raise RuntimeError(
+            f"Can't find ngspice ('{name}'). Install it, put it on PATH, "
+            f"or set MOSLUT_NGSPICE to the program."
+        )
+
+    return found
+
+
+def _log_problems(log_file, limit=6):
+    """The lines of an ngspice log that say a step went wrong."""
+
+    lines = Path(log_file).read_text(errors="replace").splitlines()
+
+    return [line.strip() for line in lines if _SILENT_FAILURES.search(line)][
+        :limit
+    ]
+
+
+def _check_run(status, log_file, raw_file):
+    """Turn what ngspice did, and what it did silently, into an error."""
+
+    from .ngspice_deck import FAIL_MARK, FAIL_STATUS
+
+    text = Path(log_file).read_text(errors="replace")
+
+    if status == FAIL_STATUS:
+        found = [line for line in text.splitlines() if FAIL_MARK in line]
+        detail = found[0].split(FAIL_MARK, 1)[1].strip() if found else ""
+
+        raise RuntimeError(
+            f"ngspice did not simulate the length it was asked for "
+            f"({detail}), which happens when the length is outside every "
+            f"bin of the model. See {log_file}."
+        )
+
+    if status != 0:
+        tail = "\n  ".join(text.strip().splitlines()[-8:])
+
+        raise RuntimeError(
+            f"ngspice stopped with exit status {status}. The end of its "
+            f"output ({log_file}) is:\n  {tail}"
+        )
+
+    problems = _log_problems(log_file)
+
+    if problems:
+        raise RuntimeError(
+            f"ngspice finished, but its output ({log_file}) says that "
+            f"something went wrong:\n  " + "\n  ".join(problems)
+        )
+
+    if not Path(raw_file).is_file() or Path(raw_file).stat().st_size == 0:
+        raise RuntimeError(
+            f"ngspice finished without writing {Path(raw_file).name}. See "
+            f"{log_file}."
+        )
+
+
+def characterise(
+    profile,
+    device,
+    corner,
+    *,
+    pdk_root=None,
+    out_dir=".",
+    keep_raw=False,
+    jobs=1,
+    ngspice=None,
+    dtype="float32",
+    verbose=True,
+):
+    """
+    Characterise one device of a PDK profile at one corner with ngspice
+    and write its table, which is returned as a Path.
+
+    We write the deck of moslut.ngspice_deck into a work folder inside
+    `out_dir`, run ngspice on it, build the table from the RAW file and
+    check it with database.check(). The table goes to
+    out_dir/<profile.table_name(device, corner)>. With jobs above 1 the
+    lengths are shared between that many ngspice processes, which run
+    at the same time. The RAW files are removed at the end unless
+    keep_raw is set, in which case they are moved next to the table.
+    When ngspice fails, the work folder keeps the deck and the log of
+    the run, and the error says where it is.
+    """
+
+    from . import pdk as _pdk
+    from .ngspice_deck import write_deck
+
+    if not isinstance(profile, _pdk.Profile):
+        profile = _pdk.load(profile)
+
+    device = device if isinstance(device, _pdk.Device) else profile.device(device)
+    setup = profile.simulator("ngspice")
+
+    # We read these first, so that a wrong device, corner or profile is
+    # reported before anything runs.
+    meta = profile.table_meta(device, corner, "ngspice")
+    setup.section(corner)
+
+    root = profile.root(pdk_root)
+
+    if not root.is_dir():
+        raise ValueError(f"The PDK folder {root} doesn't exist.")
+
+    program = _ngspice(ngspice)
+
+    jobs = max(1, min(int(jobs), len(device.L)))
+
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    table = out_dir / profile.table_name(device, corner)
+    stem = table.name[: -len(".npz")]
+
+    work = Path(tempfile.mkdtemp(prefix=f".{stem}-", dir=out_dir))
+
+    parts = [
+        [float(v) for v in part]
+        for part in np.array_split(np.asarray(device.L), jobs)
+    ]
+
+    raws = [work / f"part{index + 1}.raw" for index in range(jobs)]
+    logs = [work / f"part{index + 1}.log" for index in range(jobs)]
+
+    def log(message=""):
+        if verbose:
+            print(message, flush=True)
+
+    log(
+        f"Characterising {device.name} of {profile.name} at {corner} with "
+        f"ngspice, {len(device.L)} lengths x {len(device.VSB)} body biases "
+        f"in {jobs} process{'es' if jobs > 1 else ''}"
+    )
+
+    succeeded = False
+
+    try:
+        processes = []
+
+        for index, lengths in enumerate(parts):
+            deck = work / f"part{index + 1}.spice"
+            deck.write_text(
+                write_deck(
+                    profile,
+                    device,
+                    corner,
+                    root,
+                    raws[index].name,
+                    lengths=lengths,
+                )
+            )
+
+            with open(logs[index], "wb") as handle:
+                processes.append(
+                    subprocess.Popen(
+                        [program, "-b", deck.name],
+                        cwd=work,
+                        stdout=handle,
+                        stderr=subprocess.STDOUT,
+                        stdin=subprocess.DEVNULL,
+                    )
+                )
+
+        statuses = [process.wait() for process in processes]
+
+        for status, log_file, raw in zip(statuses, logs, raws):
+            _check_run(status, log_file, raw)
+
+        built = build_lut(
+            raw_file=raws,
+            output_file=table,
+            device_type=device.type,
+            device_path=setup.device,
+            L=device.L,
+            VSB_values=device.VSB,
+            meta=meta,
+            source=(
+                f"ngspice deck written by moslut from the profile "
+                f"{profile.path.name}"
+            ),
+            dtype=dtype,
+            verbose=verbose,
+        )
+
+        # The gate and drain grids come from the RAW file, so we check
+        # that they are the ones the profile asked for.
+        for axis in ("VGS", "VDS"):
+            got = built["axes"][axis]
+            asked = np.asarray(getattr(device, axis))
+
+            if got.shape != asked.shape or not np.allclose(got, asked, atol=1e-9):
+                raise RuntimeError(
+                    f"The {axis} grid in the RAW file ({len(got)} values) is "
+                    f"not the one the profile gives ({len(asked)} values)."
+                )
+
+        report = database.check(table)
+
+        if report.errors:
+            raise RuntimeError(
+                f"The table {table} doesn't pass the check:\n{report.format()}"
+            )
+
+        if report.warnings:
+            log()
+            log(report.format().rstrip())
+
+        if keep_raw:
+            for index, raw in enumerate(raws):
+                suffix = f"_{index + 1}" if jobs > 1 else ""
+                shutil.move(str(raw), str(out_dir / f"{stem}{suffix}.raw"))
+
+        succeeded = True
+
+    finally:
+        if succeeded:
+            shutil.rmtree(work, ignore_errors=True)
+
+        else:
+            # We keep the deck and the log to look at, but not the RAW
+            # files, which run to gigabytes.
+            for raw in raws:
+                if raw.exists() and not keep_raw:
+                    raw.unlink()
+
+    return table
 
 
 # ----------------------------------------------------------------------
@@ -773,31 +1248,52 @@ def plot_validation(built, *, target_vds=1.2, vsb_idx=0, n_curves=5):
 # CLI
 # ----------------------------------------------------------------------
 
-def main(argv=None, *, prog=None):
+def _from_raw_main(argv, prog):
+    """Build a table from a RAW file that has already been simulated."""
+
     parser = argparse.ArgumentParser(
-        prog=prog,
+        prog=f"{prog} --from-raw" if prog else None,
         description=(
             "Build a MOS LUT .npz from an ngspice RAW sweep (binary or "
-            "ASCII). The grid options default to what the decks in "
-            "decks/ sweep."
+            "ASCII). With --profile, the device, its grid and its "
+            "description come from the PDK profile, and otherwise the "
+            "grid options default to what the old GF180MCU decks swept."
         ),
     )
 
     parser.add_argument(
         "device_type",
+        nargs="?",
         choices=("nfet", "pfet"),
+        help="the device type, which --profile gives otherwise",
     )
 
     parser.add_argument(
+        "--from-raw",
         "--raw",
+        dest="raw",
+        nargs="+",
         required=True,
-        help="input ngspice RAW file, binary or ASCII",
+        metavar="RAW",
+        help="input ngspice RAW file(s), binary or ASCII",
     )
 
     parser.add_argument(
         "--out",
         required=True,
         help="output .npz path",
+    )
+
+    parser.add_argument(
+        "--profile",
+        default=None,
+        help="the PDK profile the RAW file was simulated from",
+    )
+
+    parser.add_argument(
+        "--device",
+        default=None,
+        help="the device of the profile (needed with --profile)",
     )
 
     parser.add_argument(
@@ -873,31 +1369,212 @@ def main(argv=None, *, prog=None):
 
     args = parser.parse_args(argv)
 
-    built = build_lut(
+    options = dict(
         raw_file=args.raw,
         output_file=args.out,
-        device_type=args.device_type,
-        model=args.model or f"{args.device_type}_03v3",
-        technology=args.technology,
-        W_char=args.width,
-        L_min=args.l_min,
-        L_max=args.l_max,
-        L_multiplier=args.l_multiplier,
+        dtype="float32" if args.float32 else "float64",
+        verbose=not args.quiet,
         VSB_values=(
             [float(v) for v in args.vsb.split(",")]
             if args.vsb
             else None
         ),
-        corner=args.corner,
-        dtype="float32" if args.float32 else "float64",
-        verbose=not args.quiet,
     )
+
+    if args.profile:
+        from . import pdk as _pdk
+
+        if not args.device:
+            parser.error("--profile needs --device")
+
+        profile = _pdk.load(args.profile)
+        device = profile.device(args.device)
+        corner = args.corner or device.corners[0]
+
+        built = build_lut(
+            device_type=device.type,
+            device_path=profile.simulator("ngspice").device,
+            L=device.L,
+            meta=profile.table_meta(device, corner, "ngspice"),
+            **{**options, "VSB_values": options["VSB_values"] or device.VSB},
+        )
+
+    else:
+        if args.device_type is None:
+            parser.error("give the device type (nfet or pfet) or --profile")
+
+        built = build_lut(
+            device_type=args.device_type,
+            model=args.model or f"{args.device_type}_03v3",
+            technology=args.technology,
+            W_char=args.width,
+            L_min=args.l_min,
+            L_max=args.l_max,
+            L_multiplier=args.l_multiplier,
+            corner=args.corner,
+            **options,
+        )
 
     if args.plot:
         import matplotlib.pyplot as plt
 
         plot_validation(built)
         plt.show()
+
+    return 0
+
+
+def _run(job):
+    """Characterise one (device, corner) and report the table it wrote."""
+
+    simulator, profile, device, corner, options = job
+
+    if simulator == "spectre":
+        try:
+            from . import spectre
+
+        except ImportError as error:
+            raise RuntimeError(
+                "This version of moslut has no Spectre path."
+            ) from error
+
+        return spectre.characterise(
+            profile,
+            device,
+            corner,
+            pdk_root=options["pdk_root"],
+            out_dir=options["out_dir"],
+            keep_raw=options["keep_raw"],
+        )
+
+    return characterise(profile, device, corner, **options)
+
+
+def main(argv=None, *, prog=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+
+    # The old way in, which builds a table from a RAW file that has
+    # already been simulated, keeps its own options.
+    if any(
+        arg.split("=", 1)[0] in ("--from-raw", "--raw") for arg in argv
+    ):
+        return _from_raw_main(argv, prog)
+
+    parser = argparse.ArgumentParser(
+        prog=prog,
+        description=(
+            "Characterise the devices of a PDK profile: write the deck, "
+            "run the simulator, and build and check a table for each "
+            "device and corner. To build a table from a RAW file that "
+            "has already been simulated, use --from-raw RAW (see "
+            "--from-raw --help)."
+        ),
+    )
+
+    parser.add_argument(
+        "profile",
+        metavar="PROFILE",
+        help="a shipped profile (such as gf180mcu) or a profile's .toml file",
+    )
+
+    parser.add_argument(
+        "--device",
+        action="append",
+        metavar="NAME",
+        help="a device of the profile, which can be given more than once "
+        "(default: every device)",
+    )
+
+    parser.add_argument(
+        "--corner",
+        action="append",
+        metavar="NAME",
+        help="a corner, which can be given more than once (default: every "
+        "corner of each device)",
+    )
+
+    parser.add_argument(
+        "--simulator",
+        choices=("ngspice", "spectre"),
+        default="ngspice",
+    )
+
+    parser.add_argument(
+        "--pdk-root",
+        metavar="DIR",
+        default=None,
+        help="the folder the PDK is installed in (default: the profile's "
+        "pdk_root, else $PDK_ROOT)",
+    )
+
+    parser.add_argument(
+        "--out",
+        metavar="DIR",
+        default=".",
+        help="the folder the tables go to (default: here)",
+    )
+
+    parser.add_argument(
+        "--keep-raw",
+        action="store_true",
+        help="keep the RAW files next to the tables",
+    )
+
+    parser.add_argument(
+        "--jobs",
+        type=int,
+        default=1,
+        metavar="N",
+        help="share each sweep between N ngspice processes (default: 1)",
+    )
+
+    parser.add_argument(
+        "--quiet",
+        action="store_true",
+    )
+
+    args = parser.parse_args(argv)
+
+    if args.jobs < 1:
+        parser.error("--jobs must be 1 or more")
+
+    from . import pdk as _pdk
+
+    try:
+        profile = _pdk.load(args.profile)
+        devices = [profile.device(name) for name in args.device or profile.devices]
+
+        jobs = []
+
+        for device in devices:
+            corners = args.corner or list(device.corners)
+
+            for corner in corners:
+                # This refuses a corner the device or the simulator
+                # setup doesn't have before anything runs.
+                profile.table_meta(device, corner, args.simulator)
+                profile.simulator(args.simulator).section(corner)
+
+                options = dict(
+                    pdk_root=args.pdk_root,
+                    out_dir=args.out,
+                    keep_raw=args.keep_raw,
+                )
+
+                if args.simulator == "ngspice":
+                    options.update(jobs=args.jobs, verbose=not args.quiet)
+
+                jobs.append((args.simulator, profile, device, corner, options))
+
+        for job in jobs:
+            table = _run(job)
+
+            print(f"Wrote {table}")
+
+    except (ValueError, RuntimeError) as error:
+        print(f"{parser.prog}: {error}", file=sys.stderr)
+
+        return 1
 
     return 0
 

@@ -1,0 +1,68 @@
+# The GlobalFoundries GF180MCU PDK (gf180mcuD, as open_pdks installs
+# it), with the 3.3 V nfet_03v3 and pfet_03v3. This is the profile the
+# tables in data/ were built with, so its grid is the one they hold.
+#
+# The PDK is found from PDK_ROOT, or --pdk-root, which is the folder
+# that holds gf180mcuD/.
+
+[pdk]
+name = "gf180mcu"
+description = "GlobalFoundries 180 nm MCU, 3.3 V devices (gf180mcuD)"
+
+[defaults]
+temperature = 27.0
+corners = ["typical", "ff", "ss", "fs", "sf"]
+
+# The lengths run from 280 nm up to 10 um in steps of x1.05, which
+# gives 74 lengths. We give the last one rather than 10 um, as a
+# geometric grid takes its end points as they are.
+#
+# The mismatch constants are for a single device, as moslut.design
+# takes them, and come from the PDK's own mismatch section: avt is
+# 0.7071 * par_vth * 1e-6 and abeta is 0.7071 * par_k * 1e-6, and the
+# PDK takes the mismatch area as (L - mismatch_dl) * (W - mismatch_dw).
+
+[devices.nfet_03v3]
+type = "nfet"
+vdd = 3.3
+W = 2.8e-6
+nf = 1
+L = { start = 280e-9, stop = 9.862269440953811e-06, points = 74, spacing = "geometric" }
+VSB = { start = 0.0, stop = 1.2, step = 0.2 }
+VDS = { start = 0.1, stop = 3.3, step = 0.1 }
+VGS = { start = 0.0, stop = 3.3, step = 0.01 }
+avt = 5.0543508e-09
+abeta = 4.9553568e-09
+mismatch_dl = 1.5e-7
+mismatch_dw = -1.0e-7
+
+[devices.pfet_03v3]
+type = "pfet"
+vdd = 3.3
+W = 2.8e-6
+nf = 1
+L = { start = 280e-9, stop = 9.862269440953811e-06, points = 74, spacing = "geometric" }
+VSB = { start = 0.0, stop = 1.2, step = 0.2 }
+VDS = { start = 0.1, stop = 3.3, step = 0.1 }
+VGS = { start = 0.0, stop = 3.3, step = 0.01 }
+avt = 4.709286e-09
+abeta = 2.0032143e-09
+mismatch_dl = 1.5e-7
+mismatch_dw = -1.0e-7
+
+[ngspice]
+library = [
+    '.include "{pdk_root}/gf180mcuD/libs.tech/ngspice/design.ngspice"',
+    '.lib "{pdk_root}/gf180mcuD/libs.tech/ngspice/sm141064.ngspice" {section}',
+]
+corners = { typical = "typical", ff = "ff", ss = "ss", fs = "fs", sf = "sf" }
+
+# This is the line the Xschem symbol of the PDK writes, with its
+# diffusion areas and perimeters, so the junction capacitances are the
+# ones a schematic gets.
+instance = """XM1 d g s b {model} L={L} W={W} nf={nf}
++ ad='int((nf+1)/2) * W/nf * 0.18u' as='int((nf+2)/2) * W/nf * 0.18u'
++ pd='2*int((nf+1)/2) * (W/nf + 0.18u)' ps='2*int((nf+2)/2) * (W/nf + 0.18u)'
++ nrd='0.18u / W' nrs='0.18u / W' sa=0 sb=0 sd=0"""
+device = "m.xm1.m0"
+scale = 1
