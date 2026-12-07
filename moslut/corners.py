@@ -22,7 +22,7 @@ from pathlib import Path
 import numpy as np
 
 from .design import DesignKit
-from .lut import MOSLUT
+from .lut import MOSLUT, MissingQuantity
 
 
 __all__ = ["CornerSet", "worst_case", "print_worst_case"]
@@ -204,13 +204,15 @@ def worst_case(evaluate, corner_set, *, keys=None, on_error="record"):
     corner_set : CornerSet
 
     keys : iterable of str, optional
-        Metrics to summarise. Defaults to every scalar key the nominal
-        result carries.
+        Metrics to summarise. Defaults to every scalar key that any
+        corner's result carries, the nominal corner's first.
 
     on_error : {"record", "raise"}
         "record" keeps a corner that fails to size in "failures"
         rather than aborting, which is itself a result: a design that
-        cannot be biased at ss has a headroom problem.
+        cannot be biased at ss has a headroom problem. A table that
+        lacks an array is not such a failure, as no bias would do any
+        better, so MissingQuantity is raised either way.
 
     Returns
     -------
@@ -218,8 +220,14 @@ def worst_case(evaluate, corner_set, *, keys=None, on_error="record"):
         "nominal"  : the nominal corner's result
         "corners"  : corner name -> result
         "failures" : corner name -> error message
+        "warnings" : the corners' own warnings, each given once, with
+                     the corners it holds at in front of it unless it
+                     holds at every corner
         "envelope" : key -> {"min", "min_corner", "max", "max_corner",
-                             "nominal", "spread", "spread_rel"}
+                             "nominal", "spread", "spread_rel",
+                             "missing_corners"}, where missing_corners
+                     lists the corners that did not report the metric,
+                     so the envelope is taken over the others only
     """
 
     if on_error not in ("record", "raise"):
@@ -233,6 +241,9 @@ def worst_case(evaluate, corner_set, *, keys=None, on_error="record"):
     for corner, kit in corner_set.items():
         try:
             results[corner] = evaluate(kit)
+
+        except MissingQuantity:
+            raise
 
         except ValueError as error:
             if on_error == "raise":
@@ -249,12 +260,18 @@ def worst_case(evaluate, corner_set, *, keys=None, on_error="record"):
     nominal_result = results[corner_set.nominal]
 
     if keys is None:
-        keys = [
-            key
-            for key, value in nominal_result.items()
-            if isinstance(value, (int, float))
-            and not isinstance(value, bool)
-        ]
+        # A corner whose table carries more than the nominal one's may
+        # report a metric the nominal result leaves out, so we take
+        # every corner's keys, the nominal corner's first and in its
+        # order.
+        keys = []
+
+        for result in [nominal_result, *results.values()]:
+            keys += [
+                key
+                for key, value in result.items()
+                if _is_number(value) and key not in keys
+            ]
 
     envelope = {}
 
@@ -262,7 +279,7 @@ def worst_case(evaluate, corner_set, *, keys=None, on_error="record"):
         samples = {
             corner: result[key]
             for corner, result in results.items()
-            if isinstance(result.get(key), (int, float))
+            if _is_number(result.get(key))
             and np.isfinite(result[key])
         }
 
@@ -289,6 +306,9 @@ def worst_case(evaluate, corner_set, *, keys=None, on_error="record"):
                 if centre
                 else np.nan
             ),
+            "missing_corners": [
+                corner for corner in results if corner not in samples
+            ],
         }
 
     return {
@@ -297,9 +317,56 @@ def worst_case(evaluate, corner_set, *, keys=None, on_error="record"):
         "nominal_corner": corner_set.nominal,
         "corners": results,
         "failures": failures,
+        "warnings": _gather_warnings(results),
         "envelope": envelope,
         "n_evaluated": len(results),
     }
+
+
+def _is_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _gather_warnings(results):
+    """
+    The warnings of every corner's result, each given once. A warning
+    that holds at every corner is given as it is, and any other has
+    the corners it holds at in front of it, so that a metric left out
+    at one corner is not read as left out at all of them.
+    """
+
+    texts = []
+
+    for result in results.values():
+        texts += [
+            text for text in result.get("warnings", []) if text not in texts
+        ]
+
+    gathered = []
+
+    for text in texts:
+        at = [
+            corner for corner, result in results.items()
+            if text in result.get("warnings", [])
+        ]
+
+        if len(at) == len(results):
+            gathered.append(text)
+        else:
+            gathered.append(f"{_spoken(at)}: {text}")
+
+    return gathered
+
+
+def _spoken(names):
+    """["a", "b", "c"] -> "a, b and c"."""
+
+    names = list(names)
+
+    if len(names) <= 1:
+        return "".join(names)
+
+    return ", ".join(names[:-1]) + " and " + names[-1]
 
 
 def print_worst_case(summary, *, keys=None, file=None):
@@ -329,6 +396,7 @@ def print_worst_case(summary, *, keys=None, file=None):
         entry = summary["envelope"].get(key)
 
         if entry is None:
+            emit(f"{key:<16}  not reported at any corner")
             continue
 
         spread = (
@@ -343,6 +411,11 @@ def print_worst_case(summary, *, keys=None, file=None):
             f"{entry['nominal']:>13.5g}"
             f"{entry['max']:>13.5g} "
             f"{entry['max_corner']:<8}{spread:>9}"
+            + (
+                f"  not at {_spoken(entry['missing_corners'])}"
+                if entry.get("missing_corners")
+                else ""
+            )
         )
 
     if summary["failures"]:
@@ -351,3 +424,10 @@ def print_worst_case(summary, *, keys=None, file=None):
 
         for corner, message in summary["failures"].items():
             emit(f"  {corner}: {message[:100]}")
+
+    if summary.get("warnings"):
+        emit()
+        emit("Warnings")
+
+        for text in summary["warnings"]:
+            emit(f"  {text}")
