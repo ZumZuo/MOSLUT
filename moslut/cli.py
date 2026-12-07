@@ -8,6 +8,7 @@ package under one name:
     moslut characterise ...      tables built with ngspice from a PDK profile
     moslut pdk ...               list, show, probe and start PDK profiles
     moslut spectre deck|read     the Spectre deck and its results
+    moslut import csv FILE       a table from a CSV export
 
 For `moslut info` we read only the small members of a table and the
 headers of its grid arrays, so it takes milliseconds even on a 550 MB
