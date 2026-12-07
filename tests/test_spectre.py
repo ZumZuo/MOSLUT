@@ -8,6 +8,7 @@ uses, and the run script runs a fake "spectre" that copies them.
 import gzip
 import os
 import re
+import shutil
 import subprocess
 import warnings
 
@@ -442,19 +443,39 @@ def fake_spectre(tmp_path):
     return environment, expected, tmp_path / "calls.log"
 
 
-def test_the_run_script_is_valid_sh(profile, tmp_path):
+SHELLS = [
+    shell for shell in (["sh"], ["dash"], ["bash", "--posix"], ["busybox", "sh"])
+    if shutil.which(shell[0])
+]
+
+
+@pytest.mark.parametrize("shell", SHELLS, ids=[" ".join(s) for s in SHELLS])
+def test_the_run_script_is_valid_sh(profile, tmp_path, shell):
     folder = _deck(profile, tmp_path / "deck")
 
-    subprocess.run(["sh", "-n", str(folder / "run.sh")], check=True)
+    subprocess.run([*shell, "-n", str(folder / "run.sh")], check=True)
 
 
-def test_the_run_script_resumes_and_compresses(profile, tmp_path, fake_spectre):
+def test_the_version_comes_from_a_log_without_a_manifest(tmp_path):
+    results = tmp_path / spectre.RESULTS
+    results.mkdir()
+    (results / "L000.log").write_text(
+        "Cadence (R) Virtuoso (R) Spectre (R) Circuit Simulator\n"
+        "Version 21.1.0.389.isr8 64bit -- 23 Feb 2022\n"
+    )
+
+    assert spectre.spectre_version(tmp_path) == "spectre Version 21.1.0.389.isr8 64bit -- 23 Feb 2022"
+    assert spectre.spectre_version(tmp_path / "nothing") == "spectre"
+
+
+@pytest.mark.parametrize("shell", SHELLS, ids=[" ".join(s) for s in SHELLS])
+def test_the_run_script_resumes_and_compresses(profile, tmp_path, fake_spectre, shell):
     environment, expected, calls = fake_spectre
     folder = _deck(profile, tmp_path / "deck")
     results = folder / spectre.RESULTS
 
     first = subprocess.run(
-        ["sh", "run.sh"], cwd=folder, capture_output=True, text=True,
+        [*shell, "run.sh"], cwd=folder, capture_output=True, text=True,
         env=dict(environment, FAKE_FAIL="L001"),
     )
 
@@ -465,7 +486,7 @@ def test_the_run_script_resumes_and_compresses(profile, tmp_path, fake_spectre):
     assert (results / "L002.raw.gz").is_file()
 
     second = subprocess.run(
-        ["sh", "run.sh"], cwd=folder, capture_output=True, text=True, env=environment
+        [*shell, "run.sh"], cwd=folder, capture_output=True, text=True, env=environment
     )
 
     assert second.returncode == 0, second.stderr
