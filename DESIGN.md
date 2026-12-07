@@ -1,13 +1,14 @@
-# MOS LUT — Design Reference
+# MOS LUT Design Reference
 
 Disclaimer: Although the lookup table generation was mostly done by Ziad Elgendy, the rest of this utility has been made by ChatGPT+Claude andit's validity on actual designs hasn't been tested yet.
 
-This document describes the methods implemented in MOS LUT: how the
-devices are characterised, how the resulting tables are stored and
-queried, the equations behind each circuit block, and the assumptions
-that bound the validity of every number the library produces. It is
-intended for a reader who needs to trust the results or extend the
-implementation. The [README](README.md) is the short introduction.
+In this document we describe the methods implemented in MOS LUT, which
+are how the devices are characterised, how the resulting tables are
+stored and queried, the equations behind each circuit block, and the
+assumptions that bound the validity of every number the library
+produces. It is intended for a reader who needs to trust the results or
+extend the implementation, while the [README](README.md) is the short
+introduction.
 
 ## Contents
 
@@ -55,9 +56,9 @@ V<sub>DS</sub> and V<sub>SB</sub> denote the source-referenced magnitudes
 
 ### 1.1 Test bench
 
-A single device is biased by three independent sources. The body has its
-own supply so that body effect is a characterised dimension rather than
-an assumption. For the GF180MCU NFET, the deck that moslut writes from
+A single device is biased by three independent sources, where the body
+has its own supply so that the body effect is a characterised dimension
+rather than an assumption. For the GF180MCU NFET, the deck that moslut writes from
 the `gf180mcu` profile places it as
 
 ```spice
@@ -70,10 +71,11 @@ VSB 0 b bulk
 VDS d 0 3.3
 ```
 
-The diffusion parameters `ad`, `as`, `pd`, `ps` determine the junction
-capacitances the model reports, and therefore encode a layout: a single
-finger with unshared source and drain diffusions. This is the one respect
-in which the database is layout-specific (§6.3).
+The diffusion parameters `ad`, `as`, `pd` and `ps` determine the
+junction capacitances the model reports, and therefore encode a layout,
+which is a single finger with unshared source and drain diffusions, and
+this is the one respect in which the database is layout-specific
+(§6.3).
 
 The decks are not kept in the repository, as moslut writes them from
 the PDK profile ([moslut/pdks/gf180mcu.toml](moslut/pdks/gf180mcu.toml)
@@ -118,12 +120,13 @@ foreach vsb 0 0.2 0.4 0.6 0.8 1 1.2                ; body bias
 end
 ```
 
-`alterparam` changes a `.param` without re-evaluating the instance line;
-`reset` rebuilds the circuit so the new length reaches the device.
+`alterparam` changes a `.param` without re-evaluating the instance
+line, and `reset` then rebuilds the circuit so that the new length
+reaches the device.
 
-`set num_threads=1` is there for speed alone. ngspice evaluates BSIM4
-devices on several OpenMP threads by default, and with a single
-transistor they have nothing to divide: the threads spend the sweep
+`set num_threads=1` is there for speed alone, as ngspice evaluates
+BSIM4 devices on several OpenMP threads by default, and with a single
+transistor they have nothing to divide, so the threads spend the sweep
 waking one another. Four plots of this sweep took 18 s by default and
 1 s on one thread, and the two files held the same numbers.
 
@@ -164,12 +167,12 @@ the same to the last bit. `destroy all` after each write lets ngspice
 free the plot it has just written, so its memory doesn't grow over the
 run.
 
-The length ladder is geometric. Short-channel behaviour changes rapidly
-per unit length and slowly once the device is long; a constant ratio
-places grid points where the curvature is. A ratio of 1.05 from 280 nm
-to a 10 µm bound yields 74 lengths, the last at 9.862 µm, which the
-profile gives as 74 geometric points from 280 nm to 9.862 µm. With
-seven body biases that is 518 plots.
+The length ladder is geometric, as the short-channel behaviour changes
+rapidly per unit length and slowly once the device is long, so a
+constant ratio places the grid points where the curvature is. A ratio
+of 1.05 from 280 nm to a 10 µm bound gives 74 lengths, the last at
+9.862 µm, which the profile gives as 74 geometric points from 280 nm to
+9.862 µm, and with seven body biases that is 518 plots.
 
 ### 1.3 Saved quantities
 
@@ -177,8 +180,8 @@ Each plot records 43 vectors, which are the swept gate voltage, the
 gate, drain and bulk voltages, the 38 quantities of the device that the
 deck saves, and the length check of §1.2, which ngspice writes as a
 column flagged with `dims=` (the length at its first point and zeros
-after it) that the converter leaves out. Beyond the standard
-small-signal set:
+after it) that the converter leaves out. The vectors beyond the
+standard small-signal set are given below.
 
 | vector | purpose |
 |---|---|
@@ -191,17 +194,18 @@ small-signal set:
 | `isub` | impact-ionisation substrate current, relevant to cascode output resistance at high V<sub>DS</sub> |
 | `weff` `leff` `nf` | effective geometry (§5) |
 
-Gate-leakage components (`igidl`, `igisl`, `igs`, `igd`, `igb`, `igcs`,
-`igcd`) are identically zero for this thick-oxide device and are not
-saved. Gate resistance (`gcrg`) and NQS quantities (`qdef`, `gtau`) are
-zero because `rgatemod` and `trnqsmod` are disabled; enabling them is a
-different characterisation, not a longer `save` list.
+The gate-leakage components (`igidl`, `igisl`, `igs`, `igd`, `igb`,
+`igcs`, `igcd`) are identically zero for this thick-oxide device and are
+not saved. In addition, the gate resistance (`gcrg`) and the
+Non-Quasi-Static (NQS) quantities (`qdef`, `gtau`) are zero as
+`rgatemod` and `trnqsmod` are disabled, and enabling them is a different
+characterisation rather than a longer `save` list.
 
 ### 1.4 Output format
 
-Binary RAW (`set filetype=binary`) is used in preference to ASCII. For
-this sweep, which is 43 vectors × 10 923 points × 518 plots, the binary
-file is 1.9 GB and is parsed in about a second, while the ASCII
+We use binary RAW (`set filetype=binary`) in preference to ASCII, as
+for this sweep, which is 43 vectors × 10 923 points × 518 plots, the
+binary file is 1.9 GB and is parsed in about a second, while the ASCII
 equivalent is three times the size and takes over a minute.
 
 ### 1.5 Spectre
@@ -230,24 +234,25 @@ describes it in full.
 
 `moslut/ngspice_raw.py`
 
-An ngspice RAW file is a sequence of self-describing plots. Each begins
-with an ASCII header (`Title`, `Plotname`, `Flags`, `No. Variables`,
-`No. Points`, a `Variables:` block) terminated by `Values:` for ASCII
-data or `Binary:` for raw IEEE-754 doubles. Appended plots are
-concatenated.
+An ngspice RAW file is a sequence of self-describing plots, where each
+begins with an ASCII header (`Title`, `Plotname`, `Flags`,
+`No. Variables`, `No. Points`, a `Variables:` block) terminated by
+`Values:` for ASCII data or `Binary:` for raw IEEE-754 doubles, and
+appended plots are concatenated.
 
 The reader detects the format from the terminator of each plot, so a
 legacy ASCII file and a current binary one are handled identically.
 
-`iter_raw_plots()` is a generator. It reads one header, reads exactly
-n<sub>points</sub> × n<sub>variables</sub> × 8 bytes, yields the plot, and
-proceeds to the next. Peak memory is a single plot (about 3.8 MB for
-this sweep) regardless of file length. Binary data is written
-point-major, so the block is reshaped to (n<sub>points</sub>,
-n<sub>variables</sub>) and each column copied out as a contiguous vector.
+`iter_raw_plots()` is a generator, which reads one header, reads
+exactly n<sub>points</sub> × n<sub>variables</sub> × 8 bytes, yields the
+plot and proceeds to the next, so the peak memory is a single plot
+(about 3.8 MB for this sweep) regardless of the file length. The binary
+data is written point-major, so the block is reshaped to
+(n<sub>points</sub>, n<sub>variables</sub>) and each column is copied
+out as a contiguous vector.
 
 A short read is reported as a truncation with the byte counts expected
-and received; it is never returned as a shortened array.
+and received, and it is never returned as a shortened array.
 
 ---
 
@@ -257,10 +262,11 @@ and received; it is never returned as a shortened array.
 
 ### 3.1 Axis recovery
 
-The PFET bench is the mirror of the NFET bench: the source sits at the
-upper rail and the gate and drain are driven below it, so the node
-voltages are negative. A single sign — −1 for the PFET — applied when
-recovering the axes is the entire difference between the two devices:
+The PFET bench is the mirror of the NFET bench, where the source sits
+at the upper rail and the gate and drain are driven below it, so the
+node voltages are negative. A single sign (−1 for the PFET), applied
+when recovering the axes, is the entire difference between the two
+devices:
 
 ```python
 VGS = np.unique(sign * first["v(g)"])
@@ -273,30 +279,31 @@ positive magnitudes.
 
 ### 3.2 Validation
 
-The converter refuses to produce a plausible but incorrect database.
-A RAW file from moslut's own deck carries the length and the body bias
-in the title of each plot (§1.2), so each plot is placed by its title,
-the grid is taken from the titles, and a plot written twice, a missing
+The converter refuses to produce a database that is plausible but
+incorrect, and as a RAW file from moslut's own deck carries the length
+and the body bias in the title of each plot (§1.2), each plot is placed
+by its title, the grid is taken from the titles, and a plot written twice, a missing
 point, a title off the grid and a required vector that ngspice flagged
 as not reported are each refused. The order-based checks that follow
 are those for a RAW file from an older deck, without these titles.
 Every plot is checked for the body bias its index implies, for a
 V<sub>GS</sub>/V<sub>DS</sub> grid identical to the first plot's, and for the
-expected point count. The plot count must equal n<sub>L</sub> × n<sub>VSB</sub>;
-when it does not, the error states how many lengths the file implies,
-since the usual cause is a length ladder that no longer matches the
-deck. The converter is told the ladder rather than reading it — a RAW
-file records the node voltages of every point but not the parameter the
-deck's loop stepped — so a ladder of the wrong size is usually caught
-earlier still, by the first plot whose body bias is not the one its
+expected point count. The plot count must equal n<sub>L</sub> ×
+n<sub>VSB</sub>, and when it does not, the error states how many
+lengths the file implies, since the usual cause is a length ladder that
+no longer matches the deck. The converter is told the ladder rather
+than reading it (a RAW file records the node voltages of every point
+but not the parameter the deck's loop stepped), so a ladder of the
+wrong size is usually caught earlier still, by the first plot whose body bias is not the one its
 index implies. A sweep read with the other device's sign convention has
-no positive gate or drain voltage, and is reported as that. Geometry
-declared bias-independent must be constant across each sweep; geometry
-that varies only with length must agree across body biases.
+no positive gate or drain voltage, and is reported as that. In
+addition, the geometry declared bias-independent must be constant
+across each sweep, and the geometry that varies only with length must
+agree across body biases.
 
-Every row of the capacitance matrix must sum to zero. The tolerance is
-calibrated to the storage precision — 10⁴ × ε of the stored dtype — and
-a row is flagged only if it fails both a relative and an absolute test,
+Every row of the capacitance matrix must sum to zero, where the
+tolerance is calibrated to the storage precision (10⁴ × ε of the stored
+dtype), and a row is flagged only if it fails both a relative and an absolute test,
 since a residual of 10⁻²¹ F is round-off rather than corruption.
 
 ### 3.3 Storage layout
@@ -344,14 +351,15 @@ from.
 
 ### 3.4 Precision
 
-With `--float32`, a database is 550 MB rather than 1.3 GB and, because
-`MOSLUT` preserves the stored dtype, occupies the same reduced footprint
-in memory: about 0.8 GB for a device rather than 1.5 GB. The worst
-relative deviation from a float64 build is 6 × 10⁻⁸ and
-g<sub>m</sub>/I<sub>D</sub> inversions agree to six significant figures.
-Float32 carries about seven significant digits against the three or four
-a compact model is good for, and it halves what a set of corners costs:
-both devices at five corners are 7.6 GB resident rather than 15 GB.
+With `--float32`, a database is 550 MB rather than 1.3 GB, and as
+`MOSLUT` preserves the stored dtype, it occupies the same reduced
+footprint in memory, which is about 0.8 GB for a device rather than
+1.5 GB. The worst relative deviation from a float64 build is 6 × 10⁻⁸,
+and the g<sub>m</sub>/I<sub>D</sub> inversions agree to six significant
+figures. Float32 carries about seven significant digits against the
+three or four a compact model is good for, and it halves what a set of
+corners costs, so both devices at five corners are 7.6 GB resident
+rather than 15 GB.
 
 ---
 
@@ -418,52 +426,54 @@ stored as positive values. Circuit formulas need magnitudes, and
 
 ## 5. Drawn and effective width
 
-The width on the instance line is not the width the model uses. BSIM
-computes
+The width on the instance line is not the width the model uses, as
+BSIM computes
 
 > W<sub>eff</sub> = W − 2 · n<sub>f</sub> · WINT
 
 and the GF180MCU model cards set WINT to +10 nm for the NFET and −10 nm
-for the PFET. At a drawn width of 2.8 µm the NFET is 2.78 µm wide and the
-PFET 2.82 µm. The signs are opposite: one device is effectively narrower
-than drawn, the other wider.
+for the PFET, so at a drawn width of 2.8 µm the NFET is 2.78 µm wide
+and the PFET 2.82 µm. The signs are opposite, so one device is
+effectively narrower than drawn and the other wider, and this has three
+consequences.
 
-Three consequences follow.
+First, the per-width quantities are per effective width, so
+I<sub>D</sub>/W, g<sub>m</sub>/W, g<sub>ds</sub>/W and
+C<sub>gg</sub>/W divide by W<sub>eff</sub>, and normalising by the
+drawn width is a systematic error of 0.72 % on the NFET, in the
+opposite direction on the PFET.
 
-**Per-width quantities are per effective width.** I<sub>D</sub>/W,
-g<sub>m</sub>/W, g<sub>ds</sub>/W and C<sub>gg</sub>/W divide by W<sub>eff</sub>.
-Normalising by the drawn width is a systematic error of 0.72 % on the
-NFET, in the opposite direction on the PFET.
-
-**Sizing solves for W<sub>eff</sub> and reports both widths.**
+Second, sizing solves for W<sub>eff</sub> and reports both widths, as
 
 ```
 W_eff = I_D / (I_D/W)
 W     = W_eff + ΔW,        ΔW = 2 · n_f · WINT
 ```
 
-The offset is additive and bias-independent. `size()` returns `W_eff`,
-`W`, and the characterisation widths `W_char` and `W_char_eff`, so that
-`scale_to_width()` forms the effective ratio.
+where the offset is additive and bias-independent. `size()` returns
+`W_eff`, `W`, and the characterisation widths `W_char` and
+`W_char_eff`, so that `scale_to_width()` forms the effective ratio.
 
-**Ratios apply to effective width.** A 1:2 mirror obtained by doubling
-the drawn width does not carry twice the current, because the offset
-does not double. `current_mirror()` scales W<sub>eff</sub> and adds the
-offset once. This is also the physical reason mirrors are laid out as
-parallel unit devices: *m* copies give exactly *m* · W<sub>eff</sub>.
+Third, the ratios apply to the effective width, so a 1:2 mirror
+obtained by doubling the drawn width does not carry twice the current,
+as the offset does not double. `current_mirror()` scales
+W<sub>eff</sub> and adds the offset once, and this is also the physical
+reason mirrors are laid out as parallel unit devices, as *m* copies
+give exactly *m* · W<sub>eff</sub>.
 
-The complementary width ratio makes the opposite signs visible. At
-g<sub>m</sub>/I<sub>D</sub> = 10 V⁻¹, L = 1 µm, V<sub>DS</sub> = 1.2 V the PFET
-requires 4.299× the effective width of the NFET; normalising both by
-drawn width gives 4.238, a 1.4 % error arising entirely from assuming a
-common offset.
+The opposite signs can be seen in the complementary width ratio, where
+at g<sub>m</sub>/I<sub>D</sub> = 10 V⁻¹, L = 1 µm and
+V<sub>DS</sub> = 1.2 V the PFET requires 4.299× the effective width of
+the NFET, while normalising both by the drawn width gives 4.238, which
+is a 1.4 % error that comes entirely from assuming a common offset.
 
-L<sub>eff</sub> is stored on the same basis. On this model bin it equals the
-drawn length to within round-off (about 5 fm, from the model and the
-repeated-multiply ladder differing in the last bits).
+L<sub>eff</sub> is stored on the same basis, and on this model bin it
+equals the drawn length to within round-off (about 5 fm, from the model
+and the repeated-multiply ladder differing in the last bits).
 
-C<sub>gb,ovl</sub> is CGBO · L<sub>eff</sub>: it scales with length, not width.
-`scale_to_width()` refuses it by name.
+C<sub>gb,ovl</sub> is CGBO · L<sub>eff</sub>, so it scales with the
+length rather than the width, and `scale_to_width()` refuses it by
+name.
 
 ---
 
@@ -472,16 +482,18 @@ C<sub>gb,ovl</sub> is CGBO · L<sub>eff</sub>: it scales with length, not width.
 ### 6.1 Two components
 
 BSIM separates each terminal capacitance into an intrinsic component,
-derived from the charge model and held in the C<sub>xy</sub> matrix, and an
-extrinsic component: gate overlap for the gate terminals, junction
-capacitance for the bulk terminals. The two are reported separately.
+derived from the charge model and held in the C<sub>xy</sub> matrix,
+and an extrinsic component, which is the gate overlap for the gate
+terminals and the junction capacitance for the bulk terminals, and the
+two are reported separately.
 
 In saturation the channel pinches off at the drain and the intrinsic
-C<sub>gd</sub> falls towards zero. On the reference device at
-g<sub>m</sub>/I<sub>D</sub> = 15 V⁻¹, L = 1 µm, V<sub>DS</sub> = 1.2 V it is
-1.6 × 10⁻¹⁹ F, while C<sub>gd,ovl</sub> is 4.3 × 10⁻¹⁶ F — a factor of
-2700. The physical gate–drain capacitance in saturation is almost
-entirely overlap.
+C<sub>gd</sub> falls towards zero, and on the reference device at
+g<sub>m</sub>/I<sub>D</sub> = 15 V⁻¹, L = 1 µm and
+V<sub>DS</sub> = 1.2 V it is 1.6 × 10⁻¹⁹ F, while C<sub>gd,ovl</sub> is
+4.3 × 10⁻¹⁶ F, which is a factor of 2700. It can be seen that the
+physical gate–drain capacitance in saturation is almost entirely
+overlap.
 
 A table can hold the capacitances in two forms, and it may carry either
 of them or both ([docs/table-format.md §5](docs/table-format.md#5-capacitance-parts-or-totals)).
@@ -516,18 +528,18 @@ table that carries only totals cannot give, so there it raises
 
 ### 6.2 Consequence for circuit analysis
 
-Miller multiplication is proportional to C<sub>gd</sub>. An analysis using
-the intrinsic component alone therefore omits it almost entirely. For a
-common-source stage with a gain of 313 — 100 µA at
-g<sub>m</sub>/I<sub>D</sub> = 15 V⁻¹ and L = 1 µm, under a 2 µm
-current-source load at 10 V⁻¹, the output at mid-supply:
+The Miller multiplication is proportional to C<sub>gd</sub>, so an
+analysis using the intrinsic component alone omits it almost entirely.
+This is shown below for a common-source stage with a gain of 313
+(100 µA at g<sub>m</sub>/I<sub>D</sub> = 15 V⁻¹ and L = 1 µm, under a
+2 µm current-source load at 10 V⁻¹, with the output at mid-supply).
 
 | input capacitance | |
 |---|---|
 | intrinsic C<sub>gd</sub> only | 329 fF |
 | with overlap | 6914 fF |
 
-The transit frequency is affected in the same direction: with
+The transit frequency is affected in the same direction, as with
 C<sub>gg,total</sub> in the denominator, f<sub>T</sub> at the reference
 bias is 627 MHz against 728 MHz from the intrinsic C<sub>gg</sub>. Both are
 reported, as `ft` and `ft_est` respectively, where `ft` is offered when
@@ -535,8 +547,8 @@ the table can give C<sub>gg,total</sub>, stored or assembled, and
 `ft_est` when it carries the intrinsic C<sub>gg</sub>.
 
 Where an explicit load capacitance dominates a node the correction is
-small — the 5T OTA with a 2 pF load moves by about 1.4 % — but for a
-self-loaded node, a mirror pole, or a cascaded stage it is decisive.
+small (the 5T OTA with a 2 pF load moves by about 1.4 %), however, for
+a self-loaded node, a mirror pole or a cascaded stage it is decisive.
 
 The blocks read every capacitance through `design.cap()`, and what they
 report depends on what each table can give. When every table gives the
@@ -573,11 +585,11 @@ for the GF180MCU NFET is 1.141 GHz rather than the 1.296 GHz of
 
 ### 6.3 Layout dependence
 
-C<sub>db,junc</sub> and C<sub>sb,junc</sub> follow from the deck's `ad`, `as`,
-`pd`, `ps`, which describe a single-finger device with unshared
-diffusions. A folded device with shared diffusions has roughly half the
-drain-junction area. These two quantities are therefore not as
-layout-independent as the intrinsic matrix.
+C<sub>db,junc</sub> and C<sub>sb,junc</sub> follow from the deck's
+`ad`, `as`, `pd` and `ps`, which describe a single-finger device with
+unshared diffusions, while a folded device with shared diffusions has
+roughly half the drain-junction area. Therefore, these two quantities
+are not as layout-independent as the intrinsic matrix.
 
 ---
 
@@ -629,10 +641,11 @@ interpolator and forms derived quantities from the interpolated values:
 gm_id = lookup("gm") / lookup("id")      # not interpolate(GM / ID)
 ```
 
-These ratios are strongly nonlinear in the bias variables. Interpolating
-a precomputed ratio between grid points yields a value that is the ratio
-of nothing in particular; the operating point would not satisfy its own
-algebra. Deriving after interpolation guarantees that
+These ratios are strongly nonlinear in the bias variables, so
+interpolating a precomputed ratio between grid points gives a value
+that is not the ratio of the interpolated quantities, and the operating
+point would not satisfy its own algebra. Deriving the ratios after
+interpolation guarantees that
 g<sub>m</sub>/I<sub>D</sub> × I<sub>D</sub> = g<sub>m</sub> holds for every
 value returned, which the circuit equations depend on.
 
@@ -641,54 +654,57 @@ array, but the query path never uses it.
 
 ### 7.3 Interpolation in length
 
-Interpolation between length grid points is linear in L over a
-geometric axis. Quantities that vary as 1/L are therefore approximated
-by a chord over each 5 % interval. At a midpoint the difference from
-logarithmic interpolation is at most 0.1 % in g<sub>m</sub>/g<sub>ds</sub> and
-under 0.04 % in the current densities. This is a known limitation; the
-grid spacing keeps it small.
+The interpolation between length grid points is linear in L over a
+geometric axis, so the quantities that vary as 1/L are approximated by
+a chord over each 5 % interval, and at a midpoint the difference from
+logarithmic interpolation is at most 0.1 % in
+g<sub>m</sub>/g<sub>ds</sub> and under 0.04 % in the current densities.
+This is a known limitation, which the grid spacing keeps small.
 
 ---
 
 ## 8. Inversion of g<sub>m</sub>/I<sub>D</sub>
 
-The central operation: given a target inversion level rather than a
-gate voltage, find the operating point.
+This is the central operation, where we are given a target inversion
+level rather than a gate voltage and have to find the operating point.
 
 ### 8.1 Solve at the corners, then interpolate
 
-The order of operations is the method. Rather than interpolating the
-g<sub>m</sub>/I<sub>D</sub> array to the requested (L, V<sub>SB</sub>, V<sub>DS</sub>)
-and searching the result, `lookup_by_gmid()`
+In this method the order of the operations is what matters, and rather
+than interpolating the g<sub>m</sub>/I<sub>D</sub> array to the
+requested (L, V<sub>SB</sub>, V<sub>DS</sub>) and searching the result,
+`lookup_by_gmid()`
 
 1. brackets the request on each of the L, V<sub>SB</sub> and V<sub>DS</sub>
    axes, identifying up to eight exact grid corners with multilinear
-   weights;
+   weights,
 2. at each corner, solves g<sub>m</sub>/I<sub>D</sub>(V<sub>GS</sub>) = target
-   along the V<sub>GS</sub> axis alone;
+   along the V<sub>GS</sub> axis alone, and
 3. forms the weighted average of the resulting operating points.
 
-Step 2 is a one-dimensional root find on characterised data. The sampled
-curve is scanned for a sign change of g<sub>m</sub>/I<sub>D</sub> − target
-and the root refined by Brent's method on piecewise-linear interpolants
-of I<sub>D</sub> and g<sub>m</sub>. Where numerical noise produces more than
-one crossing the highest-V<sub>GS</sub> crossing is taken: since
-g<sub>m</sub>/I<sub>D</sub> decreases monotonically with V<sub>GS</sub>, lower
-crossings lie in the subthreshold tail. All primitives are then
+Step 2 is a one-dimensional root find on the characterised data, where
+the sampled curve is scanned for a sign change of
+g<sub>m</sub>/I<sub>D</sub> − target and the root is refined by Brent's
+method on piecewise-linear interpolants of I<sub>D</sub> and
+g<sub>m</sub>. Where numerical noise produces more than one crossing,
+the highest-V<sub>GS</sub> crossing is taken, since
+g<sub>m</sub>/I<sub>D</sub> decreases monotonically with V<sub>GS</sub>
+and so the lower crossings lie in the subthreshold tail. All primitives are then
 evaluated at the solved V<sub>GS</sub>, so the returned capacitances and
 charges belong to the same operating point as the returned
 transconductance.
 
-The contract of step 3 is exact: halfway between two grid lengths, every
-returned quantity is the arithmetic mean of the two corner solutions.
+The contract of step 3 is exact, which means that halfway between two
+grid lengths, every returned quantity is the arithmetic mean of the two
+corner solutions.
 
 ### 8.2 Unreachable targets
 
-If any bracketing corner cannot reach the target the request fails.
-Dropping the corner and renormalising would return a neighbouring
-corner's result with no indication. The error names the failing corner
-in physical units, its index among the corners, and the range reachable
-at every corner:
+If any bracketing corner cannot reach the target the request fails, as
+dropping the corner and renormalising would return a neighbouring
+corner's result with no indication, and the error names the failing
+corner in physical units, its index among the corners and the range
+reachable at every corner:
 
 ```
 gm/ID=30 1/V cannot be solved for L=0.6500 um, VSB=0.000 V, VDS=1.200 V:
@@ -699,15 +715,15 @@ L=0.6418 um, VSB=0.000 V, VDS=1.200 V. Available range over all grid
 points is approximately 0.316 to 27.9 1/V.
 ```
 
-`gmid_range()` returns that intersection directly. On the reference
-device at L = 1 µm, V<sub>DS</sub> = 1.2 V the range is 0.32–27.9 V⁻¹ for
+`gmid_range()` returns that intersection directly, and on the reference
+device at L = 1 µm and V<sub>DS</sub> = 1.2 V the range is 0.32–27.9 V⁻¹ for
 the NFET and 0.44–27.1 V⁻¹ for the PFET.
 
 ### 8.3 Memorisation
 
-Corner solutions are cached on (g<sub>m</sub>/I<sub>D</sub>, l, vsb, vds,
-use_valid). A design sweep re-requests fixed load and tail devices many
-times: the 4662-point OTA sweep of `examples/ota_5t.py` takes about
+The corner solutions are cached on (g<sub>m</sub>/I<sub>D</sub>, l,
+vsb, vds, use_valid), as a design sweep re-requests fixed load and tail
+devices many times, and the 4662-point OTA sweep of `examples/ota_5t.py` takes about
 fifteen seconds starting from an empty cache and under three when
 repeated, against more than four minutes with the cache disabled.
 
@@ -716,8 +732,8 @@ repeated, against more than four minutes with the cache disabled.
 ## 9. Validity masks
 
 The characterised grid extends to |I<sub>D</sub>| ≈ 10⁻²⁰ A and into
-triode, where g<sub>ds</sub> has no small-signal meaning. `MOSLUT.valid`
-marks the points on which a design should rest:
+triode, where g<sub>ds</sub> has no small-signal meaning, so
+`MOSLUT.valid` marks the points on which a design should rest:
 
 ```
 I_D/W > 1 nA/µm
@@ -746,11 +762,11 @@ V<sub>ov</sub> at every point of both grids that meets the current floor
 a V<sub>dsat</sub> of 0.32 V at g<sub>m</sub>/I<sub>D</sub> = 5 V⁻¹, and
 0.11 V against 0.08 V at 18 V⁻¹).
 
-The mask is opt-in. Every function that can honour it accepts
-`use_valid=False`, and the default behaviour is unchanged. At L = 1 µm,
+The mask is opt-in, and every function that can honour it accepts
+`use_valid=False`, with the default behaviour unchanged. At L = 1 µm and
 V<sub>DS</sub> = 1.2 V the mask narrows the reachable NFET range from
-0.32–27.9 V⁻¹ to 0.88–26.6 V⁻¹: the saturation criterion removes the
-low end and the current floor the high end.
+0.32–27.9 V⁻¹ to 0.88–26.6 V⁻¹, where the saturation criterion removes
+the low end and the current floor removes the high end.
 
 ---
 
@@ -769,8 +785,8 @@ a perturbation of each device's threshold and current factor:
 m0 ... delvto='mis_vth*sw_stat_mismatch' mulu0='1-mis_k*sw_stat_mismatch'
 ```
 
-This is Pelgrom's law [3] with its coefficients stated. They are read
-from the model rather than estimated:
+This is Pelgrom's law [3] with its coefficients stated, and we read
+them from the model rather than estimating them:
 
 | device | par_vth | par_k | A<sub>VT</sub> | A<sub>β</sub> |
 |---|---|---|---|---|
@@ -779,22 +795,22 @@ from the model rather than estimated:
 
 ### 10.2 Effective area
 
-The model does not use the drawn area. With par_l = 150 nm and
-par_w = −100 nm,
+The model does not use the drawn area, and with par_l = 150 nm and
+par_w = −100 nm the area it uses is
 
 > A<sub>mis</sub> = (L − 150 nm) · m · (W + 100 nm)
 
-At the 280 nm minimum length the mismatch length is 130 nm. A
-minimum-length device therefore matches 1.46× worse than A/√(WL) would
-predict, at exactly the geometry where the simple form is most often
-applied.
+At the 280 nm minimum length the mismatch length is 130 nm, so a
+minimum-length device matches 1.46× worse than A/√(WL) would predict,
+which happens at exactly the geometry where the simple form is most
+often applied.
 
 ### 10.3 Pair and single-device coefficients
 
-The factor 0.7071 is 1/√2: the model's par_vth is the coefficient for
-the difference between two devices. `sigma_vth()` returns the
-single-device value; `current_mirror()` and `differential_pair()` apply
-√2 for the pair.
+The factor 0.7071 is 1/√2, as the model's par_vth is the coefficient
+for the difference between two devices. `sigma_vth()` returns the
+single-device value, and `current_mirror()` and `differential_pair()`
+apply √2 for the pair.
 
 ### 10.4 Use
 
@@ -802,8 +818,8 @@ single-device value; `current_mirror()` and `differential_pair()` apply
 σ(I_D)/I_D = √( (g_m/I_D · σ_VT)² + σ_β² )
 ```
 
-The factor g<sub>m</sub>/I<sub>D</sub> on the threshold term is why weak
-inversion is unfavourable for current mirrors. `choose_length_for_matching()`
+The factor g<sub>m</sub>/I<sub>D</sub> on the threshold term is the
+reason weak inversion is unfavourable for current mirrors. `choose_length_for_matching()`
 sweeps the characterised lengths at fixed current and inversion level,
 where W follows from the table and area becomes a function of L alone,
 and returns the shortest length meeting a target together with the full
@@ -812,33 +828,33 @@ trade-off. For a 20 µA NFET mirror at g<sub>m</sub>/I<sub>D</sub> = 10 V⁻¹, 
 
 ### 10.5 Scope
 
-These coefficients describe random device-to-device variation. Global
-process variation is a corner analysis (§14). Monte Carlo simulation
-with `sw_stat_mismatch=1` remains the means of validating the model's
-predictions; it is not required to obtain them.
+These coefficients describe random device-to-device variation, while
+the global process variation is a corner analysis (§14). A Monte Carlo
+simulation with `sw_stat_mismatch=1` remains the means of validating
+the model's predictions, although it is not required to obtain them.
 
 ---
 
 ## 11. Noise
 
-Thermal noise only:
+We only consider the thermal noise, which is
 
 > v<sub>n,in</sub>² = 4kTγ / g<sub>m</sub>
 
-with γ a constant from the kit. The limitations are worth stating
-plainly:
+where γ is a constant from the kit, and it is worth stating the
+limitations of this plainly, which are that
 
 - the GF180MCU tables carry no noise data, so γ cannot vary with bias or
-  length as it does in the model;
-- flicker noise requires the model's KF and AF, which are not stored;
-  at low frequency flicker noise usually dominates, so any
-  input-referred figure from this library is the thermal asymptote, not
-  a spot noise at audio frequencies;
+  length as it does in the model,
+- flicker noise requires the model's KF and AF, which are not stored,
+  and at low frequency the flicker noise usually dominates, so any
+  input-referred figure from this library is the thermal asymptote
+  rather than a spot noise at audio frequencies, and
 - gate-resistance noise requires `rgatemod=1` and a layout description,
   which the deck does not supply.
 
-`kit.T` scales 4kT and nothing else. The databases are characterised at
-one temperature.
+`kit.T` scales 4kT and nothing else, and the databases are
+characterised at one temperature.
 
 A table may carry the thermal and flicker noise densities of the drain
 current, `STH` and `SFL`, which the interface shows and can plot, but the
@@ -849,15 +865,17 @@ table holds.
 
 ## 12. Circuit blocks
 
-`moslut/blocks.py`. Each function accepts a `DesignKit`, sizes its
-devices through `size()`, and returns a dictionary: `topology`,
-`devices` (the full sizing per instance), `warnings`, `assumptions`, and
-scalar metrics in SI units.
+`moslut/blocks.py`
+
+Each function accepts a `DesignKit`, sizes its devices through
+`size()`, and returns a dictionary with `topology`, `devices` (the full
+sizing per instance), `warnings`, `assumptions` and the scalar metrics
+in SI units.
 
 ### 12.1 Ratio form
 
-Gain is expressed in the table's own ratios rather than in absolute
-quantities:
+The gain is expressed in the table's own ratios rather than in
+absolute quantities, as in
 
 ```
 common source, current-source load:
@@ -866,26 +884,27 @@ common source, current-source load:
 
 This is identical to −g<sub>m1</sub>(r<sub>o1</sub> ∥ r<sub>o2</sub>) with the
 branch current cancelled analytically, and the two agree to nine
-significant figures. It is also the substance of the methodology: gain
-is a function of inversion level and length, independent of the
-absolute current.
+significant figures, and it is also the main idea of the methodology,
+as the gain is a function of the inversion level and length,
+independent of the absolute current.
 
 ### 12.2 Diode-connected bias
 
 A diode-connected device has V<sub>DS</sub> = V<sub>GS</sub>, so its drain
-voltage is not a free input. `diode_bias()` solves the fixed point
+voltage is not a free input, and `diode_bias()` therefore solves the
+fixed point
 
 ```python
 brentq(lambda v: lookup_by_gmid(gm_id, L=L, VDS=v)["VGS"] − v, lo, hi)
 ```
 
 which converges rapidly because V<sub>GS</sub> depends weakly on
-V<sub>DS</sub>. For the PFET at g<sub>m</sub>/I<sub>D</sub> = 10 V⁻¹, L = 1 µm
-the solution is 0.9402 V. Current mirrors, diode loads and the 5T OTA
-require this value before any device can be sized.
+V<sub>DS</sub>. For the PFET at g<sub>m</sub>/I<sub>D</sub> = 10 V⁻¹
+and L = 1 µm the solution is 0.9402 V, and the current mirrors, diode
+loads and the 5T OTA require this value before any device can be sized.
 
 The small-signal conductance of a diode-connected device is
-g<sub>m</sub> + g<sub>ds</sub>. Where its source is on a rail, as for a
+g<sub>m</sub> + g<sub>ds</sub>, and where its source is on a rail, as for a
 diode load or the mirror device of the 5T OTA, its source and bulk are
 both at AC ground, so v<sub>bs</sub> = 0 and g<sub>mb</sub> plays no
 part, and the blocks don't add it. They did add it before this was
@@ -910,46 +929,48 @@ phase margin of 85.9° rather than 83.9°.
 
 ### 12.4 Bias resolution
 
-**Current mirror.** The output device is not sized independently; it
-shares the input device's V<sub>GS</sub> by construction, and its current
-is read from the table at the actual output bias:
+For the current mirror, the output device is not sized independently,
+as it shares the input device's V<sub>GS</sub> by construction, and its
+current is read from the table at the actual output bias:
 
 ```
 I_out = (I_D/W)(V_GS = V_GS,in, V_DS = V_DS,out) · W_out,eff
 ```
 
-The result is the systematic error due to V<sub>DS,out</sub> ≠ V<sub>DS,in</sub>,
-which vanishes only at the diode drop. Every bias-dependent quantity of
-the output device is re-derived at its own bias.
+This gives the systematic error due to
+V<sub>DS,out</sub> ≠ V<sub>DS,in</sub>, which vanishes only at the diode
+drop, and every bias-dependent quantity of the output device is
+re-derived at its own bias.
 
-**Cascode.** The cascode's source is the input device's drain. With the
-bulk at the rail its body bias is V<sub>DS,in</sub>; `cascode_stage()`
-applies this by default and clips to the characterised V<sub>SB</sub>
-ceiling with a warning.
+For the cascode, the cascode's source is the input device's drain, so
+with the bulk at the rail its body bias is V<sub>DS,in</sub>, and
+`cascode_stage()` applies this by default and clips it to the
+characterised V<sub>SB</sub> ceiling with a warning.
 
-**Differential pair in an OTA.** The pair's source is the tail node,
-V<sub>tail</sub> above the rail, with the bulk at the rail. Its body bias
-is V<sub>tail</sub>. On the reference OTA this shifts the input pair's
+For a differential pair in an OTA, the pair's source is the tail node,
+V<sub>tail</sub> above the rail, with the bulk at the rail, so its body
+bias is V<sub>tail</sub>. On the reference OTA this shifts the input pair's
 V<sub>GS</sub> by 0.11 V and the input common-mode range by 0.1 V relative
-to an analysis at zero body bias. The blocks apply it by default;
+to an analysis at zero body bias. The blocks apply it by default, and
 `VSB_in=0` selects a pair in its own well.
 
-**5T OTA.** The bias resolves without circularity in the order
+For the 5T OTA, the bias resolves without circularity in the order
 
-1. V<sub>drop,load</sub> = `diode_bias(load)`;
-2. V<sub>out,DC</sub> = V<sub>DD</sub> − V<sub>drop,load</sub>;
-3. tail device sized at the chosen V<sub>tail</sub>;
-4. V<sub>DS,in</sub> = V<sub>out,DC</sub> − V<sub>tail</sub>; input pair sized
-   at body bias V<sub>tail</sub>;
-5. load pair sized at the diode drop.
+1. V<sub>drop,load</sub> = `diode_bias(load)`,
+2. V<sub>out,DC</sub> = V<sub>DD</sub> − V<sub>drop,load</sub>,
+3. tail device sized at the chosen V<sub>tail</sub>,
+4. V<sub>DS,in</sub> = V<sub>out,DC</sub> − V<sub>tail</sub>, with the
+   input pair sized at body bias V<sub>tail</sub>, and
+5. load pair sized at the diode drop,
 
-V<sub>tail</sub> is a design choice; V<sub>ICM</sub> is an output.
+where V<sub>tail</sub> is a design choice and V<sub>ICM</sub> is an
+output.
 
 ### 12.5 Output limits
 
 An n-type stack is limited from below by its own headroom and from
-above by its load; a p-type stack the reverse. Limits are ordered by
-value before labelling, so `V_out_min` is the minimum for either
+above by its load, while a p-type stack is the reverse. The limits are
+ordered by value before labelling, so `V_out_min` is the minimum for either
 polarity.
 
 ### 12.6 Node capacitance
@@ -984,40 +1005,45 @@ somewhat high.
 
 ## 13. Design-space search
 
-`moslut/search.py`. The module is topology-agnostic: it accepts any
-callable mapping a point to a result dictionary.
+`moslut/search.py`
+
+The module is topology-agnostic, as it accepts any callable mapping a
+point to a result dictionary.
 
 ### 13.1 Exhaustive enumeration
 
 The search enumerates the grid rather than running an optimiser, for
 four reasons.
 
-1. The objective is continuous but not differentiable. Inversion of
-   g<sub>m</sub>/I<sub>D</sub> is a root find on piecewise-linear
-   interpolants blended across grid corners; every grid plane is a
-   gradient discontinuity. Finite-difference gradients stall.
-2. The feasible region has hard boundaries. An unreachable target
-   raises; there is no smooth penalty to extrapolate. A grid handles
-   this with exception capture, while a gradient method requires a
-   barrier that distorts the optimum.
-3. L is discrete: 74 characterised lengths. A continuous optimum is
-   rounded to one of them regardless.
-4. The enumerated table is the product. The Pareto front and the
-   contour map are what a designer uses; an optimiser discards them.
-   The 4662 OTA evaluations of the example complete in about fifteen
-   seconds.
+1. The objective is continuous but not differentiable, as the
+   inversion of g<sub>m</sub>/I<sub>D</sub> is a root find on
+   piecewise-linear interpolants blended across grid corners, where
+   every grid plane is a gradient discontinuity, so finite-difference
+   gradients stall.
+2. The feasible region has hard boundaries, as an unreachable target
+   raises an exception and there is no smooth penalty to extrapolate. A
+   grid handles this with exception capture, while a gradient method
+   requires a barrier that distorts the optimum.
+3. L is discrete, with 74 characterised lengths, so a continuous
+   optimum is rounded to one of them regardless.
+4. The enumerated table is itself the useful output, as the Pareto
+   front and the contour map are what a designer uses, and an optimiser
+   discards them. In addition, the 4662 OTA evaluations of the example
+   complete in about fifteen seconds.
 
-One-dimensional constraint satisfaction along a monotone variable —
-the inversion level that yields exactly a specified bandwidth at a
-given length — is solved by Brent's method in `solve_for()`.
+One-dimensional constraint satisfaction along a monotone variable (for
+example, finding the inversion level that gives exactly a specified
+bandwidth at a given length) is solved by Brent's method in
+`solve_for()`.
 
 ### 13.2 Interface
 
-Constraints are a dictionary of ranges, `{"GBW": (10e6, None)}`.
-Failed evaluations are recorded rather than dropped, so the table stays
-rectangular and `grid()` can reshape it for a contour plot with NaN
-marking the infeasible region. When no point is feasible the error
-reports the pass count of each constraint individually.
+The constraints are given as a dictionary of ranges,
+`{"GBW": (10e6, None)}`, and the failed evaluations are recorded rather
+than dropped, so the table stays rectangular and `grid()` can reshape
+it for a contour plot with NaN marking the infeasible region. When no
+point is feasible, the error reports the pass count of each constraint
+individually.
 
 ---
 
@@ -1027,37 +1053,38 @@ reports the pass count of each constraint individually.
 
 ### 14.1 Corners are not an axis
 
-Each section of the model file — `typical`, `ff`, `ss`, `fs`, `sf` —
+Each section of the model file (`typical`, `ff`, `ss`, `fs` and `sf`)
 defines the same subcircuit names, so ngspice loads one at a time, and
-`.lib` is resolved before `.control` executes. One netlist per corner
-is required, and `moslut characterise` writes one for each corner of
+`.lib` is resolved before `.control` executes. Therefore, one netlist
+per corner is required, and `moslut characterise` writes one for each corner of
 the profile.
 
 Independently of that constraint, a corner is not a coordinate to
-interpolate between. The design question is whether specification is
-met at every corner, which is an envelope.
+interpolate between, as the design question is whether the
+specification is met at every corner, which is an envelope.
 
 ### 14.2 Envelopes
 
-`CornerSet` loads one `DesignKit` per corner. `worst_case()` evaluates
-a block at each and reports, for every metric, the minimum, maximum,
-nominal value, spread, and the corner responsible for each extreme. A
+`CornerSet` loads one `DesignKit` per corner, and `worst_case()`
+evaluates a block at each and reports, for every metric, the minimum,
+maximum, nominal value and spread, and the corner responsible for each
+extreme. A
 corner at which the design cannot be biased is recorded rather than
 treated as an error.
 
 Across `typical`, `ff` and `ss` the diode drop of a 1:2 NFET mirror at
-g<sub>m</sub>/I<sub>D</sub> = 10 V⁻¹ and L = 1 µm spans 0.73 V to 0.94 V
-while V* does not change — as it must not, being 2/(g<sub>m</sub>/I<sub>D</sub>)
-and therefore a design input. That invariant is a useful check on any
-corner run.
+g<sub>m</sub>/I<sub>D</sub> = 10 V⁻¹ and L = 1 µm spans 0.73 V to
+0.94 V while V* does not change, which is expected as V* is
+2/(g<sub>m</sub>/I<sub>D</sub>) and therefore a design input, so this
+invariant is a useful check on any corner run.
 
 ---
 
 ## 15. Verification
 
 The databases are not tracked in version control, and the test suite
-does not need them: everything but the tests marked `slow` runs on a
-synthetic device, and those are skipped when `data/` is absent.
+does not need them, as everything but the tests marked `slow` runs on
+a synthetic device, and those are skipped when `data/` is absent.
 
 ### 15.1 Synthetic device
 
@@ -1066,34 +1093,35 @@ quantities from a closed-form EKV-style law:
 
 > I<sub>D</sub> = 2nµC<sub>ox</sub>(W/L)φ<sub>t</sub>² ln²(1 + exp((V<sub>GS</sub>−V<sub>TH</sub>)/2nφ<sub>t</sub>)) · (1 + λV<sub>DS</sub>/L)
 
-with g<sub>m</sub> obtained by analytic differentiation. The law makes
-g<sub>m</sub>/I<sub>D</sub> analytically invertible, monotone decreasing, and
-bounded by 1/(nφ<sub>t</sub>), matching the characterised devices
-qualitatively while permitting exact assertions.
+where g<sub>m</sub> is obtained by analytic differentiation. This law
+makes g<sub>m</sub>/I<sub>D</sub> analytically invertible, monotone
+decreasing and bounded by 1/(nφ<sub>t</sub>), which matches the
+characterised devices qualitatively while allowing exact assertions.
 
 The synthetic device reproduces the properties on which the library's
-correctness depends: capacitance-matrix rows sum to zero; the intrinsic
-C<sub>gd</sub> collapses in saturation, so the Miller failure of §6.2 is
-demonstrable; the NFET and PFET width offsets have opposite signs.
+correctness depends, which are that the capacitance-matrix rows sum to
+zero, that the intrinsic C<sub>gd</sub> collapses in saturation, so the
+Miller failure of §6.2 can be demonstrated, and that the NFET and PFET
+width offsets have opposite signs.
 
 ### 15.2 Properties asserted
 
 - the corner solve meets its target to 10⁻⁹, and its error against the
-  continuous law shrinks as the V<sub>GS</sub> grid is refined;
+  continuous law shrinks as the V<sub>GS</sub> grid is refined,
 - at a grid point `lookup_by_gmid` equals the corner solve exactly, and
-  at a midpoint equals the mean of two corner solves;
+  at a midpoint equals the mean of two corner solves,
 - W<sub>eff</sub> · (I<sub>D</sub>/W) = I<sub>D</sub>, g<sub>m</sub> = (g<sub>m</sub>/I<sub>D</sub>) · I<sub>D</sub>,
-  g<sub>ds</sub> = g<sub>m</sub>/(g<sub>m</sub>/g<sub>ds</sub>);
-- ratio-form gain equals G<sub>m</sub>R<sub>out</sub> to nine digits;
+  g<sub>ds</sub> = g<sub>m</sub>/(g<sub>m</sub>/g<sub>ds</sub>),
+- ratio-form gain equals G<sub>m</sub>R<sub>out</sub> to nine digits,
 - every quantity in `available_quantities` is returned by both query
-  paths and can be plotted;
-- the mirror's output device is self-consistent at its own bias;
-- an OTA's input pair carries the tail body bias by default;
+  paths and can be plotted,
+- the mirror's output device is self-consistent at its own bias,
+- an OTA's input pair carries the tail body bias by default, and
 - the kit's overlap constant is not added to a database that already
   carries the term.
 
-Tests against the characterised databases are marked `slow`, skip when
-`data/` is absent, and pin the reference OTA's operating point.
+The tests against the characterised databases are marked `slow`, are
+skipped when `data/` is absent, and pin the reference OTA's operating point.
 
 ---
 
@@ -1101,7 +1129,7 @@ Tests against the characterised databases are marked `slow`, skip when
 
 Each block records the assumptions that applied in `result["assumptions"]`.
 
-**Approximations in the analysis**
+### 16.1 Approximations in the analysis
 
 1. Single dominant pole for f<sub>3dB</sub> and GBW. At the output of
    the common-source stage every device on the node contributes its
@@ -1109,9 +1137,9 @@ Each block records the assumptions that applied in `result["assumptions"]`.
    the cascode and the mirror node of the 5T OTA still leave some
    smaller terms out (§12.6). The 5T OTA's phase margin includes the
    mirror pole only.
-2. V* = 2/(g<sub>m</sub>/I<sub>D</sub>) as the headroom metric; optimistic in
-   strong inversion, pessimistic in weak. V<sub>dsat</sub> is reported
-   alongside.
+2. V* = 2/(g<sub>m</sub>/I<sub>D</sub>) as the headroom metric, which
+   is optimistic in strong inversion and pessimistic in weak inversion,
+   with V<sub>dsat</sub> reported alongside.
 3. Both load devices of the 5T OTA at the diode drop, exact at zero
    differential input.
 4. Square-law upper ICMR bound, V<sub>D</sub> ≥ V<sub>G</sub> − V<sub>TH</sub>,
@@ -1120,26 +1148,28 @@ Each block records the assumptions that applied in `result["assumptions"]`.
 6. Telescopic headroom allocated as V* + 50 mV per device rather than
    solved.
 
-**Not modelled**
+### 16.2 Not modelled
 
 7. Flicker noise, gate resistance, bias-dependent γ (§11).
-8. Temperature. Unlike corners, temperature can be swept within one
+8. Temperature, which unlike the corners can be swept within one
    `.control` block.
-9. AC-derived f<sub>T</sub>; both `ft` and `ft_est` are g<sub>m</sub>/2πC estimates.
+9. AC-derived f<sub>T</sub>, as both `ft` and `ft_est` are
+   g<sub>m</sub>/2πC estimates.
 
-**Layout-dependent**
+### 16.3 Layout-dependent
 
 10. Junction capacitance assumes n<sub>f</sub> = 1 with unshared diffusions (§6.3).
-11. The width offset assumes n<sub>f</sub> = 1; it is 2n<sub>f</sub> · WINT in general.
+11. The width offset assumes n<sub>f</sub> = 1, while in general it is
+    2n<sub>f</sub> · WINT.
 
-**Numerical**
+### 16.4 Numerical
 
-12. Interpolation error is not bounded; length interpolation is linear
-    over a geometric axis (§7.3).
+12. The interpolation error is not bounded, and the length
+    interpolation is linear over a geometric axis (§7.3).
 13. Mismatch coefficients are read from the model but not validated
     against Monte Carlo.
 
-**Tables with fewer arrays**
+### 16.5 Tables with fewer arrays
 
 14. On a table without g<sub>mb</sub>, the blocks take g<sub>mb</sub> = 0
     and say so in a warning that names the table and the metrics that
