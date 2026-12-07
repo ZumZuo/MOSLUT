@@ -434,13 +434,11 @@ def test_block_on_the_totals_table_matches_the_extended_table(
             assert value == pytest.approx(full[key], rel=1e-12, abs=0), key
 
         elif key == "ft_in":
-            # Without the intrinsic cgg we take fT from cgg_tot.
-            m1 = totals_result["devices"]["M1"]
-
-            assert value == m1["ft"]
-            assert value == pytest.approx(
-                full_result["devices"]["M1"]["ft"], rel=1e-12, abs=0,
-            )
+            # ft_in is the total-capacitance fT on every table that can
+            # give it, which both of these can.
+            assert value == totals_result["devices"]["M1"]["ft"]
+            assert full[key] == full_result["devices"]["M1"]["ft"]
+            assert value == pytest.approx(full[key], rel=1e-12, abs=0)
 
         else:
             assert value == full[key], key

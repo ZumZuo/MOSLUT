@@ -24,14 +24,17 @@ intrinsic terms the bandwidths are optimistic unless kit.cgdo_* or the
 C_*_extra arguments make up the difference, and on a table with
 neither a block leaves out only the capacitance and bandwidth metrics
 that read the missing terms (C_in needs only the input device, for
-example, and C_out only the devices on the output node). In the same
-way, a table without gmb leaves the body effect out of the gain and
-output resistance, and one without vth leaves out the common-mode
-limit that needs it. A diode with its source on a rail (a diode load,
-or the mirror device in the 5T OTA) has no body effect to leave out,
-as its source and bulk are both at AC ground. Each result records the
-approximations that applied in result["assumptions"], and what was
-left out and why in result["warnings"].
+example, and C_out only the devices on the output node). The fT that
+a block reports as ft_in is gm / (2 pi cgg_tot), overlaps included, on
+any table that can give cgg_tot, and ft_est from the intrinsic cgg,
+with a warning, on one that can't. In the same way, a table without
+gmb leaves the body effect out of the gain and output resistance, and
+one without vth leaves out the common-mode limit that needs it. A
+diode with its source on a rail (a diode load, or the mirror device in
+the 5T OTA) has no body effect to leave out, as its source and bulk
+are both at AC ground. Each result records the approximations that
+applied in result["assumptions"], and what was left out and why in
+result["warnings"].
 """
 
 import numpy as np
@@ -101,15 +104,26 @@ def _ft_in(result, device):
     """
     The input device's transit frequency, as the metric "ft_in".
 
-    We keep ft_est, which divides by the intrinsic cgg, when the table
-    has it, so that a full table gives the number it always gave, and
-    otherwise we take ft, which divides by cgg_tot. With neither, the
-    metric is left out with a warning.
+    We take ft, which divides gm by the total gate capacitance cgg_tot
+    (overlaps included), whenever the table can give it, stored or
+    assembled from its parts, so that every table reports the same
+    quantity. On a table with only the intrinsic cgg we take ft_est in
+    its place and warn that it leaves out the overlaps, which makes it
+    optimistic. With neither, the metric is left out with a warning.
     """
 
-    for quantity in ("ft_est", "ft"):
-        if quantity in device:
-            return {"ft_in": float(device[quantity])}
+    if "ft" in device:
+        return {"ft_in": float(device["ft"])}
+
+    if "ft_est" in device:
+        warn(
+            result,
+            f"ft_in divides gm by the intrinsic cgg, as "
+            f"{_table_name(device)} can't give cgg_tot, so it leaves out "
+            f"the overlaps and is optimistic",
+        )
+
+        return {"ft_in": float(device["ft_est"])}
 
     warn(
         result,

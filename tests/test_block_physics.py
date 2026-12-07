@@ -145,7 +145,7 @@ def test_ota_without_the_load_cgs_keeps_the_output_node(
 def test_intrinsic_ota_says_the_phase_margin_can_move_either_way(kit):
     result = _ota(kit, "n")
 
-    (warning,) = [w for w in result["warnings"] if "optimistic" in w]
+    (warning,) = [w for w in result["warnings"] if "are optimistic" in w]
 
     assert warning.endswith(
         "so C_out, GBW, f_3db, SR, C_mirror and f_p_mirror are optimistic, "
@@ -411,3 +411,48 @@ def test_common_source_names_the_load_capacitance_it_lacks(tmp_path):
         "C_out, f_3db and GBW are left out, as the synthetic_pfet (typical) "
         "table lacks cgs_tot, with no intrinsic terms to stand in for them"
     )
+
+
+# ----------------------------------------------------------------------
+# ft_in is the total-capacitance fT on every table that can give it
+# ----------------------------------------------------------------------
+
+FT_BLOCKS = (
+    "common_source_resistive",
+    "common_source_current_source",
+    "common_source_diode",
+    "ota_5t",
+    "telescopic_ota",
+)
+
+
+@pytest.mark.parametrize("device", ["n", "p"])
+@pytest.mark.parametrize("name", FT_BLOCKS)
+def test_ft_in_is_the_total_capacitance_ft(name, device, extended_kit):
+    result = CASES[name][0](extended_kit, device)
+
+    m1 = result["devices"]["M1"]
+
+    assert result["ft_in"] == m1["ft"]
+    assert result["ft_in"] == pytest.approx(
+        m1["gm"] / (TWO_PI * scale_to_width(m1, "cgg_tot")), rel=1e-12, abs=0,
+    )
+
+    # The overlaps make it lower than the intrinsic estimate.
+    assert result["ft_in"] < m1["ft_est"]
+    assert not any("ft_in" in w for w in result["warnings"])
+
+
+@pytest.mark.parametrize("name", FT_BLOCKS)
+def test_ft_in_on_an_intrinsic_table_warns_that_it_is_optimistic(name, kit):
+    result = CASES[name][0](kit, "n")
+
+    m1 = result["devices"]["M1"]
+
+    assert "ft" not in m1
+    assert result["ft_in"] == m1["ft_est"]
+    assert (
+        "ft_in divides gm by the intrinsic cgg, as the synthetic_nfet "
+        "(typical) table can't give cgg_tot, so it leaves out the overlaps "
+        "and is optimistic"
+    ) in result["warnings"]
