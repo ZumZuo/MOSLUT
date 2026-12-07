@@ -1022,7 +1022,7 @@ def tabulate(mapping, skip=(), annotate=None):
     comparison table needs the same key twice, once per device.
 
     `annotate` maps a key to a short qualifier shown after the symbol.
-    It carries the width distinction: a size() result mixes two, with
+    It carries the width distinction, as a size() result mixes two, with
     ID, gm, gds and ro scaled to the sized device while the lower-case
     id, gmb and every capacitance are still at the characterisation
     width. Reading one for the other is a real mistake, so the page
@@ -1648,8 +1648,8 @@ class SizedDevice:
         W, W_eff and ID for the device being reported on.
 
         These describe the sizing itself rather than the table, so they
-        are not quantities the LUT can be asked for: they are worked
-        out here from the width the bias implies.
+        are not quantities the LUT can be asked for, and are instead
+        worked out here from the width the bias implies.
         """
 
         reference = self._lut.W_eff
@@ -1928,7 +1928,7 @@ def _check_quantities(lut, names):
 
 
 def _bound(value):
-    """One end of an axis window; blank means as far as the data goes."""
+    """One end of an axis window, and blank means as far as the data goes."""
 
     if value is None or str(value).strip() == "":
         return None
@@ -1965,7 +1965,7 @@ def parse_eng(text):
     A number with an optional SPICE suffix: 10u, 817m, 1.5Meg, 2k.
 
     The suffix is case-insensitive except that "Meg" is a million and
-    "m" a thousandth, as in SPICE; "M" alone is read as milli.
+    "m" a thousandth, as in SPICE, and "M" alone is read as milli.
     """
 
     if isinstance(text, (int, float)):
@@ -3251,7 +3251,7 @@ class Api:
 
         values = _to_si(BLOCK_FORMS[name], payload.get("values", {}))
 
-        # Drop blanks so the library's own defaults apply.
+        # We drop blanks so that the library's own defaults apply.
         values = {
             key: value
             for key, value in values.items()
@@ -3581,8 +3581,9 @@ class Api:
 
         columns = int(payload.get("columns") or 1)
 
-        # Nothing swept anywhere: there is no curve to draw, but there
-        # is an operating point, so report it as the calculator does.
+        # With nothing swept anywhere there is no curve to draw, but
+        # there is an operating point, so we report it as the
+        # calculator does.
         if not any(
             ":" in str(row.get("value") or "")
             for chart in charts
@@ -3724,7 +3725,8 @@ class Api:
                 show_grid_points=False,
             )
 
-        # Extracted before the PNG: _figure_to_png closes the figure.
+        # This is extracted before the PNG, as _figure_to_png closes
+        # the figure.
         chart = _figure_to_chart(fig)
 
         # Panels come out in the order the charts went in, so each
@@ -3799,7 +3801,7 @@ class Handler(BaseHTTPRequestHandler):
         this server.
 
         Binding to the loopback interface keeps other machines out but
-        not other web pages: any site a browser on this machine has
+        not other web pages, as any site a browser on this machine has
         open can make that browser send requests here, and a site that
         points its own name at 127.0.0.1 (DNS rebinding) can read the
         answers as well. Both of these can be detected, as the browser
@@ -3868,8 +3870,8 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             length = -1
 
-        # Checked before anything is read: a negative length would
-        # have the read wait for the connection to close.
+        # This is checked before anything is read, as a negative length
+        # would have the read wait for the connection to close.
         if length < 0:
             self._send_error(400, "The Content-Length is not a number.")
             return

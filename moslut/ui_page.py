@@ -1225,7 +1225,7 @@ function fullRange(variable) {
     const current = pinned("ID");
 
     if (variable === "ID" && density) {
-      // No held width means the characterised device's own.
+      // With no width held, it is the characterised device's own.
       const effective = (width !== null ? width : (info.W || 0)) - offset;
       return eng(density[0] * effective) + ":" + eng(density[1] * effective);
     }
