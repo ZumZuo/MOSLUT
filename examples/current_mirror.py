@@ -39,11 +39,26 @@ RATIO = 2.0
 GM_ID = 10.0
 
 
+# The first-generation tables in data/ carry no Pelgrom coefficients, so
+# we give the GF180MCU 3.3 V ones here, as moslut/pdks/gf180mcu.toml has
+# them. A table built with "moslut characterise gf180mcu" carries them
+# and the kit takes them from it.
+GF180_PELGROM = dict(
+    avt_n=5.0543508e-09,
+    avt_p=4.709286e-09,
+    abeta_n=4.9553568e-09,
+    abeta_p=2.0032143e-09,
+    mismatch_dl=1.5e-7,
+    mismatch_dw=-1.0e-7,
+)
+
+
 kit = DesignKit(
     nmos=MOSLUT.load(f"{DATA_DIR}/gf180_nfet_3v3_typical.npz"),
     pmos=MOSLUT.load(f"{DATA_DIR}/gf180_pfet_3v3_typical.npz"),
     VDD=3.3,
     name="gf180mcu 3.3 V, TT, 27 C",
+    **GF180_PELGROM,
 )
 
 
