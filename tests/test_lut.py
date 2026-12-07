@@ -44,7 +44,8 @@ def test_missing_database_says_how_to_build_one(tmp_path):
     message = str(caught.value)
 
     assert f"No database at {absent}" in message
-    assert "scripts/run_corners.sh" in message
+    assert "moslut characterise" in message
+    assert "docs/ngspice.md" in message
 
 
 def test_metadata_and_axes(lut):

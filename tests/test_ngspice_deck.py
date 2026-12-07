@@ -278,20 +278,17 @@ def test_lengths_match_the_tables_in_data(gf180):
         assert np.allclose(gf180.device(name).L, expected, rtol=1e-12, atol=0)
 
 
-def test_mismatch_constants_are_those_of_the_design_module(gf180):
-    from moslut import design
+def test_mismatch_constants_are_those_moslut_has_always_used(gf180):
+    # These were the defaults of DesignKit until the constants moved
+    # into the profile: the pair coefficients of the PDK's statistical
+    # section, times 0.7071 for one device.
+    from conftest import PELGROM
 
-    nfet = gf180.device("nfet_03v3").constants
-    pfet = gf180.device("pfet_03v3").constants
+    for device, kind in (("nfet_03v3", "nfet"), ("pfet_03v3", "pfet")):
+        constants = gf180.device(device).constants
 
-    assert nfet["avt"] == pytest.approx(design.AVT_NFET_03V3, rel=1e-12)
-    assert pfet["avt"] == pytest.approx(design.AVT_PFET_03V3, rel=1e-12)
-    assert nfet["abeta"] == pytest.approx(design.ABETA_NFET_03V3, rel=1e-12)
-    assert pfet["abeta"] == pytest.approx(design.ABETA_PFET_03V3, rel=1e-12)
-
-    for constants in (nfet, pfet):
-        assert constants["mismatch_dl"] == design.MISMATCH_DL
-        assert constants["mismatch_dw"] == design.MISMATCH_DW
+        for key, value in PELGROM[kind].items():
+            assert constants[key] == pytest.approx(value, rel=1e-12), key
 
 
 # ----------------------------------------------------------------------

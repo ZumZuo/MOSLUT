@@ -80,8 +80,13 @@ def write_lut(
     extended=False,
     dtype="float64",
     corner="typical",
+    constants=None,
 ):
-    """Write a synthetic LUT .npz and return its path."""
+    """
+    Write a synthetic LUT .npz and return its path. `constants` is a
+    dict of the Pelgrom constants (avt, abeta, mismatch_dl, mismatch_dw)
+    for the table to record, as a table built from a profile does.
+    """
 
     L = 0.3e-6 * 1.8 ** np.arange(n_l)
     VSB = np.linspace(0.0, 1.0, n_vsb)
@@ -119,6 +124,7 @@ def write_lut(
         VDS=VDS,
         VGS=VGS,
         W=W,
+        **(constants or {}),
         **arrays,
     )
 
@@ -209,6 +215,24 @@ def kit(synthetic_nfet_path, synthetic_pfet_path):
         VDD=3.3,
         name="synthetic",
     )
+
+
+# The GF180MCU 3.3 V Pelgrom constants of the gf180mcu profile, single
+# device, for the tests whose kits need mismatch data from their tables.
+PELGROM = {
+    "nfet": {
+        "avt": 0.7071 * 0.007148e-6,
+        "abeta": 0.7071 * 0.007008e-6,
+        "mismatch_dl": 1.5e-7,
+        "mismatch_dw": -1.0e-7,
+    },
+    "pfet": {
+        "avt": 0.7071 * 0.006660e-6,
+        "abeta": 0.7071 * 0.002833e-6,
+        "mismatch_dl": 1.5e-7,
+        "mismatch_dw": -1.0e-7,
+    },
+}
 
 
 # ----------------------------------------------------------------------

@@ -264,8 +264,9 @@ class MOSLUT:
             raise FileNotFoundError(
                 f"No database at {self.path}. The databases are built "
                 "from a PDK's device models and are not distributed "
-                "with moslut; scripts/run_corners.sh builds them (see "
-                "Characterisation in the README)."
+                "with moslut, so build them with \"moslut characterise "
+                "<profile>\" (see docs/ngspice.md), or try the interface "
+                "on synthetic tables with \"moslut ui --demo\"."
             )
 
         # We let the format module judge the structure first, as it

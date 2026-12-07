@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from conftest import write_lut
+from conftest import PELGROM, write_lut
 
 from moslut.ui import (
     BLOCK_FORMS,
@@ -51,6 +51,7 @@ def ui_data(tmp_path):
             device_type=device,
             model=model,
             extended=True,
+            constants=PELGROM[device],
         )
 
     return tmp_path

@@ -26,6 +26,7 @@ import pytest
 
 from conftest import (
     MINIMAL_ARRAYS,
+    PELGROM,
     TOTALS_ARRAYS,
     reduced_arrays,
     write_lut,
@@ -84,9 +85,13 @@ def _api(directory, nfet, pfet=None):
                 device_type=device,
                 model=f"synthetic_{device}",
                 extended=kind == "extended",
+                constants=PELGROM[device],
             )
         else:
-            write_reduced_lut(path, keep=KEEP[kind], device_type=device)
+            write_reduced_lut(
+                path, keep=KEEP[kind], device_type=device,
+                meta=PELGROM[device],
+            )
 
     return Api(Session(directory, VDD=3.3))
 
