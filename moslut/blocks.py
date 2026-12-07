@@ -51,7 +51,7 @@ from .design import (
     thermal_noise_density,
     warn,
 )
-from .lut import _spoken_list
+from .lut import MissingQuantity, _spoken_list
 
 
 TWO_PI = 2.0 * np.pi
@@ -609,13 +609,106 @@ def _single_pole_note(result):
     )
 
 
-def _mismatch_note(result):
+def _mismatch(result, metrics):
+    """
+    The mismatch metrics a kit can give, as a dict to merge into the
+    result.
+
+    metrics maps each name to a function that computes it. A metric
+    whose device has no Pelgrom coefficient is left out, so that the
+    rest of the block still works, and one warning names every metric
+    left out and what is missing for which table.
+    """
+
+    values = {}
+    lost = []
+    missing = {}
+
+    for name, compute in metrics.items():
+        try:
+            values[name] = float(compute())
+
+        except MissingQuantity as error:
+            lost.append(name)
+
+            for quantity in error.missing:
+                missing.setdefault(error.table, [])
+
+                if quantity not in missing[error.table]:
+                    missing[error.table].append(quantity)
+
+    if lost:
+        absent = _spoken_list(
+            [
+                f"{' or '.join(quantities)} for the {table} table"
+                for table, quantities in missing.items()
+            ]
+        )
+
+        warn(
+            result,
+            f"{_spoken_list(lost)} {'is' if len(lost) == 1 else 'are'} "
+            f"left out, as the kit has no {absent} (give them to "
+            f"DesignKit, or build the table from a profile with avt and "
+            f"abeta)",
+        )
+
+    return values
+
+
+def _length(value):
+    """A mismatch offset in nm, as it enters the area: "L - 150 nm"."""
+
+    sign = "\u2212" if value > 0 else "+"
+
+    return f" {sign} {abs(value) * 1e9:g} nm"
+
+
+def _mismatch_note(result, kit, *devices):
+    """
+    What the mismatch metrics rest on: each device's own Pelgrom
+    coefficients and its mismatch area, with the kit's numbers.
+    """
+
+    parts = []
+
+    for which in dict.fromkeys(kit._normalise(device) for device in devices):
+        constants = kit.constants(which)
+
+        if constants["avt"] is None:
+            continue
+
+        coefficients = f"A_VT = {constants['avt'] * 1e9:.3g} mV\u00b7\u00b5m"
+
+        if constants["abeta"] is not None:
+            coefficients += (
+                f" and A_\u03b2 = {constants['abeta'] * 1e8:.3g} "
+                f"%\u00b7\u00b5m"
+            )
+
+        dl = constants["mismatch_dl"]
+        dw = constants["mismatch_dw"]
+
+        if dl == 0.0 and dw == 0.0:
+            area = "the drawn area  A_mis = W\u00b7L"
+        else:
+            length = f"(L{_length(dl)})" if dl else "L"
+            width = f"(W{_length(dw)})" if dw else "W"
+            area = f"A_mis = {length}{width}"
+
+        parts.append(
+            f"{coefficients} for the {kit.device(which).label} table "
+            f"over {area}"
+        )
+
+    if not parts:
+        return
+
     assume(
         result,
-        "mismatch uses the GF180MCU PDK's own Pelgrom coefficients over "
-        "its effective area  A_mis = (L \u2212 150 nm)(W + 100 nm);  it "
-        "covers random device-to-device spread only, not global process "
-        "corners",
+        f"mismatch uses Pelgrom's law with {_spoken_list(parts)}, and "
+        f"covers random device-to-device spread only, not global "
+        f"process corners",
     )
 
 
@@ -774,12 +867,20 @@ def current_mirror(
         m_in["vstar"],
     )
 
-    sigma_unit = sigma_id_rel(
-        kit,
-        device=device,
-        gm_id=gm_id,
-        W=m_in["W"],
-        L=L,
+    # Two independent devices, so the pair is sqrt(2) worse than one.
+    mismatch = _mismatch(
+        result,
+        {
+            "sigma_vth_in": lambda: sigma_vth(
+                kit, device=device, W=m_in["W"], L=L
+            ),
+            "sigma_vth_out": lambda: sigma_vth(
+                kit, device=device, W=W_out, L=L
+            ),
+            "sigma_id_rel": lambda: np.sqrt(2.0) * sigma_id_rel(
+                kit, device=device, gm_id=gm_id, W=m_in["W"], L=L
+            ),
+        },
     )
 
     result.update(
@@ -813,15 +914,7 @@ def current_mirror(
             "gds_out": float(gds_out),
             "ro_out": float(1.0 / gds_out),
             "gm_gds_out": float(gm_out / gds_out),
-            "sigma_vth_in": float(
-                sigma_vth(kit, device=device, W=m_in["W"], L=L)
-            ),
-            "sigma_vth_out": float(
-                sigma_vth(kit, device=device, W=W_out, L=L)
-            ),
-            # Two independent devices, so the pair is sqrt(2) worse
-            # than one.
-            "sigma_id_rel": float(np.sqrt(2.0) * sigma_unit),
+            **mismatch,
             "area": float((m_in["W"] + W_out) * L),
             "power": float(kit.supply * (ID_in + ID_out)),
             "bias_residual": float(m_in["VGS"] - v_diode),
@@ -847,7 +940,8 @@ def current_mirror(
         "as sigma_id_rel",
     )
 
-    _mismatch_note(result)
+    if mismatch:
+        _mismatch_note(result, kit, device)
 
     return result
 
@@ -1542,11 +1636,13 @@ def differential_pair(
     # the pair; the reported area counts both.
     _roles(result, {"M1": ("M1, M2", "matched pair", 2)})
 
-    s_vth = sigma_vth(
-        kit,
-        device=device,
-        W=m1["W"],
-        L=L,
+    mismatch = _mismatch(
+        result,
+        {
+            "sigma_offset": lambda: np.sqrt(2.0) * sigma_vth(
+                kit, device=device, W=m1["W"], L=L
+            ),
+        },
     )
 
     result.update(
@@ -1562,7 +1658,7 @@ def differential_pair(
             "vstar": float(m1["vstar"]),
             "V_gs": float(m1["VGS"]),
             "V_diff_linear": float(np.sqrt(2.0) * m1["vstar"]),
-            "sigma_offset": float(np.sqrt(2.0) * s_vth),
+            **mismatch,
             "vn_in": float(
                 np.sqrt(
                     2.0
@@ -1592,7 +1688,8 @@ def differential_pair(
         "estimate, optimistic in weak inversion",
     )
 
-    _mismatch_note(result)
+    if mismatch:
+        _mismatch_note(result, kit, device)
 
     return result
 
@@ -2049,8 +2146,16 @@ def ota_5t(
             f"carries no vth",
         )
 
-    s_vth_in = sigma_vth(kit, device=input_device, W=m1["W"], L=L_in)
-    s_vth_load = sigma_vth(kit, device=load_device, W=m3["W"], L=L_load)
+    def sigma_offset():
+        s_vth_in = sigma_vth(kit, device=input_device, W=m1["W"], L=L_in)
+        s_vth_load = sigma_vth(kit, device=load_device, W=m3["W"], L=L_load)
+
+        return np.sqrt(
+            2.0 * s_vth_in ** 2
+            + 2.0 * (m3["gm"] / m1["gm"]) ** 2 * s_vth_load ** 2
+        )
+
+    mismatch = _mismatch(result, {"sigma_offset": sigma_offset})
 
     gamma_in = kit.constants(input_device)["gamma"]
     gamma_load = kit.constants(load_device)["gamma"]
@@ -2100,14 +2205,7 @@ def ota_5t(
                 + m5["W"] * L_tail
             ),
             "vn_in": float(vn_in),
-            "sigma_offset": float(
-                np.sqrt(
-                    2.0 * s_vth_in ** 2
-                    + 2.0
-                    * (m3["gm"] / m1["gm"]) ** 2
-                    * s_vth_load ** 2
-                )
-            ),
+            **mismatch,
             **_ft_in(result, m1),
         }
     )
@@ -2153,7 +2251,8 @@ def ota_5t(
     if "C_out" in bandwidth:
         _single_pole_note(result)
 
-    _mismatch_note(result)
+    if mismatch:
+        _mismatch_note(result, kit, input_device, load_device)
 
     return result
 

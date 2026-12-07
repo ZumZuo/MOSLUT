@@ -19,15 +19,7 @@ Layers, lowest first:
     ui           the browser interface over all of it
 """
 
-from .design import (
-    AVT_NFET_03V3,
-    AVT_PFET_03V3,
-    ABETA_NFET_03V3,
-    ABETA_PFET_03V3,
-    DesignKit,
-    diode_bias,
-    print_design,
-)
+from .design import DesignKit, diode_bias, print_design
 from .lut import MOSLUT, MissingQuantity, OperatingPoint
 
 __version__ = "0.1.0"
@@ -40,8 +32,4 @@ __all__ = [
     "DesignKit",
     "diode_bias",
     "print_design",
-    "AVT_NFET_03V3",
-    "AVT_PFET_03V3",
-    "ABETA_NFET_03V3",
-    "ABETA_PFET_03V3",
 ]

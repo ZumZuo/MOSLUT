@@ -28,6 +28,8 @@ from moslut.design import (
 )
 from moslut.lut import MissingQuantity
 
+from test_design_layer import GF180_PELGROM, with_pelgrom
+
 
 # ----------------------------------------------------------------------
 # The cases
@@ -416,6 +418,10 @@ def test_block_on_the_totals_table_matches_the_extended_table(
 ):
     run, capacitance, _, _, _ = CASES[name]
 
+    # With the coefficients given, the mismatch metrics are compared too.
+    totals_kit = with_pelgrom(totals_kit)
+    extended_kit = with_pelgrom(extended_kit)
+
     full_result = run(extended_kit, device)
     totals_result = run(totals_kit, device)
 
@@ -509,6 +515,7 @@ def test_missing_capacitance_names_only_the_table_that_lacks_it(
         nmos=MOSLUT.load(totals_nfet_path),
         pmos=MOSLUT.load(minimal_pfet_path),
         VDD=3.3,
+        **GF180_PELGROM,
     )
 
     result = _ota(kit, "n")
@@ -780,6 +787,8 @@ def test_diode_bias_lets_missing_quantity_through(minimal_lut, monkeypatch):
 def test_length_search_lets_missing_quantity_through(
     minimal_kit, monkeypatch,
 ):
+    minimal_kit = with_pelgrom(minimal_kit)
+
     monkeypatch.setattr(minimal_kit.nmos, "size", _raise_missing)
 
     with pytest.raises(MissingQuantity, match="does not carry gmb"):
@@ -827,3 +836,119 @@ def test_reduced_fixtures_carry_what_they_say(minimal_lut, totals_lut):
 
     assert not totals_lut.has("cgg")
     assert totals_lut.has("cgg_tot") and totals_lut.has("gmb")
+
+
+# ----------------------------------------------------------------------
+# Mismatch on a kit without Pelgrom coefficients
+# ----------------------------------------------------------------------
+
+MISMATCH_METRICS = {
+    "current_mirror": (
+        _mirror, ("sigma_vth_in", "sigma_vth_out", "sigma_id_rel"),
+    ),
+    "differential_pair": (_pair, ("sigma_offset",)),
+    "ota_5t": (_ota, ("sigma_offset",)),
+}
+
+
+@pytest.mark.parametrize("device", ["n", "p"])
+@pytest.mark.parametrize("name", sorted(MISMATCH_METRICS))
+def test_block_without_pelgrom_data_leaves_out_only_its_mismatch(
+    name, device, extended_kit,
+):
+    run, sigmas = MISMATCH_METRICS[name]
+
+    full = run(with_pelgrom(extended_kit), device)
+    bare = run(extended_kit, device)
+
+    for metric in sigmas:
+        assert full[metric] > 0
+        assert metric not in bare
+
+    # Everything else is the same as with the coefficients.
+    assert _metrics(bare) == {
+        key: value for key, value in _metrics(full).items()
+        if key not in sigmas
+    }
+
+    lost = [w for w in bare["warnings"] if w not in full["warnings"]]
+
+    # The OTA's offset stops at the first device without avt, which is
+    # the pair's own, so its load's table is named only once the pair's
+    # has its coefficients.
+    table = extended_kit.device(device).label
+
+    assert lost == [
+        f"{blocks._spoken_list(list(sigmas))} "
+        f"{'is' if len(sigmas) == 1 else 'are'} left out, as the kit has "
+        f"no avt{'' if sigmas == ('sigma_offset',) else ' or abeta'} for "
+        f"the {table} table (give them to DesignKit, or build the table "
+        f"from a profile with avt and abeta)"
+    ]
+
+    assert not any("Pelgrom" in note for note in bare["assumptions"])
+    assert any("Pelgrom" in note for note in full["assumptions"])
+
+
+def test_mirror_keeps_the_threshold_mismatch_without_abeta(extended_kit):
+    kit = DesignKit(
+        nmos=extended_kit.nmos, pmos=extended_kit.pmos, VDD=3.3,
+        avt_n=GF180_PELGROM["avt_n"],
+    )
+
+    result = _mirror(kit, "n")
+
+    assert result["sigma_vth_in"] > 0
+    assert result["sigma_vth_out"] > 0
+    assert "sigma_id_rel" not in result
+
+    assert (
+        "sigma_id_rel is left out, as the kit has no abeta for the "
+        f"{kit.nmos.label} table"
+    ) in " ".join(result["warnings"])
+
+
+def test_ota_names_only_the_device_without_pelgrom_data(extended_kit):
+    kit = DesignKit(
+        nmos=extended_kit.nmos, pmos=extended_kit.pmos, VDD=3.3,
+        avt_n=GF180_PELGROM["avt_n"], abeta_n=GF180_PELGROM["abeta_n"],
+    )
+
+    result = _ota(kit, "n")
+
+    assert "sigma_offset" not in result
+
+    (warning,) = [w for w in result["warnings"] if "sigma_offset" in w]
+
+    assert f"no avt for the {kit.pmos.label} table" in warning
+    assert kit.nmos.label not in warning
+
+
+def test_mismatch_note_gives_the_kits_own_numbers(extended_kit):
+    result = _pair(with_pelgrom(extended_kit), "n")
+
+    label = extended_kit.nmos.label
+
+    assert (
+        "mismatch uses Pelgrom's law with A_VT = 5.05 mV·µm and "
+        f"A_β = 0.496 %·µm for the {label} table over "
+        "A_mis = (L − 150 nm)(W + 100 nm), and covers random "
+        "device-to-device spread only, not global process corners"
+    ) in result["assumptions"]
+
+    # With no offsets the note says it is the drawn area, and the OTA
+    # gives both devices' numbers.
+    kit = DesignKit(
+        nmos=extended_kit.nmos, pmos=extended_kit.pmos, VDD=3.3,
+        avt_n=4e-9, avt_p=6e-9,
+    )
+
+    (note,) = [n for n in _ota(kit, "n")["assumptions"] if "Pelgrom" in n]
+
+    assert note == (
+        "mismatch uses Pelgrom's law with A_VT = 4 mV·µm for the "
+        f"{kit.nmos.label} table over the drawn area  A_mis = W·L and "
+        f"A_VT = 6 mV·µm for the {kit.pmos.label} table over the "
+        "drawn area  A_mis = W·L, and covers random device-to-device "
+        "spread only, not global process corners"
+    )

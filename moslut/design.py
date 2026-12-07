@@ -5,7 +5,7 @@ This module knows about devices and technology, never about
 topologies. It provides:
 
     DesignKit          the two LUTs, the supply, and the process
-                       constants the LUTs do not contain
+                       constants, from the tables or given
     scale_to_width     convert a size() primitive to the sized width
     cap                a positive lumped capacitance, from a total or
                        from the matrix and its overlap terms
@@ -23,52 +23,6 @@ from scipy.optimize import brentq
 
 BOLTZMANN = 1.380649e-23  # J/K
 
-
-# ----------------------------------------------------------------------
-# Mismatch constants, extracted from the GF180MCU PDK
-# ----------------------------------------------------------------------
-#
-# Read directly out of the "fets_mm" section of
-# libs.tech/ngspice/sm141064.spice, which models mismatch as
-#
-#     delvto = mis_vth,   mulu0 = 1 - mis_k
-#     mis_vth ~ agauss(0, var_vth, 1)
-#     var_vth = 0.7071 * par_vth * 1e-6 / sqrt(par_leff * par_weff)
-#     par_leff = L - par_l,  par_weff = par * (W - par_w)
-#
-# so sigma_VT = A_VT / sqrt(L_eff * W_eff) with
-# A_VT = 0.7071 * par_vth * 1e-6 [V*m], and likewise for beta.
-#
-# The 0.7071 is 1/sqrt(2): par_vth is quoted as the PAIR coefficient,
-# so a single device gets that divided by sqrt(2). Blocks that compare
-# two devices (current_mirror, differential_pair) multiply by sqrt(2)
-# again and therefore land back on the PDK's pair number.
-#
-#   device       par_vth     par_k      A_VT [mV*um]   A_beta [%*um]
-#   nfet_03v3    0.007148    0.007008        5.055          0.496
-#   pfet_03v3    0.006660    0.002833        4.709          0.200
-
-_PAR_VTH_NFET_03V3 = 0.007148
-_PAR_VTH_PFET_03V3 = 0.006660
-_PAR_K_NFET_03V3 = 0.007008
-_PAR_K_PFET_03V3 = 0.002833
-
-_PAIR_TO_SINGLE = 0.7071
-
-AVT_NFET_03V3 = _PAIR_TO_SINGLE * _PAR_VTH_NFET_03V3 * 1e-6  # V*m
-AVT_PFET_03V3 = _PAIR_TO_SINGLE * _PAR_VTH_PFET_03V3 * 1e-6
-
-ABETA_NFET_03V3 = _PAIR_TO_SINGLE * _PAR_K_NFET_03V3 * 1e-6  # m
-ABETA_PFET_03V3 = _PAIR_TO_SINGLE * _PAR_K_PFET_03V3 * 1e-6
-
-# The mismatch area is NOT the drawn area. The PDK subtracts 150 nm
-# from the length and ADDS 100 nm to the width (par_w is negative and
-# enters as w - par_w). At the 280 nm minimum length this leaves only
-# 130 nm of mismatch length, so short devices match roughly 1.5x worse
-# than a naive A/sqrt(W*L) would predict.
-MISMATCH_DL = 1.5e-7   # m, subtracted from L
-MISMATCH_DW = -1.0e-7  # m, subtracted from W (so effectively added)
-
 from . import database
 from .lut import MOSLUT, MissingQuantity, _spoken_list
 
@@ -83,6 +37,14 @@ _LENGTH_SCALED = frozenset({"cgbo"})
 
 _N_ALIASES = frozenset({"n", "nmos", "nfet"})
 _P_ALIASES = frozenset({"p", "pmos", "pfet"})
+
+# What a kit says when a device has no Pelgrom coefficients, as the
+# hint of the MissingQuantity it raises.
+_PELGROM_HINT = (
+    "Give them as DesignKit(avt_{which}=..., abeta_{which}=...), or build "
+    "the table from a profile with avt and abeta, as \"moslut "
+    "characterise\" then records them."
+)
 
 
 # ----------------------------------------------------------------------
@@ -102,10 +64,20 @@ class DesignKit:
 
     Mismatch and noise constants
     ----------------------------
-    avt_* and abeta_* default to the values extracted from the
-    GF180MCU PDK's own mismatch section (see AVT_NFET_03V3 above), so
-    every sigma_* is a real number rather than an estimate. They apply
-    to the 3.3 V devices; override them for any other flavour.
+    avt_*, abeta_*, mismatch_dl and mismatch_dw are the Pelgrom
+    coefficients of each device and the offsets of its mismatch area,
+    (L - mismatch_dl) * (W - mismatch_dw). Left as None, we take each
+    device's own from its table (lut.constants), which is where "moslut
+    characterise" records them from the PDK profile, and a value given
+    here wins over the table's. mismatch_dl and mismatch_dw apply to
+    both devices when given. A device with no avt or abeta from either
+    place can still be sized and analysed, but every sigma_* raises
+    MissingQuantity for it and the blocks leave their mismatch metrics
+    out. With no offsets from either place we take them as zero, which
+    is the drawn area that Pelgrom's law is usually quoted against.
+
+    VDD may be left out when both tables record the same supply, and is
+    required otherwise.
 
     gamma_* is still a constant-valued approximation: the LUT carries
     no noise data, so thermal noise assumes a bias- and
@@ -126,17 +98,17 @@ class DesignKit:
         *,
         nmos,
         pmos,
-        VDD,
+        VDD=None,
         VSS=0.0,
         T=300.0,
         name=None,
         corner=None,
-        avt_n=AVT_NFET_03V3,
-        avt_p=AVT_PFET_03V3,
-        abeta_n=ABETA_NFET_03V3,
-        abeta_p=ABETA_PFET_03V3,
-        mismatch_dl=MISMATCH_DL,
-        mismatch_dw=MISMATCH_DW,
+        avt_n=None,
+        avt_p=None,
+        abeta_n=None,
+        abeta_p=None,
+        mismatch_dl=None,
+        mismatch_dw=None,
         gamma_n=2.0 / 3.0,
         gamma_p=2.0 / 3.0,
         cgdo_n=0.0,
@@ -144,6 +116,9 @@ class DesignKit:
     ):
         self.nmos = nmos
         self.pmos = pmos
+
+        if VDD is None:
+            VDD = self._recorded_supply()
 
         self.VDD = float(VDD)
         self.VSS = float(VSS)
@@ -158,14 +133,17 @@ class DesignKit:
         self.name = name
         self.corner = corner
 
-        self.avt_n = float(avt_n)
-        self.avt_p = float(avt_p)
+        self.avt_n = _constant(avt_n, nmos, "avt")
+        self.avt_p = _constant(avt_p, pmos, "avt")
 
-        self.abeta_n = float(abeta_n)
-        self.abeta_p = float(abeta_p)
+        self.abeta_n = _constant(abeta_n, nmos, "abeta")
+        self.abeta_p = _constant(abeta_p, pmos, "abeta")
 
-        self.mismatch_dl = float(mismatch_dl)
-        self.mismatch_dw = float(mismatch_dw)
+        self.mismatch_dl_n = _constant(mismatch_dl, nmos, "mismatch_dl", 0.0)
+        self.mismatch_dl_p = _constant(mismatch_dl, pmos, "mismatch_dl", 0.0)
+
+        self.mismatch_dw_n = _constant(mismatch_dw, nmos, "mismatch_dw", 0.0)
+        self.mismatch_dw_p = _constant(mismatch_dw, pmos, "mismatch_dw", 0.0)
 
         self.gamma_n = float(gamma_n)
         self.gamma_p = float(gamma_p)
@@ -173,9 +151,52 @@ class DesignKit:
         self.cgdo_n = float(cgdo_n)
         self.cgdo_p = float(cgdo_p)
 
+    def _recorded_supply(self):
+        """The supply both tables record, for a kit given no VDD."""
+
+        supplies = [
+            (lut.label, getattr(lut, "vdd", None))
+            for lut in (self.nmos, self.pmos)
+        ]
+
+        values = {vdd for _, vdd in supplies}
+
+        if None in values:
+            lacking = [label for label, vdd in supplies if vdd is None]
+
+            raise ValueError(
+                f"VDD is required, as the {_spoken_list(lacking)} "
+                f"{'table does' if len(lacking) == 1 else 'tables do'} "
+                f"not record a supply."
+            )
+
+        if len(values) > 1:
+            recorded = _spoken_list(
+                [f"{vdd:g} V ({label})" for label, vdd in supplies]
+            )
+
+            raise ValueError(
+                f"VDD is required, as the tables record different "
+                f"supplies, {recorded}."
+            )
+
+        return values.pop()
+
     @property
     def supply(self):
         return self.VDD - self.VSS
+
+    @property
+    def mismatch_dl(self):
+        """The length offset of the mismatch area, when both devices share it."""
+
+        return _shared(self.mismatch_dl_n, self.mismatch_dl_p)
+
+    @property
+    def mismatch_dw(self):
+        """The width offset of the mismatch area, when both devices share it."""
+
+        return _shared(self.mismatch_dw_n, self.mismatch_dw_p)
 
     # ------------------------------------------------------------------
     # Device selection and polarity
@@ -228,22 +249,50 @@ class DesignKit:
         return self.VDD, -1.0
 
     def constants(self, which):
-        """Process constants for one device type."""
+        """
+        Process constants for one device type. avt and abeta are None
+        for a device that has none, and pelgrom() is the way to read
+        them for a calculation.
+        """
 
-        if self._normalise(which) == "n":
-            return {
-                "avt": self.avt_n,
-                "abeta": self.abeta_n,
-                "gamma": self.gamma_n,
-                "cgdo": self.cgdo_n,
-            }
+        key = self._normalise(which)
 
         return {
-            "avt": self.avt_p,
-            "abeta": self.abeta_p,
-            "gamma": self.gamma_p,
-            "cgdo": self.cgdo_p,
+            name: getattr(self, f"{name}_{key}")
+            for name in (
+                "avt",
+                "abeta",
+                "mismatch_dl",
+                "mismatch_dw",
+                "gamma",
+                "cgdo",
+            )
         }
+
+    def pelgrom(self, which, *names, purpose=None):
+        """
+        The named Pelgrom coefficients ("avt", "abeta") of one device,
+        in the order asked for.
+
+        Raises MissingQuantity, naming every one the device lacks and
+        its table, when the kit has none of them from either the table
+        or its own arguments.
+        """
+
+        constants = self.constants(which)
+
+        missing = [name for name in names if constants[name] is None]
+
+        if missing:
+            raise MissingQuantity(
+                missing[0],
+                missing=missing,
+                table=self.device(which).label,
+                purpose=purpose,
+                hint=_PELGROM_HINT.format(which=self._normalise(which)),
+            )
+
+        return tuple(constants[name] for name in names)
 
     def __repr__(self):
         # A table in the newer format may name neither its technology
@@ -257,6 +306,27 @@ class DesignKit:
             f"n={self.nmos.model or self.nmos.label}, "
             f"p={self.pmos.model or self.pmos.label})"
         )
+
+
+def _constant(given, lut, name, default=None):
+    """
+    One process constant of one device, from the kit's argument when
+    given, else from the device's table, else the default.
+    """
+
+    if given is None:
+        given = (getattr(lut, "constants", None) or {}).get(name)
+
+    if given is None:
+        return default
+
+    return float(given)
+
+
+def _shared(first, second):
+    """The value two devices share, or None when they differ."""
+
+    return first if first == second else None
 
 
 # ----------------------------------------------------------------------
@@ -608,24 +678,43 @@ def diode_bias(
 
 
 # ----------------------------------------------------------------------
-# Mismatch (placeholder constants -- see DesignKit)
+# Mismatch (Pelgrom coefficients from the kit, see DesignKit)
 # ----------------------------------------------------------------------
 
-def mismatch_area(kit, *, W, L, m=1):
+def _offsets(kit, device):
+    """The mismatch offsets (dl, dw) of one device, or of both when shared."""
+
+    if device is not None:
+        constants = kit.constants(device)
+
+        return constants["mismatch_dl"], constants["mismatch_dw"]
+
+    if kit.mismatch_dl is None or kit.mismatch_dw is None:
+        raise ValueError(
+            "The two devices have different mismatch offsets, so the "
+            "device must be given."
+        )
+
+    return kit.mismatch_dl, kit.mismatch_dw
+
+
+def mismatch_area(kit, *, W, L, m=1, device=None):
     """
     Effective gate area for mismatch, in m^2.
 
-    The PDK does not use the drawn area. It subtracts mismatch_dl from
-    the length and mismatch_dw from the width (the latter is negative,
-    so the width grows):
+    A PDK may not use the drawn area. Some subtract mismatch_dl from
+    the length and mismatch_dw from the width (a negative mismatch_dw
+    makes the width grow):
 
         L_eff = L - mismatch_dl
         W_eff = m * (W - mismatch_dw)
 
-    At the 280 nm minimum length that leaves 130 nm of mismatch length,
-    so a minimum-length device matches about sqrt(280/130) = 1.5x worse
-    than the drawn area would suggest. Ignoring the offsets is
-    optimistic exactly where matching is hardest.
+    With mismatch_dl = 150 nm, a device at a 280 nm minimum length
+    keeps only 130 nm of mismatch length, so it matches about
+    sqrt(280/130) = 1.5x worse than the drawn area would suggest, which
+    is why ignoring the offsets is optimistic exactly where matching is
+    hardest. The offsets are each device's own, so device should be
+    given unless both devices share them.
     """
 
     if W <= 0 or L <= 0 or m < 1:
@@ -633,16 +722,18 @@ def mismatch_area(kit, *, W, L, m=1):
             f"W={W:g} m, L={L:g} m and m={m} must all be positive."
         )
 
-    length = L - kit.mismatch_dl
+    dl, dw = _offsets(kit, device)
+
+    length = L - dl
 
     if length <= 0:
         raise ValueError(
             f"L={L * 1e6:.4f} um is at or below the mismatch length "
-            f"offset of {kit.mismatch_dl * 1e6:.4f} um, so the PDK's "
+            f"offset of {dl * 1e6:.4f} um, so the PDK's "
             f"mismatch area is not defined here."
         )
 
-    width = m * (W - kit.mismatch_dw)
+    width = m * (W - dw)
 
     return length * width
 
@@ -653,16 +744,16 @@ def sigma_vth(kit, *, device, W, L, m=1):
 
         sigma_VT = A_VT / sqrt(mismatch_area)
 
-    A_VT comes from the PDK (5.06 mV*um for the 3.3 V NFET, 4.71 for
-    the PFET) and is the SINGLE-device coefficient. A matched pair is
-    sqrt(2) worse; the blocks that compare two devices apply that
-    factor themselves.
+    A_VT is the kit's SINGLE-device coefficient for that device, from
+    its table or as given to DesignKit, and MissingQuantity is raised
+    when it has none. A matched pair is sqrt(2) worse, and the blocks
+    that compare two devices apply that factor themselves.
     """
 
-    avt = kit.constants(device)["avt"]
+    (avt,) = kit.pelgrom(device, "avt", purpose="the threshold mismatch")
 
     return avt / np.sqrt(
-        mismatch_area(kit, W=W, L=L, m=m)
+        mismatch_area(kit, W=W, L=L, m=m, device=device)
     )
 
 
@@ -673,10 +764,12 @@ def sigma_beta_rel(kit, *, device, W, L, m=1):
         sigma_beta/beta = A_beta / sqrt(mismatch_area)
     """
 
-    abeta = kit.constants(device)["abeta"]
+    (abeta,) = kit.pelgrom(
+        device, "abeta", purpose="the current-factor mismatch"
+    )
 
     return abeta / np.sqrt(
-        mismatch_area(kit, W=W, L=L, m=m)
+        mismatch_area(kit, W=W, L=L, m=m, device=device)
     )
 
 
@@ -690,6 +783,8 @@ def sigma_id_rel(kit, *, device, gm_id, W, L, m=1):
     poor for current mirrors: the same threshold spread converts into
     proportionally more current error the higher gm/ID goes.
     """
+
+    kit.pelgrom(device, "avt", "abeta", purpose="the current mismatch")
 
     s_vth = sigma_vth(
         kit,
@@ -722,8 +817,8 @@ def min_area_for_matching(
     """
     Smallest gate area meeting a relative current-mismatch target.
 
-    The area returned is the PDK's MISMATCH area, (L - mismatch_dl) *
-    (W - mismatch_dw), not the drawn area. Converting it into a device
+    The area returned is the device's MISMATCH area, (L - mismatch_dl)
+    * (W - mismatch_dw), not the drawn area. Converting it into a device
     means picking one dimension and solving the other through
     mismatch_area(); "drawn_WL_square" does that for the square case as
     a convenience.
@@ -743,10 +838,9 @@ def min_area_for_matching(
             "sigma_id_rel_target must be positive."
         )
 
-    constants = kit.constants(device)
-
-    avt = constants["avt"]
-    abeta = constants["abeta"]
+    avt, abeta = kit.pelgrom(
+        device, "avt", "abeta", purpose="the area for matching"
+    )
 
     # sigma_id^2 = ((gm_id*avt)^2 + abeta^2) / area; both terms ~ 1/area.
     numerator = (gm_id * avt) ** 2 + abeta ** 2
@@ -754,8 +848,7 @@ def min_area_for_matching(
     area = numerator / sigma_id_rel_target ** 2
 
     # Square device: (x - dl)(x - dw) = area, solved for the drawn x.
-    dl = kit.mismatch_dl
-    dw = kit.mismatch_dw
+    dl, dw = _offsets(kit, device)
 
     half_sum = 0.5 * (dl + dw)
 
@@ -802,6 +895,11 @@ def choose_length_for_matching(
     """
 
     lut = kit.device(device)
+
+    # We ask before the sweep, as no length would do without them.
+    kit.pelgrom(
+        device, "avt", "abeta", purpose="the length for matching"
+    )
 
     if L_values is None:
         L_values = lut.L

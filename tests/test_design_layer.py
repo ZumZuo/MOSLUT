@@ -5,7 +5,9 @@ DesignKit, blocks, search and compare, against the synthetic LUT.
 import numpy as np
 import pytest
 
-from moslut import blocks, compare, search, design
+from conftest import MINIMAL_ARRAYS, write_reduced_lut
+
+from moslut import MOSLUT, MissingQuantity, blocks, compare, search, design
 from moslut.design import (
     DesignKit,
     cap,
@@ -83,11 +85,80 @@ def test_diode_bias_rejects_an_unreachable_target(kit):
 # Mismatch and noise
 # ----------------------------------------------------------------------
 
-def test_pelgrom_scales_with_inverse_root_mismatch_area(kit):
+# The GF180MCU 3.3 V Pelgrom coefficients, as moslut/pdks/gf180mcu.toml
+# gives them and "moslut characterise gf180mcu" records them in each
+# table. A_VT = 0.7071 * par_vth * 1e-6 and A_beta = 0.7071 * par_k *
+# 1e-6, straight from the fets_mm section of the PDK's model file, and
+# the mismatch area is (L - 150 nm) * (W + 100 nm).
+GF180_NFET = {
+    "avt": 0.7071 * 0.007148e-6,
+    "abeta": 0.7071 * 0.007008e-6,
+    "mismatch_dl": 1.5e-7,
+    "mismatch_dw": -1.0e-7,
+}
+
+GF180_PFET = {
+    "avt": 0.7071 * 0.006660e-6,
+    "abeta": 0.7071 * 0.002833e-6,
+    "mismatch_dl": 1.5e-7,
+    "mismatch_dw": -1.0e-7,
+}
+
+GF180_PELGROM = {
+    "avt_n": GF180_NFET["avt"],
+    "avt_p": GF180_PFET["avt"],
+    "abeta_n": GF180_NFET["abeta"],
+    "abeta_p": GF180_PFET["abeta"],
+    "mismatch_dl": 1.5e-7,
+    "mismatch_dw": -1.0e-7,
+}
+
+
+def with_pelgrom(kit, **constants):
+    """The same kit, given the GF180 coefficients explicitly."""
+
+    return DesignKit(
+        nmos=kit.nmos,
+        pmos=kit.pmos,
+        VDD=kit.VDD,
+        name=kit.name,
+        **{**GF180_PELGROM, **constants},
+    )
+
+
+@pytest.fixture
+def mismatch_kit(kit):
+    return with_pelgrom(kit)
+
+
+@pytest.fixture(scope="module")
+def pelgrom_tables(tmp_path_factory):
+    """Minimal tables that carry the GF180 constants, as built tables do."""
+
+    directory = tmp_path_factory.mktemp("pelgrom")
+
+    return {
+        "nfet": write_reduced_lut(
+            directory / "pelgrom_nfet.npz",
+            keep=MINIMAL_ARRAYS,
+            meta=GF180_NFET,
+        ),
+        "pfet": write_reduced_lut(
+            directory / "pelgrom_pfet.npz",
+            keep=MINIMAL_ARRAYS,
+            device_type="pfet",
+            meta=GF180_PFET,
+        ),
+    }
+
+
+def test_pelgrom_scales_with_inverse_root_mismatch_area(mismatch_kit):
     """
     sigma falls as 1/sqrt(area), but the area is the PDK's effective
     one, so quadrupling the DRAWN width does not exactly halve sigma.
     """
+
+    kit = mismatch_kit
 
     small = sigma_vth(kit, device="n", W=1e-6, L=1e-6)
     large = sigma_vth(kit, device="n", W=4e-6, L=1e-6)
@@ -103,7 +174,8 @@ def test_pelgrom_scales_with_inverse_root_mismatch_area(kit):
     assert 1.9 < ratio < 1.99
 
 
-def test_mismatch_area_uses_the_pdk_offsets(kit):
+def test_mismatch_area_uses_the_pdk_offsets(mismatch_kit):
+    kit = mismatch_kit
     W, L = 5e-6, 1e-6
 
     assert mismatch_area(kit, W=W, L=L) == pytest.approx(
@@ -115,11 +187,13 @@ def test_mismatch_area_uses_the_pdk_offsets(kit):
     assert mismatch_area(kit, W=W, L=L) < W * L
 
 
-def test_short_devices_match_worse_than_drawn_area_suggests(kit):
+def test_short_devices_match_worse_than_drawn_area_suggests(mismatch_kit):
     """
     At L = 280 nm the PDK leaves only 130 nm of mismatch length, so a
     minimum-length device is markedly worse than naive Pelgrom.
     """
+
+    kit = mismatch_kit
 
     W = 10e-6
     L = 280e-9
@@ -131,37 +205,219 @@ def test_short_devices_match_worse_than_drawn_area_suggests(kit):
     assert actual / naive == pytest.approx(1.4, abs=0.15)
 
 
-def test_mismatch_area_rejects_length_below_the_offset(kit):
+def test_mismatch_area_rejects_length_below_the_offset(mismatch_kit):
     with pytest.raises(ValueError, match="mismatch length offset"):
-        sigma_vth(kit, device="n", W=5e-6, L=kit.mismatch_dl)
+        sigma_vth(
+            mismatch_kit, device="n", W=5e-6, L=mismatch_kit.mismatch_dl
+        )
 
 
-def test_pdk_constants_are_the_extracted_values(kit):
-    # A_VT = 0.7071 * par_vth * 1e-6, straight from the fets_mm section.
-    assert kit.avt_n == pytest.approx(0.7071 * 0.007148e-6, rel=1e-12, abs=0)
-    assert kit.avt_p == pytest.approx(0.7071 * 0.006660e-6, rel=1e-12, abs=0)
-    assert kit.abeta_n == pytest.approx(0.7071 * 0.007008e-6, rel=1e-12, abs=0)
-    assert kit.abeta_p == pytest.approx(0.7071 * 0.002833e-6, rel=1e-12, abs=0)
+def test_a_kit_takes_the_constants_its_tables_carry(pelgrom_tables):
+    kit = DesignKit(
+        nmos=MOSLUT.load(pelgrom_tables["nfet"]),
+        pmos=MOSLUT.load(pelgrom_tables["pfet"]),
+    )
+
+    for which, values in (("n", GF180_NFET), ("p", GF180_PFET)):
+        constants = kit.constants(which)
+
+        for name, value in values.items():
+            assert constants[name] == pytest.approx(value, rel=1e-12, abs=0)
 
     assert kit.mismatch_dl == pytest.approx(1.5e-7)
     assert kit.mismatch_dw == pytest.approx(-1.0e-7)
 
+    # Both tables record 3.3 V, so VDD may be left out.
+    assert kit.VDD == 3.3
 
-def test_multiplicity_improves_matching(kit):
+
+def test_the_constants_from_the_tables_give_the_same_numbers(
+    pelgrom_tables, mismatch_kit
+):
+    kit = DesignKit(
+        nmos=MOSLUT.load(pelgrom_tables["nfet"]),
+        pmos=MOSLUT.load(pelgrom_tables["pfet"]),
+    )
+
+    for which in ("n", "p"):
+        assert sigma_id_rel(
+            kit, device=which, gm_id=10.0, W=2e-6, L=0.5e-6
+        ) == pytest.approx(
+            sigma_id_rel(
+                mismatch_kit, device=which, gm_id=10.0, W=2e-6, L=0.5e-6
+            ),
+            rel=1e-12,
+            abs=0,
+        )
+
+
+def test_a_given_constant_wins_over_the_table(pelgrom_tables):
+    kit = DesignKit(
+        nmos=MOSLUT.load(pelgrom_tables["nfet"]),
+        pmos=MOSLUT.load(pelgrom_tables["pfet"]),
+        avt_n=1e-8,
+        mismatch_dl=0.0,
+    )
+
+    assert kit.avt_n == 1e-8
+    assert kit.avt_p == pytest.approx(GF180_PFET["avt"], rel=1e-12, abs=0)
+    assert kit.abeta_n == pytest.approx(GF180_NFET["abeta"], rel=1e-12, abs=0)
+
+    # The kit-wide offset applies to both devices.
+    assert kit.constants("n")["mismatch_dl"] == 0.0
+    assert kit.constants("p")["mismatch_dl"] == 0.0
+    assert kit.constants("p")["mismatch_dw"] == -1.0e-7
+
+
+def test_offsets_are_each_devices_own(minimal_kit, tmp_path):
+    pmos = MOSLUT.load(
+        write_reduced_lut(
+            tmp_path / "offset.npz",
+            keep=MINIMAL_ARRAYS,
+            device_type="pfet",
+            meta={"mismatch_dl": 1e-7},
+        )
+    )
+
+    kit = DesignKit(nmos=minimal_kit.nmos, pmos=pmos, avt_n=5e-9)
+
+    # With no device named, mismatch_area can't tell which to use.
+    assert kit.mismatch_dl is None
+
+    with pytest.raises(ValueError, match="device must be given"):
+        mismatch_area(kit, W=1e-6, L=1e-6)
+
+    assert mismatch_area(kit, W=1e-6, L=1e-6, device="p") == pytest.approx(
+        0.9e-6 * 1e-6, rel=1e-12
+    )
+
+    assert sigma_vth(kit, device="n", W=1e-6, L=1e-6) == pytest.approx(
+        5e-9 / 1e-6, rel=1e-12
+    )
+
+
+def test_a_kit_without_pelgrom_data_takes_the_drawn_area(kit):
+    assert kit.avt_n is None
+    assert kit.abeta_p is None
+
+    # With no offsets anywhere we take Pelgrom's plain drawn area.
+    assert kit.mismatch_dl == 0.0
+    assert kit.mismatch_dw == 0.0
+    assert mismatch_area(kit, W=2e-6, L=1e-6) == pytest.approx(2e-12)
+
+
+@pytest.mark.parametrize(
+    "call, quantity, missing, purpose",
+    [
+        (
+            lambda kit: sigma_vth(kit, device="n", W=1e-6, L=1e-6),
+            "avt", ("avt",), "The threshold mismatch",
+        ),
+        (
+            lambda kit: design.sigma_beta_rel(kit, device="p", W=1e-6, L=1e-6),
+            "abeta", ("abeta",), "The current-factor mismatch",
+        ),
+        (
+            lambda kit: sigma_id_rel(
+                kit, device="n", gm_id=10.0, W=1e-6, L=1e-6
+            ),
+            "avt", ("avt", "abeta"), "The current mismatch",
+        ),
+        (
+            lambda kit: min_area_for_matching(
+                kit, device="p", gm_id=10.0, sigma_id_rel_target=0.01
+            ),
+            "avt", ("avt", "abeta"), "The area for matching",
+        ),
+        (
+            lambda kit: design.choose_length_for_matching(
+                kit, device="n", ID=10e-6, gm_id=10.0, VDS=1.0,
+                sigma_id_rel_target=0.01,
+            ),
+            "avt", ("avt", "abeta"), "The length for matching",
+        ),
+    ],
+)
+def test_mismatch_without_pelgrom_data_raises_missing_quantity(
+    kit, call, quantity, missing, purpose
+):
+    with pytest.raises(MissingQuantity) as caught:
+        call(kit)
+
+    error = caught.value
+
+    assert error.quantity == quantity
+    assert error.missing == missing
+    assert error.table in (kit.nmos.label, kit.pmos.label)
+    assert str(error).startswith(f"{purpose} needs ")
+    assert "DesignKit(avt_" in str(error)
+    assert "moslut characterise" in str(error)
+
+
+def test_mismatch_names_only_the_coefficient_the_device_lacks(kit):
+    kit = DesignKit(nmos=kit.nmos, pmos=kit.pmos, VDD=3.3, avt_n=5e-9)
+
+    assert sigma_vth(kit, device="n", W=1e-6, L=1e-6) > 0
+
+    with pytest.raises(MissingQuantity) as caught:
+        sigma_id_rel(kit, device="n", gm_id=10.0, W=1e-6, L=1e-6)
+
+    assert caught.value.missing == ("abeta",)
+    assert "DesignKit(avt_n=..., abeta_n=...)" in str(caught.value)
+
+
+def test_vdd_comes_from_the_tables_when_they_agree(minimal_kit):
+    kit = DesignKit(nmos=minimal_kit.nmos, pmos=minimal_kit.pmos)
+
+    assert kit.VDD == 3.3
+
+    # An explicit VDD wins.
+    assert DesignKit(
+        nmos=minimal_kit.nmos, pmos=minimal_kit.pmos, VDD=1.8
+    ).VDD == 1.8
+
+
+def test_vdd_is_required_when_the_tables_do_not_agree(
+    kit, minimal_kit, tmp_path
+):
+    # The first-generation synthetic tables record no supply.
+    with pytest.raises(ValueError, match="VDD is required.*not record"):
+        DesignKit(nmos=kit.nmos, pmos=kit.pmos)
+
+    other = MOSLUT.load(
+        write_reduced_lut(
+            tmp_path / "low.npz",
+            keep=MINIMAL_ARRAYS,
+            device_type="pfet",
+            meta={"vdd": 1.8},
+        )
+    )
+
+    with pytest.raises(ValueError, match="different supplies, 3.3 V"):
+        DesignKit(nmos=minimal_kit.nmos, pmos=other)
+
+
+def test_multiplicity_improves_matching(mismatch_kit):
+    kit = mismatch_kit
+
     single = sigma_vth(kit, device="n", W=2e-6, L=1e-6, m=1)
     quad = sigma_vth(kit, device="n", W=2e-6, L=1e-6, m=4)
 
     assert quad == pytest.approx(single / 2.0, rel=1e-12, abs=0)
 
 
-def test_sigma_id_grows_with_inversion_level(kit):
+def test_sigma_id_grows_with_inversion_level(mismatch_kit):
+    kit = mismatch_kit
+
     weak = sigma_id_rel(kit, device="n", gm_id=25.0, W=5e-6, L=1e-6)
     strong = sigma_id_rel(kit, device="n", gm_id=5.0, W=5e-6, L=1e-6)
 
     assert weak > strong
 
 
-def test_min_area_inverts_sigma_id(kit):
+def test_min_area_inverts_sigma_id(mismatch_kit):
+    kit = mismatch_kit
+
     target = 0.01
 
     required = min_area_for_matching(
@@ -198,7 +454,9 @@ def test_noise_falls_with_transconductance(kit):
         thermal_noise_density(kit, device="n", gm=0.0)
 
 
-def test_sigma_rejects_non_positive_geometry(kit):
+def test_sigma_rejects_non_positive_geometry(mismatch_kit):
+    kit = mismatch_kit
+
     with pytest.raises(ValueError):
         sigma_vth(kit, device="n", W=0.0, L=1e-6)
 

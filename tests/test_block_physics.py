@@ -18,6 +18,7 @@ from moslut import MOSLUT, blocks
 from moslut.blocks import TWO_PI
 from moslut.design import DesignKit, cap, scale_to_width
 
+from test_design_layer import GF180_NFET, GF180_PFET, with_pelgrom
 from test_reduced_blocks import CASES, _cs, _mirror, _ota
 
 
@@ -26,9 +27,13 @@ def _without(*arrays):
 
 
 def _kit(tmp_path, keep, keep_p=None):
-    nmos = write_reduced_lut(tmp_path / "n.npz", keep=keep)
+    # The tables carry the Pelgrom coefficients, as tables built by
+    # "moslut characterise" do, so that the only warnings are those
+    # about the capacitances.
+    nmos = write_reduced_lut(tmp_path / "n.npz", keep=keep, meta=GF180_NFET)
     pmos = write_reduced_lut(
         tmp_path / "p.npz", keep=keep_p or keep, device_type="pfet",
+        meta=GF180_PFET,
     )
 
     return DesignKit(
@@ -180,7 +185,7 @@ def test_intrinsic_phase_margin_moves_both_ways(cl, kit, extended_kit):
 # ----------------------------------------------------------------------
 
 def test_mirror_says_it_leaves_out_vov(minimal_kit):
-    result = _mirror(minimal_kit, "n")
+    result = _mirror(with_pelgrom(minimal_kit), "n")
 
     assert "vov" not in result
     assert result["warnings"] == [
