@@ -53,8 +53,8 @@ from .ui_page import PAGE
 # ----------------------------------------------------------------------
 # Form definitions
 #
-# The server owns these so the page can render every control without
-# hard-coding the library's parameters in JavaScript.
+# These are kept on the server so that the page can render every
+# control without hard-coding the library's parameters in JavaScript.
 # ----------------------------------------------------------------------
 
 def _number(name, label, default, unit=None, step=None, hint=None):
@@ -73,8 +73,8 @@ def _inversion(name, label, default):
     """
     A gm/ID field that takes V* instead, if chosen.
 
-    V* = 2/(gm/ID) is the same inversion level read as a voltage, and
-    is how many designers think of it; the form converts it back.
+    V* = 2/(gm/ID) is the same inversion level read as a voltage, which
+    is how many designers think of it, and the form converts it back.
     """
 
     return {
@@ -296,7 +296,7 @@ PLOT_KINDS = {
 
 class Session:
     """
-    Holds the loaded databases. Loading is deferred and cached because
+    Holds the loaded databases, where loading is deferred and cached as
     a float32 pair is still well over 400 MB.
 
     We find the tables in data_dir by what they record (see
@@ -551,15 +551,15 @@ class Session:
 # ----------------------------------------------------------------------
 # Display labels
 #
-# Result keys are lowercase identifiers because that is what reads well
-# in Python. On a page they should look like the symbols a designer
-# writes: V_GS, g_m/I_D, C_gd, W_eff. These render as HTML, so the
-# subscripts are real.
+# Result keys are lowercase identifiers as that is what reads well in
+# Python, however on a page they should look like the symbols a
+# designer writes (V_GS, g_m/I_D, C_gd, W_eff), and as these render as
+# HTML the subscripts are real ones.
 # ----------------------------------------------------------------------
 
-# Symbols that may appear inside prose -- assumptions, warnings,
-# notes -- and should be set with a real subscript there too. An
-# explicit list rather than a pattern, because "use_valid" and
+# Symbols that may appear inside prose (assumptions, warnings and
+# notes), which should be set with a real subscript there too. We use
+# an explicit list rather than a pattern, as "use_valid" and
 # "scale_to_width" also contain underscores and must be left alone.
 _PROSE_SYMBOLS = (
     "ICMR_max", "ICMR_min", "GBW",
@@ -875,8 +875,8 @@ _VOLT_KEYS = {
     "V_headroom_spare", "V_gs",
 }
 
-# Also volts, but small ones. A fixed four decimals renders a 2.2 mV
-# offset as "0.0022 V"; these get an SI prefix instead.
+# These are also in volts, but small ones, and as a fixed four decimals
+# renders a 2.2 mV offset as "0.0022 V", they get an SI prefix instead.
 _SMALL_VOLT_KEYS = {
     "sigma_offset", "sigma_vth_in", "sigma_vth_out", "bias_residual",
 }
@@ -885,8 +885,8 @@ _RATIO_KEYS = {
     "mirror_error", "sigma_id_rel", "spread_rel", "body_effect_loss",
 }
 
-# Normalised quantities. These are stored per metre, which is never how
-# a designer reads them, so each carries its own scale and label.
+# Normalised quantities are stored per metre, which is never how a
+# designer reads them, so each carries its own scale and label.
 #
 # 1 A/m is exactly 1 uA/um, which is why id_w scales by one.
 _NORMALISED = {
@@ -910,9 +910,9 @@ _DENSITY_UNITS = {
     "sfl": "A\u00b2/Hz",
 }
 
-# Widths deserve more digits: drawn and effective differ by tens of
-# nanometres on a device tens of microns wide, and rounding them to
-# four figures makes the distinction invisible.
+# Widths are given more digits, as the drawn and effective widths
+# differ by tens of nanometres on a device tens of microns wide, and
+# rounding them to four figures makes the distinction invisible.
 _WIDE_PRECISION = {
     "W", "W_eff", "W_char", "W_char_eff", "W_in", "W_out", "W_unit",
     "W_load", "W_tail", "W_cas", "W_in_eff", "W_out_eff", "W_offset",
@@ -967,8 +967,8 @@ def format_value(key, value):
     if not np.isfinite(value):
         return "-"
 
-    # Headline tables label keys like "W (drawn)" or "cgg (sized)";
-    # the unit follows from the base name.
+    # Headline tables label keys like "W (drawn)" or "cgg (sized)",
+    # where the unit follows from the base name.
     base = key.split(" (")[0]
 
     if base in _VOLT_KEYS:
@@ -1073,20 +1073,20 @@ def tabulate(mapping, skip=(), annotate=None):
 # ----------------------------------------------------------------------
 # Grouping
 #
-# A flat dump of every quantity buries the handful a designer is
-# actually reading. These helpers split a result into titled sections
-# and push the bulk -- the full charge matrix, the terminal charges --
-# behind a fold.
+# A flat list of every quantity would bury the few that a designer is
+# actually reading, so these helpers split a result into titled
+# sections and put the bulk of it (the full charge matrix and the
+# terminal charges) behind a fold.
 # ----------------------------------------------------------------------
 
 # A block result is one flat namespace covering gain, frequency, bias,
-# headroom, currents, capacitance, geometry and matching. Grouping it
-# is what makes a forty-row OTA readout scannable. The order is the
-# order a designer reads in: what the stage does, then how fast, then
-# where it sits, then what it costs.
+# headroom, currents, capacitance, geometry and matching, and grouping
+# it is what makes a forty-row OTA readout easy to scan. The groups are
+# in the order a designer reads them, which is what the stage does,
+# then how fast it is, then where it sits and then what it costs.
 #
-# Blocks and corner envelopes share this vocabulary, so one table
-# serves both.
+# Blocks and corner envelopes share these names, so one table serves
+# both.
 RESULT_GROUPS = (
     ("Gain", (
         "Av", "Av_db", "Av_ideal_load", "gain_boost",
@@ -1263,10 +1263,10 @@ def _figure_to_png(fig):
 # ----------------------------------------------------------------------
 # Figure extraction
 #
-# The page redraws a figure from the series behind it, so a plot can be
-# hovered, read off and zoomed instead of being a flat raster. Anything
-# built from artists that do not survive the trip -- the contour maps --
-# reports None, and the caller keeps the PNG.
+# The page redraws a figure from the series behind it, so that a plot
+# can be hovered over, read off and zoomed rather than being a flat
+# raster. Anything built from artists that do not survive the trip (the
+# contour maps) reports None, and the caller then keeps the PNG.
 # ----------------------------------------------------------------------
 
 _MATH_SYMBOLS = {
@@ -1287,8 +1287,9 @@ def _math_to_html(text):
     """
     The subset of mathtext the labels use, as HTML the page can show.
 
-    Labels are written for matplotlib -- "$g_m/I_D$ [1/V]" -- and the
-    browser has to render the same thing beside an axis it drew itself.
+    Labels are written for matplotlib (such as "$g_m/I_D$ [1/V]"), and
+    the browser has to render the same thing beside an axis it drew
+    itself.
     """
 
     if not text:
@@ -1349,7 +1350,7 @@ def _series_values(values):
     """
     JSON has no NaN, and the response is dumped with allow_nan=False.
 
-    A gap in a sweep -- a gm/ID target the solver could not reach --
+    A gap in a sweep (a gm/ID target the solver could not reach)
     becomes null, and the page lifts the pen there rather than drawing
     a line across it.
     """
@@ -1457,15 +1458,15 @@ def _figure_to_chart(fig):
 # Plot sizing
 #
 # A lookup_by_gmid() result describes the device that was
-# characterised -- one fixed width -- so ro, gm and the capacitances it
+# characterised (at one fixed width), so the ro, gm and capacitances it
 # reports belong to that device. A plot drawn straight from it is
 # therefore pinned to the simulation geometry, which is not usually the
 # device anyone is designing.
 #
-# Wrapping the LUT rescales each lookup on its way out, so a plot can
-# be drawn for a current or a width the user picked instead. Intensive
-# quantities -- the ratios, the voltages, the per-width values and fT --
-# are unaffected by construction and are left alone.
+# Wrapping the LUT rescales each lookup on its way out, which means a
+# plot can be drawn for a current or a width the user picked instead.
+# The intensive quantities (the ratios, the voltages, the per-width
+# values and fT) are unaffected by construction and are left alone.
 # ----------------------------------------------------------------------
 
 # The width classification lives with the calculator, which needs it
@@ -1544,9 +1545,9 @@ class SizedDevice:
 
     Give it either a drain current or a drawn width. At a fixed current
     the width follows the bias, so the ratio is recomputed at every
-    point of a sweep; at a fixed width it is constant.
+    point of a sweep, while at a fixed width it is constant.
 
-    Everything else -- the axes, the valid mask, the device type --
+    Everything else (the axes, the valid mask and the device type)
     passes through to the wrapped LUT untouched.
     """
 
@@ -1578,8 +1579,9 @@ class SizedDevice:
         actual = self._width_at(op.get("id_w"))
 
         # An undetermined width makes the extensive quantities
-        # undetermined with it. Multiplying by NaN says so, and leaves
-        # every intensive quantity -- which has no width in it -- alone.
+        # undetermined with it, which multiplying by NaN shows, while
+        # every intensive quantity (which has no width in it) is left
+        # alone.
         ratio = (
             actual / reference
             if np.isfinite(actual) and actual > 0 and reference > 0
@@ -1609,7 +1611,7 @@ class SizedDevice:
 
         At a fixed width that is simply the drawn width less the
         process offset. At a fixed current it is the width that carries
-        it, which id_w -- current per effective width -- gives directly;
+        it, which id_w (current per effective width) gives directly, and
         where no positive current density exists, no width does either.
         """
 
@@ -1790,7 +1792,7 @@ def _quantity_ranges(lut):
 # The bias an operating point was solved at. The database does not list
 # these among its quantities, since it is indexed by them, but they can
 # be read off any point and are the most useful things to put on an x
-# axis -- ID against VGS, W against V*.
+# axis (such as ID against VGS, or W against V*).
 BIAS_QUANTITIES = ("VGS", "VDS", "VSB", "L")
 
 # The terminal capacitances that have to include the overlap and the
@@ -1937,11 +1939,11 @@ def _bound(value):
 # ----------------------------------------------------------------------
 # Operating-point slots
 #
-# The plot form describes an operating point the way a SPICE deck does:
-# five slots -- gate, length, drain, body, size -- each holding a
+# The plot form describes an operating point the way a SPICE deck does,
+# with five slots (gate, length, drain, body and size) each holding a
 # number, and any one of them holding a range instead. The range is
-# the sweep; there is no separate control saying which variable to
-# sweep, because the range already says so. Values take SPICE suffixes
+# the sweep, and there is no separate control saying which variable to
+# sweep, as the range already says so. Values take SPICE suffixes
 # (10u, 817m, 1.5Meg), and the length slot may also hold a comma list,
 # which draws one curve per length.
 # ----------------------------------------------------------------------
@@ -2041,7 +2043,8 @@ _SIZE_VARIABLES = frozenset({"ID", "W"})
 _SWEEP_KIND = {"L": "vs_length", "VDS": "vs_vds", "VSB": "vs_vsb"}
 
 # Slots read in metres or amps, where a bare "2" is almost certainly
-# a slip for "2u". Anything above these is refused rather than drawn.
+# a slip for "2u", so anything above these is refused rather than
+# drawn.
 _SANITY = {
     "L": (1e-3, "L", "2u"),
     "ID": (1.0, "ID", "10u"),
@@ -2072,10 +2075,10 @@ def _slots_from_rows(rows, tables=()):
 
     Each row names something and gives it a value, a list or a range.
     The bias variables pin or sweep the operating point. ID and W each
-    size the device; together they fix its current density, which pins
-    the gate just as gm/ID does. Any other quantity may be named too,
-    but only with a range: it then goes on the x axis, and whichever
-    bias is left unpinned is what moves underneath it.
+    size the device, and together they fix its current density, which
+    pins the gate just as gm/ID does. Any other quantity may be named
+    too, but only with a range, where it then goes on the x axis and
+    whichever bias is left unpinned is what moves underneath it.
 
     `tables` are the LUTs the chart draws. A quantity any one of them
     offers can go on the x axis here, and _check_quantities() then
@@ -2182,7 +2185,7 @@ def _plan_chart(kit, slots, device):
                 f"{name} one number, or a range to sweep it."
             )
 
-    # -- sizing, and the density anchor ---------------------------------
+    # Sizing, and the density anchor
     ID = slots["ID"]
     W = slots["W"]
 
@@ -2201,9 +2204,10 @@ def _plan_chart(kit, slots, device):
     W_held = W[1] if W is not None and W[0] == "number" else None
 
     if swept_size == ["W"] and ID_held is None:
-        # A width alone says nothing about the gate; only with a
-        # current does it become a density. A swept current, on the
-        # other hand, has a width by default: the characterised one.
+        # A width alone says nothing about the gate, as it only
+        # becomes a density together with a current. A swept current,
+        # on the other hand, has a width by default, which is the
+        # characterised one.
         raise ValueError(
             "Sweeping W needs ID held, so that each point is a current "
             "density and the gate follows it. Give ID a value."
@@ -2212,9 +2216,9 @@ def _plan_chart(kit, slots, device):
     gate_present = slots["gate"] is not None
 
     # ID and W together are a current density, which pins the gate.
-    # ID alone is a density too -- at the characterised width -- but
-    # only when nothing else pins the gate; beside a gm/ID, V* or VGS
-    # row it is the current to size for, and W is the result.
+    # ID alone is a density too (at the characterised width), but only
+    # when nothing else pins the gate, as beside a gm/ID, V* or VGS row
+    # it is the current to size for, and W is the result.
     if ID_held is not None and W_held is not None:
         density = (ID_held, W_held)
     elif ID_held is not None and not gate_present:
@@ -2229,10 +2233,10 @@ def _plan_chart(kit, slots, device):
             "current instead."
         )
 
-    # The width is what the table is rescaled to. A device at a held W
-    # reports at that W; one sized for a current reports at the width
-    # that current implies; a density at the characterised width is
-    # the characterised device itself.
+    # The width is what the table is rescaled to, where a device at a
+    # held W reports at that W, one sized for a current reports at the
+    # width that current implies, and a density at the characterised
+    # width is the characterised device itself.
     sized = kit
 
     if W_held is not None:
@@ -2242,8 +2246,8 @@ def _plan_chart(kit, slots, device):
 
     devices = _devices_for(sized, device or "nfet")
 
-    # Nothing sized and no width swept: the extensive quantities are
-    # the characterised device's, and the chart has to say so.
+    # With nothing sized and no width swept, the extensive quantities
+    # are the characterised device's, and the chart has to say so.
     width_defaulted = sized is kit and swept_size != ["W"]
 
     gate_by = slots["gate_by"]
@@ -2269,7 +2273,7 @@ def _plan_chart(kit, slots, device):
             f"of ID and W."
         )
 
-    # -- held values ----------------------------------------------------
+    # Held values
     held = {}
 
     for name in ("VDS", "VSB"):
@@ -2296,7 +2300,7 @@ def _plan_chart(kit, slots, device):
     if density is not None:
         held["density"] = density
 
-    # -- what moves -------------------------------------------------------
+    # What moves
     ranges = {
         name: slots[name][1]
         for name in ("gate", "L", "VDS", "VSB")
@@ -2306,7 +2310,7 @@ def _plan_chart(kit, slots, device):
     on_axis = slots["x"]
 
     if swept_size:
-        # The current or the width moves; everything else is held.
+        # The current or the width moves, and everything else is held.
         if ranges or on_axis is not None:
             raise ValueError(
                 f"{swept_size[0]} is swept, so the other rows must be "
@@ -2356,8 +2360,8 @@ def _plan_chart(kit, slots, device):
     x_range = None
 
     if sweep_density is not None:
-        # The gate is pinned by the density at every point; the length
-        # must be held, or solved when the gate is what is held.
+        # The gate is pinned by the density at every point, so the
+        # length must be held, or solved when the gate is what is held.
         x_quantity, x_range = on_axis[0], on_axis[1]
         sweep.update(sweep_density)
 
@@ -2368,7 +2372,8 @@ def _plan_chart(kit, slots, device):
             )
 
     elif on_axis is not None:
-        # A quantity on the axis: whichever bias is free moves under it.
+        # For a quantity on the axis, whichever bias is free moves
+        # under it.
         name, (low, high) = on_axis
         x_quantity, x_range = name, (low, high)
 
@@ -2459,9 +2464,9 @@ def _plan_chart(kit, slots, device):
 
     kind = sweep["kind"]
 
-    # -- what must be pinned, given what moves ----------------------------
-    # With the density fixed (or swept) and the gate given -- held, or
-    # the sweep itself -- the length is what gets solved.
+    # What must be pinned, given what moves
+    # With the density fixed (or swept) and the gate given (held, or as
+    # the sweep itself), the length is what gets solved.
     length_solved = (
         (density is not None or bool(swept_size))
         and (kind == "vs_vgs" or "VGS" in held)
@@ -2502,9 +2507,9 @@ def _plan_chart(kit, slots, device):
 # The calculator
 #
 # The Operating point tab takes the same rows as a chart, but every row
-# holds a number: whatever is known about the device -- a bias, gm/ID,
-# a current, a capacitance, an intrinsic gain -- and the rest is worked
-# out. A row holding a comma list gives one column per value.
+# holds a number, which is whatever is known about the device (a bias,
+# gm/ID, a current, a capacitance or an intrinsic gain), and the rest
+# is worked out. A row holding a comma list gives one column per value.
 # ----------------------------------------------------------------------
 
 # The page's spelling of a row, as the result key it shows up under.
@@ -3337,8 +3342,8 @@ class Api:
         The shortest length whose mismatch meets a budget.
 
         The rows describe the device as on the calculator, less its
-        length: the length is what is swept, and at each one the rest
-        -- the gate, the width -- is solved as the rows say.
+        length, as the length is what is swept, and at each one the rest
+        (the gate and the width) is solved as the rows say.
         """
 
         kit = self.session.kit(payload.get("corner"))
@@ -3709,8 +3714,9 @@ class Api:
             )
 
         else:
-            # No markers at the characterised lengths: with 74 of them
-            # the dots bury the curve they were meant to annotate.
+            # We leave out the markers at the characterised lengths, as
+            # with 74 of them the dots bury the curve they were meant to
+            # annotate.
             fig, _ = plotting.plot_panels(
                 specs[0]["devices"],
                 specs,
@@ -3737,7 +3743,7 @@ class Api:
 # The names a browser on this machine reaches the server by.
 LOCAL_NAMES = frozenset({"127.0.0.1", "localhost"})
 
-# A request is a form's worth of numbers; nothing legitimate comes
+# A request is a form's worth of numbers, so nothing legitimate comes
 # near this.
 MAX_REQUEST_BYTES = 1 << 20
 
@@ -3750,8 +3756,8 @@ NOT_LOCAL = (
 def _named_host(value, *, is_origin):
     """
     The host a Host header or an Origin names, or None if it names
-    none -- "null", which is what a sandboxed or file:// page sends,
-    or anything malformed.
+    none (such as "null", which is what a sandboxed or file:// page
+    sends, or anything malformed).
     """
 
     try:
@@ -3796,9 +3802,10 @@ class Handler(BaseHTTPRequestHandler):
         not other web pages: any site a browser on this machine has
         open can make that browser send requests here, and a site that
         points its own name at 127.0.0.1 (DNS rebinding) can read the
-        answers as well. Both give themselves away. The browser states
-        the name it used in Host, and the page a cross-site request
-        came from in Origin, and neither is under the page's control.
+        answers as well. Both of these can be detected, as the browser
+        states the name it used in Host, and the page a cross-site
+        request came from in Origin, and neither is under the page's
+        control.
         """
 
         host = self.headers.get("Host")
@@ -3890,15 +3897,15 @@ class Handler(BaseHTTPRequestHandler):
 
         except ValueError as error:
             # The library raises ValueError for anything a designer can
-            # actually fix -- an unreachable gm/ID, a bias outside the
-            # characterised range -- so surface the message verbatim.
+            # actually fix (an unreachable gm/ID, or a bias outside the
+            # characterised range), so we pass the message on verbatim.
             self._send_error(400, str(error))
 
         except Exception as error:  # noqa: BLE001
-            # A fault in the program rather than in the request. The
-            # traceback goes to the terminal the server was started
-            # from, where it can be read and reported; the page gets
-            # one line saying where to look.
+            # This is a fault in the program rather than in the
+            # request, so the traceback goes to the terminal the server
+            # was started from, where it can be read and reported, and
+            # the page gets one line saying where to look.
             print(
                 f"\nmoslut-ui: '{action}' failed:",
                 file=sys.stderr,
@@ -3997,8 +4004,9 @@ def serve(
         # No tables, or several technologies and none chosen.
         print(f"  corners:   {error}")
 
-    # Flushed: output that is not going to a terminal is buffered, and
-    # `moslut-ui > log &` would otherwise show no address until it stops.
+    # We flush this, as output that is not going to a terminal is
+    # buffered and `moslut-ui > log &` would otherwise show no address
+    # until it stops.
     print("  press Ctrl+C to stop", flush=True)
 
     if open_browser:
