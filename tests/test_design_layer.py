@@ -495,8 +495,8 @@ def test_current_mirror_is_exact_at_the_diode_drop(kit):
         2.0 * mirror["ID_in"],
         rel=1e-6,
     )
-    # The ratio applies to EFFECTIVE width; the drawn width carries
-    # one process offset regardless of the ratio.
+    # The ratio applies to the effective width, while the drawn width
+    # carries one process offset regardless of the ratio.
     assert mirror["W_out_eff"] == pytest.approx(
         2.0 * mirror["W_in_eff"]
     )
@@ -630,7 +630,7 @@ def test_common_source_refers_load_noise_through_the_driver(kit):
     assert weak["vn_in"] == pytest.approx(expected(weak), rel=1e-9)
 
     # Halving the load's gm/ID halves its gm, so its contribution
-    # falls; the buggy referral would have made it rise.
+    # falls, whereas the buggy referral would have made it rise.
     assert weak["vn_in"] < strong["vn_in"]
 
 

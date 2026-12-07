@@ -288,7 +288,7 @@ def test_gmid_range_brackets_what_can_be_solved(lut):
 
     assert 0.0 < low < high < GMID_CEILING
 
-    # Just inside the range solves; comfortably outside does not.
+    # Just inside the range solves, while comfortably outside does not.
     lut.lookup_by_gmid(0.5 * (low + high), L=0.5e-6, VDS=1.0)
 
     with pytest.raises(ValueError):
@@ -354,7 +354,7 @@ def test_size_is_internally_consistent(lut):
     )
 
     # Current density is per effective width, so that is what the
-    # sizing solves for; the drawn width carries the process offset.
+    # sizing solves for, and the drawn width carries the process offset.
     assert sized["W_eff"] * sized["id_w"] == pytest.approx(ID, rel=1e-12)
     assert sized["W"] == pytest.approx(sized["W_eff"] + lut.dW, rel=1e-12)
     assert sized["gm"] == pytest.approx(sized["gm_id"] * ID, rel=1e-12)

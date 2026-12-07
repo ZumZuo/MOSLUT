@@ -1,8 +1,9 @@
 """
 Checks against the characterised GF180MCU databases.
 
-These are skipped when data/*.npz is absent, which is the normal case:
-the files are about 550 MB each and are not tracked. Build them with
+These are skipped when data/*.npz is absent, which is the normal case,
+as the files are about 550 MB each and are not tracked. We build them
+with
 
     scripts/run_corners.sh nfet typical
     scripts/run_corners.sh pfet typical
@@ -375,7 +376,7 @@ def test_ota_is_sizeable_for_both_input_polarities(real_kit):
     p_input = ota_5t(real_kit, input_device="p", **common)
 
     # Each output node sits one diode drop in from its load's rail.
-    # The two are NOT mirror images about the supply midpoint: the
+    # The two are not mirror images about the supply midpoint, as the
     # NMOS and PMOS diode drops differ (measured 0.833 V and 0.940 V
     # at gm/ID = 10, L = 1 um), so the complementary stages are not
     # symmetric.

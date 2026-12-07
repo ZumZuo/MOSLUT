@@ -251,7 +251,7 @@ def test_iter_raw_plots_is_lazy(tmp_path):
 
     assert first["title"] == "plot0"
 
-    # The rest are still unread; consuming them yields the remainder.
+    # The rest are still unread, so consuming them yields the remainder.
     assert [plot["title"] for plot in stream] == [
         "plot1",
         "plot2",

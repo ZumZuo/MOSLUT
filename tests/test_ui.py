@@ -535,7 +535,7 @@ def test_plot_draws_an_expression(api):
     lut = api.session.lut("nfet")
 
     # The synthetic model's cgd is exactly zero, so the feed-forward
-    # zero gm/cgd is NaN everywhere on it; V* = 2*ID/gm and the
+    # zero gm/cgd is NaN everywhere on it, while V* = 2*ID/gm and the
     # overdrive are finite on any model with a gm.
     result = api.plot({"charts": [
         _chart(lut, {"gm/ID": "5:25", "L": f"{lut.L[1]:.4g}"},
@@ -1289,8 +1289,8 @@ def test_unsized_chart_names_the_width_dependent_traces(api):
 
     (panel,) = result["chart"]["panels"]
 
-    # gm is at the characterised width and scales with it; V* has no
-    # width in it and is not mentioned.
+    # gm is at the characterised width and scales with it, while V* has
+    # no width in it and is not mentioned.
     assert "g<sub>m</sub>" in panel["note"]
     assert "∝ W" in panel["note"]
     assert f"{lut.W * 1e6:.3g}" in panel["note"]
@@ -1416,7 +1416,7 @@ def test_calculator_sizes_like_the_old_size_tab(api):
     assert rows["ID"]["at"] == "given"
     assert rows["gm_id"]["at"] == "given"
 
-    # The lower-case id is the same current again; it is not repeated.
+    # The lower-case id is the same current again, so it is not repeated.
     assert "id" not in rows
 
     assert titles(result)[:3] == ["Geometry", "Bias", "Operating point"]

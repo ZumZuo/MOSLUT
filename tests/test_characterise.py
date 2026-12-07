@@ -198,7 +198,7 @@ def _build(tmp_path, raw, **options):
     )
 
 
-# Three lengths -- 1.0, 1.5 and 2.25 um -- at two body biases.
+# Three lengths (1.0, 1.5 and 2.25 um) at two body biases.
 SMALL = dict(L_min=1e-6, L_max=2.5e-6, L_multiplier=1.5)
 SMALL_LENGTHS = make_geometric_axis(1e-6, 2.5e-6, 1.5)
 SMALL_VSB = (0.0, 0.3)
@@ -422,7 +422,7 @@ def test_ladder_of_the_wrong_size_is_caught_by_the_body_bias(
 
 def test_plot_count_is_checked_when_the_body_bias_cannot_tell(tmp_path):
     # One body bias only, so every plot carries the bias it should
-    # whatever the ladder; the count is the remaining evidence.
+    # whatever the ladder, so the count is the remaining evidence.
     raw = write_sweep(
         tmp_path / "sweep.raw",
         lengths=SMALL_LENGTHS,

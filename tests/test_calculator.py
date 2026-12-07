@@ -1,5 +1,6 @@
 """
-The calculator: an operating point from whatever is known about it.
+The calculator, which gives an operating point from whatever is known
+about it.
 """
 
 import numpy as np
@@ -72,7 +73,7 @@ def test_capacitance_sizes_the_device(extended_lut):
 
     assert sized["op"]["cgg"] == pytest.approx(50e-15, rel=1e-9)
 
-    # The bias is the same device's; only the width moved, and every
+    # The bias is the same device's and only the width moved, and every
     # extensive quantity moved with it by the same factor.
     ratio = sized["op"]["W_eff"] / unsized["op"]["W_eff"]
 

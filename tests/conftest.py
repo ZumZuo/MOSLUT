@@ -6,10 +6,10 @@ The real data/*.npz files are about 550 MB each and are not tracked, so
 no test may depend on them. Instead this builds a ~40 kB .npz on the same
 axes and with the same 26 quantities, filled from a closed-form
 EKV-style law whose gm/ID is analytically known, strictly monotonically
-decreasing in VGS, and bounded above by 1/(n*phi_t) -- the same
+decreasing in VGS, and bounded above by 1/(n*phi_t), which is the same
 qualitative behaviour the characterised GF180 devices show.
 
-Because the law is closed form, tests can assert exact values rather
+As the law is closed form, the tests can assert exact values rather
 than plausible ones.
 """
 
