@@ -31,6 +31,7 @@ gives them.
 """
 
 import argparse
+import re
 from pathlib import Path
 
 import numpy as np
@@ -299,8 +300,11 @@ def _raw_provenance(raw_file, title):
         provenance["simulator"] = command
 
     # The first line of a deck is a comment, so we leave out the
-    # asterisks it starts with.
+    # asterisks it starts with. An Xschem netlist puts the schematic's
+    # full path there, and as a table may be shared we keep only the
+    # file name of any path in it.
     title = (title or "").lstrip("*").strip()
+    title = re.sub(r"(?<!\S)(?:[A-Za-z]:)?[\\/]\S*[\\/]([^\\/\s]+)", r"\1", title)
 
     provenance["source"] = (
         f"{raw_file.name} (title: {title})" if title else raw_file.name

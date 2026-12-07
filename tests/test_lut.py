@@ -1304,3 +1304,45 @@ def test_validity_mask_works_on_a_minimal_table(minimal_lut):
 
     assert op["gm_id"] == pytest.approx(0.5 * (narrow[0] + narrow[1]),
                                         rel=1e-9)
+
+
+# ----------------------------------------------------------------------
+# The totals add their parts as the package always did
+# ----------------------------------------------------------------------
+
+def test_an_assembled_total_adds_its_parts_as_plain_floats(extended_lut):
+    # From Python 3.12, sum() rounds a run of plain floats more carefully
+    # than NumPy scalars, so the parts are added as floats to keep the
+    # last digit where it was before the table format changed.
+    parts = database.TOTALS_FROM_PARTS
+    rng = np.random.default_rng(7)
+
+    for _ in range(50):
+        point = {
+            "L": float(rng.uniform(extended_lut.L[0], extended_lut.L[-1])),
+            "VSB": float(rng.uniform(extended_lut.VSB[0], extended_lut.VSB[-1])),
+            "VDS": float(rng.uniform(extended_lut.VDS[0], extended_lut.VDS[-1])),
+            "VGS": float(rng.uniform(1.0, extended_lut.VGS[-1])),
+        }
+
+        for total in ("cgg_tot", "cgd_tot", "cdb_tot"):
+            assert extended_lut.lookup(total, **point) == sum(
+                abs(extended_lut.lookup(part, **point)) for part in parts[total]
+            )
+
+    op = extended_lut.lookup_by_gmid(
+        12.0, L=0.5e-6, VDS=1.3, VSB=0.25,
+    )
+
+    for total in ("cgg_tot", "cgd_tot", "cgs_tot", "cdb_tot", "csb_tot"):
+        assert op[total] == sum(abs(op[part]) for part in parts[total])
+
+
+def test_get_can_leave_a_derived_array_out_of_the_cache(extended_lut):
+    once = extended_lut.get("ft", keep=False)
+
+    assert "ft" not in extended_lut._derived_cache
+
+    np.testing.assert_array_equal(once, extended_lut.get("ft"))
+
+    assert "ft" in extended_lut._derived_cache

@@ -1481,3 +1481,91 @@ def test_residuals_below_the_absolute_floor_are_not_flagged():
     rows = database.check_capacitance_rows(matrix, absolute_floor=0.0)
 
     assert not rows["Gate"]["ok"]
+
+
+# ----------------------------------------------------------------------
+# One value per name, whatever its case
+# ----------------------------------------------------------------------
+
+def test_write_refuses_an_axis_given_twice_in_two_cases(tmp_path):
+    table = _table()
+    table["axes"]["vgs"] = table["axes"]["VGS"]
+
+    with pytest.raises(ValueError, match="The VGS axis was given twice."):
+        database.write(tmp_path / "twice.npz", **table)
+
+    assert not list(tmp_path.iterdir())
+
+
+def test_write_refuses_a_meta_key_given_twice_in_two_cases(tmp_path):
+    table = _table()
+    table["meta"].update({"vdd": 3.3, "VDD": 5.0})
+
+    with pytest.raises(ValueError, match="'VDD' was given twice in meta."):
+        database.write(tmp_path / "twice.npz", **table)
+
+    assert not list(tmp_path.iterdir())
+
+
+def test_capacitance_rows_report_plain_booleans(extended_lut):
+    import json
+
+    matrix = {
+        name.upper(): extended_lut.get(name)
+        for name in extended_lut.primitives
+        if database.BY_KEY[name].group == "matrix"
+    }
+
+    report = database.check_capacitance_rows(matrix)
+
+    assert all(type(row["ok"]) is bool for row in report.values())
+
+    json.dumps(report)
+
+
+def test_check_says_when_the_totals_are_partly_stored(tmp_path):
+    path = _write(
+        tmp_path / "mixed.npz",
+        keep=(
+            "ID", "GM", "GDS", "CGD_TOT", "CGS", "CGSO", "CDB", "CAPBD",
+            "CSB", "CAPBS",
+        ),
+    )
+
+    offers = {feature: (available, detail)
+              for feature, available, detail in database.check(path).offers}
+
+    available, detail = offers[
+        "terminal capacitances, for Miller effect, poles and bandwidth"
+    ]
+
+    assert available
+    assert detail.startswith("partly stored as totals")
+
+
+def test_check_reports_damaged_data_as_an_error(tmp_path):
+    path = _write(tmp_path / "damaged.npz")
+
+    # We spoil the compressed bytes of one array while its header, which
+    # describe() reads, stays intact.
+    import zipfile
+
+    with zipfile.ZipFile(path) as archive:
+        members = {name: archive.read(name) for name in archive.namelist()}
+        infos = {info.filename: info for info in archive.infolist()}
+
+    damaged = tmp_path / "damaged_copy.npz"
+
+    with zipfile.ZipFile(damaged, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, data in members.items():
+            archive.writestr(infos[name], data)
+
+    raw = bytearray(damaged.read_bytes())
+    start = raw.find(b"GM.npy")
+    raw[start + 400:start + 420] = bytes(20)
+    damaged.write_bytes(bytes(raw))
+
+    report = database.check(damaged)
+
+    assert not report.ok
+    assert report.errors

@@ -294,11 +294,11 @@ def test_a_quantity_without_a_span_does_not_stop_the_page(
     lut = minimal_api.session.lut("nfet")
     real = lut.get
 
-    def get(name):
+    def get(name, **options):
         if name == "gm_gds":
             lut.require("gmb")
 
-        return real(name)
+        return real(name, **options)
 
     monkeypatch.setattr(lut, "get", get)
 
@@ -1041,3 +1041,33 @@ def test_noise_densities_have_a_section_of_their_own(tmp_path):
 
         assert row["raw"] == [op[key]]
         assert row["values"][0].endswith(" A²/Hz")
+
+
+def _lacking_fact(table, *args, **kwargs):
+    raise ui.calculator.MissingFact.from_missing(
+        MissingQuantity("gmb", table=table.label)
+    )
+
+
+def test_matching_names_a_missing_fact_without_the_sweep_note(
+    minimal_api, monkeypatch,
+):
+    # MissingFact is a ConstraintError as well, and the note that L is
+    # supplied by the sweep belongs to the other refusals only.
+    lut = minimal_api.session.lut("nfet")
+
+    monkeypatch.setattr(ui.calculator, "calculate", _lacking_fact)
+
+    with pytest.raises(MissingQuantity) as caught:
+        minimal_api.matching(
+            {
+                "device": "nfet",
+                "rows": _known(lut, L=None, ID="20u"),
+                "target": "50",
+            }
+        )
+
+    assert "supplied by the sweep" not in str(caught.value)
+    assert str(caught.value) == (
+        f"The {lut.label} table does not carry gmb."
+    )

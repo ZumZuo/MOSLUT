@@ -452,7 +452,9 @@ def test_check_on_damaged_data_is_an_error_rather_than_a_traceback(
 
     captured = capsys.readouterr()
 
-    assert captured.out == (
+    # The description still holds, as the headers are intact.
+    assert captured.out.startswith(f"{path}\n")
+    assert captured.out.endswith(
         f"Errors\n  - {path} cannot be read: Bad CRC-32 for file "
         f"'GM.npy'.\n"
     )
@@ -491,6 +493,7 @@ def test_ui_takes_the_options_of_moslut_ui(capsys):
 
     assert "Browser interface for the MOS LUT toolkit." in out
     assert "--no-browser" in out
+    assert out.startswith("usage: moslut ui")
 
 
 def test_ui_returns_the_status_of_moslut_ui(tmp_path, capsys):

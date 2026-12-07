@@ -763,3 +763,21 @@ def test_capacitance_check_is_the_one_in_the_format_module(tmp_path):
 
     assert list(report) == ["Gate", "Drain", "Source", "Bulk"]
     assert not any(entry["ok"] for entry in report.values())
+
+
+def test_source_keeps_only_the_file_name_of_a_path_in_the_title(tmp_path):
+    # An Xschem netlist starts with the schematic's full path, which
+    # has no place in a table that may be shared.
+    raw = write_sweep(
+        tmp_path / "nfet_sweep.raw",
+        lengths=SMALL_LENGTHS,
+        vsb_values=SMALL_VSB,
+        title="** sch_path: /home/someone/designs/lab02/nfet_gm.sch",
+    )
+
+    built = _build(tmp_path, raw, VSB_values=SMALL_VSB, **SMALL)
+
+    source = MOSLUT.load(built["output_file"]).provenance["source"]
+
+    assert source == "nfet_sweep.raw (title: sch_path: nfet_gm.sch)"
+    assert "/home" not in source

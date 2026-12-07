@@ -669,7 +669,7 @@ class MOSLUT:
             # convention, so the physical capacitance is the sum of
             # the magnitudes.
             return sum(
-                np.abs(value(part))
+                abs(value(part))
                 for part in self.available_totals[quantity]
             )
 
@@ -723,7 +723,13 @@ class MOSLUT:
 
         raise ValueError(f"Unknown quantity '{quantity}'.")
 
-    def get(self, quantity):
+    def get(self, quantity, *, keep=True):
+        """
+        The array of `quantity` on the whole grid. A derived quantity is
+        computed once and kept, unless keep is False, which is for a
+        one-off use of a large table.
+        """
+
         quantity = quantity.lower()
 
         if quantity in self.primitives:
@@ -743,7 +749,9 @@ class MOSLUT:
         ):
             values = self._derive(quantity, self.get)
 
-        self._derived_cache[quantity] = values
+        if keep:
+            self._derived_cache[quantity] = values
+
         return values
 
     # ------------------------------------------------------------------
@@ -956,9 +964,15 @@ class MOSLUT:
         self.require(quantity)
 
         def value(name):
-            return np.float64(
-                self.lookup(name, L=L, VSB=VSB, VDS=VDS, VGS=VGS)
-            )
+            number = self.lookup(name, L=L, VSB=VSB, VDS=VDS, VGS=VGS)
+
+            # We add the parts of a total as plain floats, as the package
+            # did before, since from Python 3.12 sum() rounds those more
+            # carefully than NumPy scalars and the last digit would move.
+            if quantity in self.TOTALS:
+                return number
+
+            return np.float64(number)
 
         with np.errstate(divide="ignore", invalid="ignore"):
             return float(self._derive(quantity, value))
@@ -1483,7 +1497,9 @@ class MOSLUT:
             # falls over.
             for name, parts in self.available_totals.items():
                 if parts is not None:
-                    result[name] = float(self._derive(name, value))
+                    result[name] = float(
+                        self._derive(name, lambda part: accumulated[part])
+                    )
 
             if self.has("ft"):
                 result["ft"] = float(

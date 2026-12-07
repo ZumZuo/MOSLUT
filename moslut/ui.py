@@ -1561,23 +1561,17 @@ def _quantity_ranges(lut):
     ranges = {}
 
     for name in lut.available_quantities:
-        cached = name in lut._derived_cache
-
         try:
-            values = np.asarray(lut.get(name), dtype=float)[valid]
+            # get() memoises every derived array, and the full set is
+            # hundreds of megabytes, which a one-off range doesn't
+            # justify keeping, so we ask for it without keeping it.
+            values = np.asarray(lut.get(name, keep=False), dtype=float)[valid]
 
         except (ValueError, KeyError):
             # A quantity we can't put a span on gets none, and the row
             # is left for the user to fill in, rather than the whole
             # page failing to start over one quantity.
             continue
-
-        finally:
-            # get() memoises every derived array; the full set is
-            # hundreds of megabytes, and a one-off range does not
-            # justify keeping it.
-            if not cached:
-                lut._derived_cache.pop(name, None)
 
         finite = values[np.isfinite(values)]
 
@@ -3116,14 +3110,16 @@ class Api:
                     use_valid=bool(payload.get("use_valid")),
                 )
 
+            except MissingQuantity:
+                # The table lacks it at every length, not just this one,
+                # and it is checked before the ConstraintError below, as
+                # calculator.MissingFact is both.
+                raise
+
             except calculator.ConstraintError as error:
                 raise ValueError(
                     f"{error} (L is supplied by the sweep.)"
                 ) from error
-
-            except MissingQuantity:
-                # The table lacks it at every length, not just this one.
-                raise
 
             except ValueError:
                 continue
@@ -3702,8 +3698,9 @@ def serve(data_dir=None, port=8765, VDD=3.3, open_browser=True):
         server.server_close()
 
 
-def main(argv=None):
+def main(argv=None, *, prog=None):
     parser = argparse.ArgumentParser(
+        prog=prog,
         description="Browser interface for the MOS LUT toolkit.",
     )
 

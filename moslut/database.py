@@ -71,6 +71,7 @@ from __future__ import annotations
 import datetime
 import os
 import zipfile
+import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -342,8 +343,14 @@ def _clean_meta(meta):
     """
 
     members = {}
+    seen = set()
 
     for key, value in meta.items():
+        if str(key).lower() in seen:
+            raise ValueError(f"'{key}' was given twice in meta.")
+
+        seen.add(str(key).lower())
+
         if value is None:
             continue
 
@@ -469,7 +476,13 @@ def write(path, *, axes, arrays, meta, dtype="float32"):
             f"dtype must be 'float64' or 'float32', got '{dtype}'."
         )
 
-    given_axes = {str(name).upper(): values for name, values in axes.items()}
+    given_axes = {}
+
+    for name, values in axes.items():
+        if str(name).upper() in given_axes:
+            raise ValueError(f"The {str(name).upper()} axis was given twice.")
+
+        given_axes[str(name).upper()] = values
 
     absent = [name for name in AXES if name not in given_axes]
     unknown = [name for name in given_axes if name not in AXES]
@@ -876,7 +889,9 @@ def check_capacitance_rows(
         report[name] = {
             "absolute": absolute,
             "relative": relative,
-            "ok": relative <= row_tolerance or absolute <= absolute_floor,
+            "ok": bool(
+                relative <= row_tolerance or absolute <= absolute_floor
+            ),
         }
 
     return report
@@ -1151,17 +1166,22 @@ def _offers(lut):
     capacitance = "terminal capacitances, for Miller effect, poles and bandwidth"
 
     if has(*_TERMINAL_TOTALS):
-        stored = all(key in lut.primitives for key in _TERMINAL_TOTALS)
+        stored = [key in lut.primitives for key in _TERMINAL_TOTALS]
 
-        rows.append(
-            (
-                capacitance,
-                True,
-                "stored as totals" if stored
-                else "assembled from the intrinsic matrix, the overlaps "
-                "and the junctions",
+        if all(stored):
+            detail = "stored as totals"
+        elif any(stored):
+            detail = (
+                "partly stored as totals and partly assembled from the "
+                "intrinsic matrix, the overlaps and the junctions"
             )
-        )
+        else:
+            detail = (
+                "assembled from the intrinsic matrix, the overlaps and "
+                "the junctions"
+            )
+
+        rows.append((capacitance, True, detail))
 
     elif has("cgs", "cgd"):
         rows.append(
@@ -1567,6 +1587,13 @@ def check(path):
 
     except ValueError as error:
         report.problems.append(("error", str(error)))
+        return report
+
+    except (OSError, EOFError, zipfile.BadZipFile, zlib.error) as error:
+        # The headers can read well while the data under them is
+        # damaged, which only shows once the arrays are loaded.
+        reason = str(error).rstrip(".")
+        report.problems.append(("error", f"{path} cannot be read: {reason}."))
         return report
 
     report.offers = _offers(lut)

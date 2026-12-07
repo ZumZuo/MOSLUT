@@ -527,13 +527,22 @@ def test_a_totals_table_draws_on_the_grid_what_the_extended_one_assembles(
 ):
     """
     On the grid the stored totals are the extended table's assembled
-    ones exactly, and so is fT from them. gmb_gm and vth come from the
-    same arrays in both.
+    ones to the last place or so, as the fixture adds the parts as NumPy
+    arrays while lookup() adds them as plain floats, which Python 3.12
+    and later round more carefully. gmb_gm and vth come from the same
+    arrays in both, so they are equal exactly.
     """
 
     call, arguments = sweeps(totals_lut)["vs_vgs"]
 
-    for quantity in TOTALS + ("gmb_gm", "vth", "gmb", "=gm/cgd_tot"):
+    for quantity in TOTALS + ("=gm/cgd_tot",):
+        assert_same_figure(
+            call(totals_lut, quantity, **arguments)[0],
+            call(extended_lut, quantity, **arguments)[0],
+            rtol=1e-14,
+        )
+
+    for quantity in ("gmb_gm", "vth", "gmb"):
         assert_same_figure(
             call(totals_lut, quantity, **arguments)[0],
             call(extended_lut, quantity, **arguments)[0],

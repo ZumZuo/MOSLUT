@@ -25,7 +25,6 @@ import argparse
 import sys
 import zipfile
 import zlib
-from pathlib import Path
 
 from . import __version__, database
 
@@ -38,7 +37,7 @@ _UNREADABLE = (OSError, EOFError, zipfile.BadZipFile, zlib.error)
 def _ui(arguments):
     from .ui import main as ui_main
 
-    return ui_main(arguments)
+    return ui_main(arguments, prog="moslut ui")
 
 
 def _characterise(arguments):
@@ -94,18 +93,7 @@ def _check(args):
     status = 0
 
     for index, path in enumerate(args.files):
-        try:
-            report = database.check(path)
-
-        except _UNREADABLE as error:
-            # The headers can be read while the data is damaged, which
-            # only shows once the arrays are loaded.
-            report = database.Report(path=Path(path))
-            reason = str(error).rstrip(".")
-
-            report.problems.append(
-                ("error", f"{path} cannot be read: {reason}.")
-            )
+        report = database.check(path)
 
         if index:
             print()
