@@ -1109,10 +1109,9 @@ def characterise(
     )
 
     succeeded = False
+    processes = []
 
     try:
-        processes = []
-
         for index, lengths in enumerate(parts):
             deck = work / f"part{index + 1}.spice"
             deck.write_text(
@@ -1189,6 +1188,12 @@ def characterise(
         succeeded = True
 
     finally:
+        # An interrupted run leaves no ngspice behind.
+        for process in processes:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+
         if succeeded:
             shutil.rmtree(work, ignore_errors=True)
 

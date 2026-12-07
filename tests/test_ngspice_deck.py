@@ -317,6 +317,16 @@ def test_each_plot_is_titled_with_its_length_and_body_bias(gf180):
     assert control.index("set curplottitle") < control.index("write ")
 
 
+def test_each_plot_is_let_go_of_once_it_is_written(gf180):
+    # ngspice would otherwise hold all 518 plots, about 2 GB, until the
+    # end of the run.
+    control = _deck(gf180, "nfet_03v3").split(".control", 1)[1]
+
+    assert re.search(
+        r"write out\.raw\n\s*set appendwrite\n\s*destroy all\n\s*end", control
+    )
+
+
 def test_deck_runs_ngspice_on_one_thread_before_the_loops(gf180):
     control = _deck(gf180, "nfet_03v3").split(".control", 1)[1]
 

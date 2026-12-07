@@ -208,12 +208,7 @@ def write_deck(profile, device, corner, pdk_root, raw_path, *, lengths=None):
     for start in range(0, len(save), 4):
         save_lines.append("    + " + " ".join(save[start:start + 4]))
 
-    length_lines = []
-
-    for start in range(0, len(lengths), 6):
-        chunk = " ".join(_number(setup.length(v)) for v in lengths[start:start + 6])
-        length_lines.append(chunk)
-
+    length_list = " ".join(_number(setup.length(v)) for v in lengths)
     vsb_list = " ".join(_voltage(v) for v in device.VSB)
 
     lines = [
@@ -246,9 +241,9 @@ def write_deck(profile, device, corner, pdk_root, raw_path, *, lengths=None):
         "set num_threads=1",
         "",
         f"foreach vsb {vsb_list}",
-        # ngspice joins a foreach list only on one line, so the lengths
-        # are one long line.
-        f"  foreach lval {' '.join(length_lines)}",
+        # We write the lengths on one line, as that is the form of a
+        # foreach list that the probe runs tried.
+        f"  foreach lval {length_list}",
         "    alterparam bulk = $vsb",
         "    alterparam L_val = $lval",
         "    reset",
@@ -265,6 +260,10 @@ def write_deck(profile, device, corner, pdk_root, raw_path, *, lengths=None):
         f'    set curplottitle = "moslut l=$lval{title_scale} vsb=$vsb"',
         f"    write {raw_path}",
         "    set appendwrite",
+        # ngspice keeps every plot in memory until it quits, which is
+        # about 2 GB for the GF180MCU grid, so we let go of each one
+        # once it is in the file.
+        "    destroy all",
         "  end",
         "end",
         ".endc",

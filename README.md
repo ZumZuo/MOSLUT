@@ -151,14 +151,15 @@ corner). `--device nfet_03v3` builds one device only, and `--pdk-root`
 can be given instead of setting PDK_ROOT.
 
 One corner of one device takes about two and a half minutes, of which
-ngspice takes all but about twenty seconds, and the ngspice process
-needs about 2 GB of memory. The RAW file it writes is about 2 GB as
-well and is put in a temporary folder next to the table, which is
-deleted once the table is built. With `--jobs N` the lengths are shared
-between N ngspice processes that run at the same time, which is
-faster on a machine with N free cores. `--keep-raw` keeps the RAW file
-next to the table, and a table can then be built from it again without
-running ngspice:
+ngspice takes all but about twenty seconds, and building the table
+needs about 2 GB of memory. With `--jobs N` the lengths are shared
+between N ngspice processes that run at the same time, so with
+`--jobs 3` the same table took 53 s on a six-core machine (and came
+out the same to the last bit). The RAW file ngspice writes is about
+2 GB and is put in a temporary folder next to the table, which is
+deleted once the table is built. `--keep-raw` keeps the RAW file next
+to the table instead, and a table can then be built from it again
+without running ngspice:
 
 ```bash
 moslut characterise --from-raw data/gf180mcu_nfet_03v3_typical.raw \
