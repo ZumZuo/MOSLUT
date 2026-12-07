@@ -630,8 +630,9 @@ def _library_sections(path):
 def check_library(profile, device, pdk_root, result):
     """
     Check that the library files exist and define a section for each of
-    the device's corners, which we can do without ngspice. Returns
-    False when a file is missing, as ngspice would only fail on it.
+    the device's corners, which we can do without ngspice. It returns
+    False when a file or a section is missing, as ngspice would then
+    only fail.
     """
 
     setup = profile.simulator("ngspice")
