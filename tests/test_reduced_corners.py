@@ -155,3 +155,169 @@ def test_print_worst_case_shows_the_missing_corners_and_warnings(tmp_path):
     assert "nothing" in text and "not reported at any corner" in text
     assert "Warnings" in text
     assert summary["warnings"][0] in text
+
+
+# ----------------------------------------------------------------------
+# Finding the tables by what they contain
+# ----------------------------------------------------------------------
+
+def _pair(directory, name, *, corner="typical", **meta):
+    """An nfet and pfet pair, named by `name` with {device} in it."""
+
+    directory.mkdir(parents=True, exist_ok=True)
+
+    for device in ("nfet", "pfet"):
+        write_reduced_lut(
+            directory / name.format(device=device),
+            keep=MINIMAL_ARRAYS,
+            device_type=device,
+            corner=corner,
+            meta=meta,
+        )
+
+
+def test_tables_are_grouped_by_what_they_record_not_their_names(tmp_path):
+    from moslut.corners import discover
+
+    _pair(tmp_path, "a_{device}.npz", corner="ss")
+    _pair(tmp_path, "whatever_{device}_x.npz", corner="ff")
+
+    found = discover(tmp_path)
+
+    assert found.technologies == ["synthetic"]
+
+    technology, pairs = found.choose()
+
+    assert technology == "synthetic"
+    assert sorted(pairs) == ["ff", "ss"]
+    assert pairs["ss"]["nfet"]["path"].name == "a_nfet.npz"
+    assert pairs["ss"]["pfet"]["path"].name == "a_pfet.npz"
+    assert found.notes == []
+
+    corner_set = CornerSet.from_tables(pairs, VDD=3.3)
+
+    assert sorted(corner_set) == ["ff", "ss"]
+    assert corner_set["ss"].nmos.device_type == "nfet"
+
+
+def test_an_unspecified_corner_is_taken_from_the_file_name(tmp_path):
+    from moslut.corners import discover
+
+    # The first-generation names, and the names profile.table_name()
+    # gives, with tables that don't say their corner.
+    _pair(tmp_path, "gf180_{device}_3v3_typical.npz", corner="unspecified")
+    _pair(
+        tmp_path, "gf180mcu_{device}_03v3_ss.npz",
+        corner="unspecified", technology="gf180mcu",
+    )
+
+    found = discover(tmp_path)
+
+    assert found.tables["synthetic"].keys() == {"typical"}
+    assert found.tables["gf180mcu"].keys() == {"ss"}
+
+
+def test_several_technologies_must_be_chosen_between(tmp_path):
+    from moslut.corners import discover
+
+    _pair(tmp_path, "one_{device}_tt.npz", technology="sky130")
+    _pair(tmp_path, "two_{device}_tt.npz", technology="gf180mcu")
+
+    found = discover(tmp_path)
+
+    assert found.technologies == ["gf180mcu", "sky130"]
+
+    with pytest.raises(ValueError, match="gf180mcu, sky130.*--technology"):
+        found.choose()
+
+    technology, pairs = found.choose("sky130")
+
+    assert technology == "sky130"
+    assert pairs["typical"]["nfet"]["path"].name == "one_nfet_tt.npz"
+
+    with pytest.raises(ValueError, match="No tables of technology 'ihp'"):
+        found.choose("ihp")
+
+
+def test_the_newer_of_two_same_tables_is_kept_and_the_other_noted(tmp_path):
+    from moslut.corners import discover
+
+    _pair(tmp_path, "old_{device}.npz", created="2026-01-01T00:00:00")
+    _pair(tmp_path, "new_{device}.npz", created="2026-06-01T00:00:00")
+
+    found = discover(tmp_path)
+    _, pairs = found.choose()
+
+    assert pairs["typical"]["nfet"]["path"].name == "new_nfet.npz"
+    assert {path.name for path, _ in found.set_aside} == {
+        "old_nfet.npz", "old_pfet.npz",
+    }
+    assert any(
+        "old_nfet.npz was set aside" in note and "new_nfet.npz" in note
+        for note in found.notes
+    )
+
+
+def test_a_newer_schema_wins_over_a_later_date(tmp_path):
+    from moslut.corners import discover
+
+    _pair(tmp_path, "two_{device}.npz", created="2026-01-01T00:00:00")
+
+    for device in ("nfet", "pfet"):
+        # A first-generation table, which has no schema member, made
+        # after the schema-2 one.
+        write_lut(
+            tmp_path / f"one_{device}.npz",
+            device_type=device,
+            model=f"synthetic_{device}",
+        )
+
+    found = discover(tmp_path)
+    _, pairs = found.choose()
+
+    assert pairs["typical"]["nfet"]["path"].name == "two_nfet.npz"
+    assert pairs["typical"]["nfet"]["schema"] == 2
+
+
+def test_files_that_are_not_tables_are_noted_and_skipped(tmp_path):
+    from moslut.corners import discover
+
+    _pair(tmp_path, "good_{device}.npz")
+    (tmp_path / "broken.npz").write_bytes(b"not a zip archive")
+    _pair(tmp_path / "unused", "x_{device}.npz")
+
+    write_reduced_lut(
+        tmp_path / "lonely_nfet_ff.npz", keep=MINIMAL_ARRAYS, corner="ff",
+    )
+
+    found = discover(tmp_path)
+    _, pairs = found.choose()
+
+    assert list(pairs) == ["typical"]
+    assert [path.name for path, _ in found.skipped] == ["broken.npz"]
+    assert found.unpaired == [("synthetic", "ff", "nfet")]
+
+    notes = " ".join(found.notes)
+
+    assert "broken.npz is not a moslut table" in notes
+    assert "It was skipped." in notes
+    assert "only the nfet table" in notes
+
+
+def test_an_empty_folder_says_so(tmp_path):
+    from moslut.corners import discover
+
+    with pytest.raises(ValueError, match="No nfet and pfet tables found"):
+        discover(tmp_path).choose()
+
+
+def test_the_named_pattern_still_loads(tmp_path):
+    from moslut.corners import DEFAULT_PATTERN, GF180_CORNERS
+
+    _pair(tmp_path, "gf180_{device}_3v3_typical.npz")
+
+    assert "typical" in GF180_CORNERS
+
+    corner_set = CornerSet.load(tmp_path, VDD=3.3, pattern=DEFAULT_PATTERN)
+
+    assert list(corner_set) == ["typical"]

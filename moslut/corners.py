@@ -17,15 +17,24 @@ is a different mechanism from the random device-to-device mismatch in
 moslut.design, and the two must be combined rather than confused.
 """
 
+import re
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
 
+from . import database
 from .design import DesignKit
 from .lut import MOSLUT, MissingQuantity
 
 
-__all__ = ["CornerSet", "worst_case", "print_worst_case"]
+__all__ = [
+    "CornerSet",
+    "Discovery",
+    "discover",
+    "worst_case",
+    "print_worst_case",
+]
 
 
 DEFAULT_PATTERN = "gf180_{device}_3v3_{corner}.npz"
@@ -35,6 +44,186 @@ DEFAULT_PATTERN = "gf180_{device}_3v3_{corner}.npz"
 GF180_CORNERS = ("typical", "ff", "ss", "fs", "sf")
 
 _CORNER_ALIASES = {"tt": "typical", "nom": "typical", "typ": "typical"}
+
+# The first-generation tables don't record their corner, so we take it
+# from their name, which is either the old pattern of DEFAULT_PATTERN or
+# the one profile.table_name() gives, "<profile>_<device>_<corner>.npz".
+_OLD_NAME = re.compile(r"^gf180_(nfet|pfet)_3v3_(?P<corner>.+)$")
+_PROFILE_NAME = re.compile(r"^[^_]+_.+_(?P<corner>[^_]+)$")
+
+UNSPECIFIED = "unspecified"
+
+
+def _corner_from_name(path):
+    for pattern in (_OLD_NAME, _PROFILE_NAME):
+        match = pattern.match(Path(path).stem)
+
+        if match:
+            return match.group("corner")
+
+    return UNSPECIFIED
+
+
+@dataclass
+class Discovery:
+    """
+    What discover() found in a folder.
+
+    tables      {technology: {corner: {"nfet": info, "pfet": info}}},
+                where info is what database.describe() gives, and only
+                corners that have both devices are listed
+    set_aside   [(path, the path kept instead)] for tables that another
+                one of the same technology, device and corner replaced
+    unpaired    [(technology, corner, device found)] for a corner that
+                has only one of the two devices
+    skipped     [(path, reason)] for the files that are not tables
+    """
+
+    directory: Path
+    tables: dict = field(default_factory=dict)
+    set_aside: list = field(default_factory=list)
+    unpaired: list = field(default_factory=list)
+    skipped: list = field(default_factory=list)
+
+    @property
+    def technologies(self):
+        return sorted(self.tables)
+
+    def choose(self, technology=None):
+        """
+        The technology to use and its {corner: {"nfet": info, ...}}.
+
+        With one technology in the folder we take it, and with several
+        we need to be told which, so we raise ValueError listing them.
+        """
+
+        if not self.tables:
+            raise ValueError(
+                f"No nfet and pfet tables found in {self.directory}."
+            )
+
+        if technology is None:
+            if len(self.tables) > 1:
+                raise ValueError(
+                    f"{self.directory} holds tables of "
+                    f"{len(self.tables)} technologies "
+                    f"({', '.join(self.technologies)}). Choose one with "
+                    f"--technology."
+                )
+
+            technology = self.technologies[0]
+
+        if technology not in self.tables:
+            raise ValueError(
+                f"No tables of technology '{technology}' in "
+                f"{self.directory}. It holds "
+                f"{', '.join(self.technologies)}."
+            )
+
+        return technology, self.tables[technology]
+
+    @property
+    def notes(self):
+        """What was left out and why, one sentence each."""
+
+        notes = []
+
+        for path, kept in self.set_aside:
+            notes.append(
+                f"{Path(path).name} was set aside, as {Path(kept).name} "
+                f"is the same table and newer."
+            )
+
+        for technology, corner, device in self.unpaired:
+            notes.append(
+                f"The {technology} {corner} corner has only the {device} "
+                f"table, so it is left out."
+            )
+
+        for _, reason in self.skipped:
+            notes.append(f"{reason} It was skipped.")
+
+        return notes
+
+
+def _newness(info):
+    # A newer schema wins, then the later "created", which is an ISO
+    # time so it sorts as text, and a table that has none comes last.
+    return (info["schema"], info["provenance"].get("created", ""))
+
+
+def discover(directory):
+    """
+    Find the tables in a folder by what they contain.
+
+    We read every *.npz with database.describe(), which reads only the
+    small members and so takes milliseconds per file, and group the
+    tables by technology, corner and device. The corner is the one the
+    table records, and for a table that doesn't record one (the
+    first-generation tables say "unspecified") it is taken from the
+    file name. A file that is not a table, or is damaged, is listed in
+    `skipped` rather than stopping the search.
+    """
+
+    directory = Path(directory)
+    found = Discovery(directory)
+
+    candidates = {}
+
+    for path in sorted(directory.glob("*.npz")):
+        try:
+            info = database.describe(path)
+
+        except (ValueError, OSError) as error:
+            found.skipped.append((path, str(error)))
+            continue
+
+        if info["defects"]:
+            found.skipped.append(
+                (
+                    path,
+                    f"{path.name} cannot be loaded: "
+                    + " ".join(info["defects"]),
+                )
+            )
+            continue
+
+        corner = info["corner"]
+
+        if corner in (None, "", UNSPECIFIED):
+            corner = _corner_from_name(path)
+
+        info["corner"] = corner
+
+        key = (
+            info["technology"] or UNSPECIFIED,
+            corner,
+            info["device_type"],
+        )
+
+        candidates.setdefault(key, []).append(info)
+
+    chosen = {}
+
+    for key, infos in candidates.items():
+        infos = sorted(infos, key=_newness, reverse=True)
+        chosen[key] = infos[0]
+
+        for other in infos[1:]:
+            found.set_aside.append((other["path"], infos[0]["path"]))
+
+    for (technology, corner, device), info in sorted(chosen.items()):
+        other = "pfet" if device == "nfet" else "nfet"
+
+        if (technology, corner, other) not in chosen:
+            found.unpaired.append((technology, corner, device))
+            continue
+
+        found.tables.setdefault(technology, {}).setdefault(corner, {})[
+            device
+        ] = info
+
+    return found
 
 
 class CornerSet:
@@ -139,6 +328,33 @@ class CornerSet:
 
         self = cls(kits, nominal=nominal)
         self.missing = missing
+
+        return self
+
+    @classmethod
+    def from_tables(cls, pairs, *, VDD, nominal=None, **kit_options):
+        """
+        Build a CornerSet from {corner: {"nfet": path, "pfet": path}},
+        as Discovery.choose() gives (an info from describe() is taken
+        for its "path").
+        """
+
+        def path_of(entry):
+            return entry["path"] if isinstance(entry, dict) else entry
+
+        kits = {
+            corner: DesignKit(
+                nmos=MOSLUT.load(path_of(devices["nfet"])),
+                pmos=MOSLUT.load(path_of(devices["pfet"])),
+                VDD=VDD,
+                corner=corner,
+                **kit_options,
+            )
+            for corner, devices in pairs.items()
+        }
+
+        self = cls(kits, nominal=nominal)
+        self.missing = {}
 
         return self
 
