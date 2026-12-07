@@ -129,49 +129,65 @@ own.
 
 ## Characterisation
 
-The databases are not in the repository — one is about 550 MB — and
+The databases are not in the repository, as one is about 550 MB, and
 are built on your own machine from the PDK. That needs ngspice 42 or
-later and an installed GF180MCU: the `gf180mcuD` tree that Open_PDKs or
-ciel installs. [environment/](environment/README.md) describes both
-installations.
+later and an installed GF180MCU, which is the `gf180mcuD` tree that
+Open_PDKs or ciel installs, and [environment/](environment/README.md)
+describes both installations. Then one command builds the tables:
 
 ```bash
-export PDK_ROOT=/path/to/PDKs      # the directory that holds gf180mcuD/
+export PDK_ROOT=/path/to/PDKs      # the folder that holds gf180mcuD/
 
-scripts/run_corners.sh nfet typical
-scripts/run_corners.sh pfet typical
+moslut characterise gf180mcu --corner typical --out data
 ```
 
-Each command fills in a deck template from [decks/](decks/), runs it in
-ngspice, and converts the result to
-`data/gf180_<device>_3v3_typical.npz`. One corner of one device takes
-about four minutes and needs 2 GB for its RAW file, which is deleted
-once it has been converted.
+Here `gf180mcu` is the PDK profile that ships with moslut
+([moslut/pdks/gf180mcu.toml](moslut/pdks/gf180mcu.toml)), which says
+where the model files are, how the device is instantiated and which
+grid to sweep. moslut writes an ngspice deck from it for each device,
+runs ngspice, and builds and checks the table, which goes to
+`data/gf180mcu_<device>_typical.npz` (the profile, the device and the
+corner). `--device nfet_03v3` builds one device only, and `--pdk-root`
+can be given instead of setting PDK_ROOT.
 
-Without a corner name the script builds all five — `typical`, `ff`,
-`ss`, `fs`, `sf` — which the Corners panel and `moslut.corners` then
-use. Each corner of both devices occupies about 1.5 GB of memory once
-loaded, so build the ones you will use.
-
-The deck sweeps a single 2.8 µm device: a two-dimensional DC sweep in
-V<sub>GS</sub> and V<sub>DS</sub>, nested inside loops over body bias
-and a geometric ladder of channel lengths, with one binary RAW plot
-appended per combination. The reasoning behind each saved quantity is
-in [DESIGN.md §1](DESIGN.md#1-characterisation).
-
-A RAW file from the same test bench netlisted elsewhere — from an
-Xschem schematic, say — is converted on its own:
+One corner of one device takes about two and a half minutes, of which
+ngspice takes all but about twenty seconds, and the ngspice process
+needs about 2 GB of memory. The RAW file it writes is about 2 GB as
+well and is put in a temporary folder next to the table, which is
+deleted once the table is built. With `--jobs N` the lengths are shared
+between N ngspice processes that run at the same time, which is
+faster on a machine with N free cores. `--keep-raw` keeps the RAW file
+next to the table, and a table can then be built from it again without
+running ngspice:
 
 ```bash
-python scripts/characterise_nfet.py --float32 --raw path/to/nfet.raw
-python scripts/characterise_pfet.py --float32 --raw path/to/pfet.raw
+moslut characterise --from-raw data/gf180mcu_nfet_03v3_typical.raw \
+    --profile gf180mcu --device nfet_03v3 --corner typical \
+    --float32 --out data/gf180mcu_nfet_03v3_typical.npz
 ```
 
-A 2 GB binary sweep becomes a 550 MB database in about thirty seconds.
-The converter cannot read the length ladder out of a RAW file, so a
-sweep on a different grid needs the matching `--l-min`, `--l-max`,
-`--l-multiplier`, `--vsb` and `--width`; it refuses a file whose plot
-count or body biases disagree with them.
+Without `--corner` the command builds all five corners (`typical`,
+`ff`, `ss`, `fs` and `sf`), and `--corner` can be given more than once.
+Each corner of both devices occupies about 1.5 GB of memory once
+loaded, so it is best to build only the ones you will use. The
+interface and `moslut.corners` still look for the names the old
+scripts gave the tables, which are `gf180_<nfet|pfet>_3v3_<corner>.npz`,
+so for now a table built this way has to be renamed to be found there.
+
+The deck sweeps a single 2.8 µm device, with a two-dimensional DC
+sweep in V<sub>GS</sub> and V<sub>DS</sub> nested inside loops over
+the body bias and a geometric ladder of 74 channel lengths, and one
+binary RAW plot is appended for each body bias and length, with both
+written in its title. ngspice carries on without an error when a step
+of such a loop fails, so the deck checks after each step that the
+device was simulated at the length it asked for, and moslut stops with
+an error naming the problem when this or anything else went wrong. The
+reasoning behind each saved quantity is in
+[DESIGN.md §1](DESIGN.md#1-characterisation).
+
+A profile can also be any TOML file you write for another PDK, which is
+passed by its path in place of `gf180mcu`, and the profile that ships
+is an example of one.
 
 ---
 

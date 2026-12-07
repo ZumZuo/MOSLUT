@@ -1,33 +1,45 @@
 """
-Turn ngspice RAW sweeps into a canonical LUT .npz.
+This module characterises a device with ngspice and turns the result
+into a table, which is what `moslut characterise` runs.
 
-One parameterised builder serves both device types. The NFET and PFET
-characterisation decks are mirror images of each other -- the PFET
-sweeps VSG/VSD/VBS with the source at the top rail -- so the only
-difference in processing is the sign applied to the gate and drain node
-voltages when recovering the sweep axes, and the sign expected on the
-body node. Everything downstream is identical, which is why both
-databases end up storing positive magnitudes.
+characterise() takes a PDK profile (see moslut/pdk.py), a device and a
+corner. It writes the deck of moslut.ngspice_deck, runs ngspice on it,
+builds the table with build_lut() and checks it with database.check(),
+so a table comes from one command with nothing edited by hand. We look
+for the ways ngspice fails without saying so, which were measured with
+ngspice 46 on GF180MCU and SKY130, and turn each into an error:
 
-The deck is expected to sweep VSB in the outer loop and L in the inner
-loop, appending one DC plot per combination:
+  - a length outside every bin of the model doesn't stop the loop, and
+    ngspice writes the previous plot again under the new title, which
+    the deck's guard catches by quitting with exit status 3,
+  - a vector the device doesn't have is written as a column of zeros
+    flagged with dims=, which the builder doesn't take as data,
+  - a write that failed, a skipped alterparam or a circuit that didn't
+    parse inside the loop leave the exit status at 0, so we look for
+    what ngspice prints in those cases in its output,
+  - and a RAW file that is missing or empty is an error too.
 
-    plot 0 -> VSB[0], L[0]
-    plot 1 -> VSB[0], L[1]
-    ...
+build_lut() reads the RAW file, binary or ASCII, one plot at a time, so
+peak memory is set by the output arrays rather than by the file (a
+750 MB binary sweep imports in well under a second). A deck written
+by moslut puts the length and the body bias of each plot in its
+title, and we place every plot by its title. A RAW file from an older
+deck without these titles is read as the old GF180MCU decks wrote it,
+with the body bias in the outer loop and the length in the inner one,
+on a grid given by the options, and `moslut characterise --from-raw`
+does this from the command line.
 
-The RAW file is streamed one plot at a time, so peak memory is set by
-the output arrays rather than by the file: a 750 MB binary sweep imports
-in well under a second. Binary RAW ('set filetype=binary' in the deck)
-is roughly half the size of ASCII and parses far faster; both are
-accepted.
+The NFET and PFET decks are mirror images of each other, as the PFET
+sweeps VSG, VSD and VBS with the source at ground, so the only
+difference in the processing is the sign applied to the gate and drain
+node voltages to recover the sweep axes, and both tables end up storing
+positive magnitudes.
 
 We write the table through database.write(), which is the one writer
-in the package, so a table built here follows the format described in
-moslut/database.py like any other. In addition to what the sweep gives,
-we record the simulator from the Command line of the RAW header and the
-name and title of the RAW file as the table's source, when the file
-gives them.
+in the package. In addition to what the sweep gives, we record the
+simulator from the Command line of the RAW header, and either the name
+and title of the RAW file or, for a table built from a profile, the
+profile, as the table's source.
 """
 
 import argparse
