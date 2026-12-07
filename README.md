@@ -533,7 +533,13 @@ under the names `moslut characterise gf180mcu --out data` gives them,
 ## Accuracy and scope
 
 Every block result carries a list of the approximations that applied to
-it, and the main ones are described below.
+it, and the main ones are described below. We have also compared the
+GF180MCU tables with ngspice itself ([docs/validation.md](docs/validation.md)),
+where a device at the width it was characterised at agrees to within
+1.2 %, a device sized to another width has a median error of about 2 %
+with a few points reaching 15 to 17 %, which comes from scaling the
+characterised device by its width, and the 5T OTA of the example above
+is within 4 % of its simulation.
 
 ### Capacitance
 
@@ -626,6 +632,12 @@ table, the one-command path and the conventions the reader checks.
 
 [docs/importing.md](docs/importing.md) describes the CSV importer,
 `moslut import csv`.
+
+[docs/validation.md](docs/validation.md) compares the tables with
+ngspice, for single devices sized from the GF180MCU tables and for the
+5T OTA of the example above, with the method, the errors we found and
+where they come from, and `examples/validate_against_spice.py`
+repeats it.
 
 [docs/table-format.md](docs/table-format.md) describes the table
 format for anyone who brings their own data, which covers the members a

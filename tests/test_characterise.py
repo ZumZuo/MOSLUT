@@ -1128,3 +1128,28 @@ def test_source_leaves_out_every_directory_of_a_path(tmp_path, title, kept):
     source = characterise._raw_provenance(raw, title)["source"]
 
     assert source == f"nfet_sweep.raw (title: {kept})"
+
+
+def test_from_raw_help_is_reached_before_its_missing_file(capsys):
+    from moslut.characterise import main as characterise_main
+
+    with pytest.raises(SystemExit) as caught:
+        characterise_main(["--from-raw", "--help"])
+
+    assert caught.value.code == 0
+    assert "--from-raw RAW" in capsys.readouterr().out
+
+
+def test_from_raw_names_a_raw_file_that_is_not_there(tmp_path, capsys):
+    from moslut.characterise import main as characterise_main
+
+    missing = tmp_path / "nope.raw"
+
+    with pytest.raises(SystemExit) as caught:
+        characterise_main(
+            ["--from-raw", str(missing), "--out", str(tmp_path / "t.npz"),
+             "nfet"]
+        )
+
+    assert caught.value.code == 2
+    assert f"no RAW file at {missing}" in capsys.readouterr().err

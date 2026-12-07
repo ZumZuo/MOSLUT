@@ -1084,7 +1084,10 @@ invariant is a useful check on any corner run.
 
 The databases are not tracked in version control, and the test suite
 does not need them, as everything but the tests marked `slow` runs on
-a synthetic device, and those are skipped when `data/` is absent.
+a synthetic device, and those are skipped when `data/` is absent. The
+tables themselves are compared with ngspice in
+[docs/validation.md](docs/validation.md), for single devices sized from
+them and for a 5T OTA, with the method and the errors we found.
 
 ### 15.1 Synthetic device
 

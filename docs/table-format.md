@@ -462,7 +462,7 @@ with a warning.
 `simulator`, `source` and `notes` say where the numbers came from, which
 matters as soon as a table is shared. `write()` fills in `created` with
 the date (in UTC) and `generator` with the moslut version, such as
-"moslut 0.1.0", unless they are given. `moslut characterise` records
+"moslut 0.2.0", unless they are given. `moslut characterise` records
 the `Command:` line of the RAW file's header as `simulator`, which
 ngspice fills with its name, version and build date, and as `source`
 the profile it wrote the deck from, such as "ngspice deck written by
@@ -608,7 +608,7 @@ my_nfet.npz
   VDD = 1.8 V, T = 27 C
   source: the EKV formula, as an example
   created: 2026-12-07
-  generator: moslut 0.1.0
+  generator: moslut 0.2.0
 
 Grid: 3 x 3 x 18 x 181 = 29,322 points
   L      3   500 nm to 2 um

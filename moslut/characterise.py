@@ -1381,7 +1381,16 @@ def _from_raw_main(argv, prog):
         action="store_true",
     )
 
+    # "--from-raw --help" would otherwise stop at --from-raw, which wants
+    # a file before the help is reached, so we take the help first.
+    argv = sorted(argv, key=lambda arg: arg not in ("-h", "--help"))
+
     args = parser.parse_args(argv)
+
+    missing = [raw for raw in args.raw if not Path(raw).is_file()]
+
+    if missing:
+        parser.error(f"no RAW file at {', '.join(missing)}")
 
     options = dict(
         raw_file=args.raw,
@@ -1481,7 +1490,7 @@ def main(argv=None, *, prog=None):
             "run the simulator, and build and check a table for each "
             "device and corner. To build a table from a RAW file that "
             "has already been simulated, use --from-raw RAW (see "
-            "--from-raw --help)."
+            "\"--from-raw --help\" for its options)."
         ),
     )
 

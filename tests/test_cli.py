@@ -578,8 +578,10 @@ def test_without_a_command_it_lists_the_commands(capsys):
 
     assert out.startswith("usage: moslut ")
 
+    # Python 3.11's argparse puts a long name on a line of its own, so
+    # we look for each name at the start of a line, followed by space.
     for command in ("info", "check", "ui", "characterise"):
-        assert f"\n    {command} " in out
+        assert re.search(rf"^    {command}\s", out, re.MULTILINE), command
 
 
 def test_unknown_command_is_refused(capsys):
