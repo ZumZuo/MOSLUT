@@ -7,6 +7,8 @@ grid is small so that every test writes its file in milliseconds.
 
 from __future__ import annotations
 
+import sys
+
 import numpy as np
 import pytest
 
@@ -14,6 +16,7 @@ from conftest import W_CHAR, reduced_arrays
 
 from moslut import MOSLUT, database
 from moslut.cli import main
+from moslut import csv_import
 from moslut.csv_import import (
     import_csv,
     parse_number,
@@ -174,6 +177,52 @@ def test_nan_and_infinity_are_read_as_they_are():
     assert parse_number("-inf") == -np.inf
 
 
+@pytest.mark.parametrize(
+    "header, name, unit",
+    [
+        ("gm", "gm", None),
+        ("M0:gm", "gm", None),
+        ("/I0/M1:gm", "gm", None),
+        ("XM1.M0:gm", "gm", None),
+        ("gm (S)", "gm", "S"),
+        ("id [A]", "id", "A"),
+        ("M0:cgg (fF)", "cgg", "fF"),
+        ("L(um)", "L", "um"),
+        ("@m.xm1.m0[gm]", "gm", None),
+        ("@m0[gmbs]", "gmbs", None),
+        ("Id(M1)", "Id", None),
+        ('OP("/I0/M0" "gm")', "gm", None),
+        ("v(g)", "v", None),
+    ],
+)
+def test_headers_are_stripped_of_instances_and_units(header, name, unit):
+    assert csv_import._split_header(header) == (name, unit)
+
+
+@pytest.mark.parametrize(
+    "unit, scale, base",
+    [
+        ("um", 1e-6, "m"),
+        ("m", 1.0, "m"),
+        ("uA", 1e-6, "A"),
+        ("mA", 1e-3, "A"),
+        ("fF", 1e-15, "F"),
+        ("aF", 1e-18, "F"),
+        ("mS", 1e-3, "S"),
+        ("uA/V", 1e-6, "S"),
+        ("mV", 1e-3, "V"),
+        ("A^2/Hz", 1.0, "A^2/Hz"),
+    ],
+)
+def test_units_in_headers(unit, scale, base):
+    assert csv_import._parse_unit(unit) == (pytest.approx(scale), base)
+
+
+@pytest.mark.parametrize("text", ["M1", "g", "MS", "xyz", ""])
+def test_what_is_not_a_unit(text):
+    assert csv_import._parse_unit(text) is None
+
+
 # ----------------------------------------------------------------------
 # The shapes that tools export
 # ----------------------------------------------------------------------
@@ -277,7 +326,11 @@ def test_ngspice_wrdata_with_whitespace_and_comments(tmp_path):
 def test_semicolons_with_engineering_suffixes(tmp_path):
     names = ["ID", "GM", "GDS", "CGS_TOT"]
 
-    header = ["XM1.M0:l", "XM1.M0:vsb", "vds", "vgs", "id", "gm", "gds", "cgs_tot"]
+    header = [
+        "XM1.M0:l", "XM1.M0:vsb", "vds", "vgs", "id", "gm", "gds", "cgs_tot",
+    ]
+
+    units = {"ID": "A", "GM": "S", "GDS": "S", "CGS_TOT": "F"}
 
     def suffixed(name, value):
         if value == 0:
@@ -288,7 +341,7 @@ def test_semicolons_with_engineering_suffixes(tmp_path):
             ("p", 1e-12), ("f", 1e-15),
         ):
             if abs(value) >= scale:
-                unit = {"ID": "A", "GM": "S", "GDS": "S", "CGS_TOT": "F"}.get(name, "")
+                unit = units.get(name, "")
 
                 # The current is given with µ for micro, as some
                 # tools write it.
@@ -485,7 +538,9 @@ def test_without_a_vsb_column_the_table_is_at_zero_body_bias(tmp_path):
     assert ("VSB", None, "0 V, as the file has no VSB column") in (
         result.grid.columns
     )
-    assert any("VSB has the single value" in note for note in result.report.notes)
+    assert any(
+        "VSB has the single value" in note for note in result.report.notes
+    )
 
 
 def test_a_single_length_can_be_given_in_meta(tmp_path):
@@ -660,7 +715,9 @@ def test_a_missing_point_is_refused(tmp_path):
     del rows[17]
 
     with pytest.raises(ValueError) as error:
-        import_csv(_basic(tmp_path, rows), meta=NFET, output=tmp_path / "x.npz")
+        import_csv(
+            _basic(tmp_path, rows), meta=NFET, output=tmp_path / "x.npz",
+        )
 
     assert str(error.value) == (
         "The rows don't make a full grid of 2 x 2 x 3 x 10 = 120 points on "
@@ -676,7 +733,9 @@ def test_a_duplicate_point_is_refused(tmp_path):
     del rows[90]
 
     with pytest.raises(ValueError) as error:
-        import_csv(_basic(tmp_path, rows), meta=NFET, output=tmp_path / "x.npz")
+        import_csv(
+            _basic(tmp_path, rows), meta=NFET, output=tmp_path / "x.npz",
+        )
 
     assert str(error.value) == (
         "The rows don't make a full grid of 2 x 2 x 3 x 10 = 120 points on "
@@ -788,7 +847,9 @@ def test_a_table_needs_id_gm_and_gds(tmp_path, dropped):
     "dropped, message",
     [
         ("VGS", "No column was found for VGS. Map the column that holds "
-                "it, as in VGS = \"v(g)\"."),
+                "it, as in VGS = \"v(g)\". A file with one column per sweep "
+                "value has to be turned into one row per point first, as in "
+                "docs/importing.md."),
         ("VDS", "No column was found for VDS. Map the column that holds "
                 "it, or give a single value in meta (such as VDS=1.2)."),
         ("L", "No column was found for L. Map the column that holds it, "
@@ -812,7 +873,9 @@ def test_a_length_in_micrometres_without_a_unit_is_refused(tmp_path):
     })
 
     with pytest.raises(ValueError) as error:
-        import_csv(_basic(tmp_path, rows), meta=NFET, output=tmp_path / "x.npz")
+        import_csv(
+            _basic(tmp_path, rows), meta=NFET, output=tmp_path / "x.npz",
+        )
 
     assert str(error.value) == (
         "The L axis (from 'L') runs from 0.3 to 1, which is not a channel "
@@ -837,9 +900,61 @@ def test_a_unit_of_the_wrong_kind_is_refused(tmp_path):
     )
 
 
+def test_a_per_length_column_that_varies_is_refused(tmp_path):
+    header = [*BASIC, "L_EFF"]
+
+    rows = _rows(["ID", "GM", "GDS"], transform=lambda row: {
+        **row, "L_EFF": row["L"] - 1e-8 * row["VDS"],
+    })
+
+    with pytest.raises(ValueError) as error:
+        import_csv(
+            _basic(tmp_path, rows, header=header, columns=header),
+            meta=NFET,
+            output=tmp_path / "x.npz",
+        )
+
+    assert str(error.value) == (
+        "L_EFF takes one value per length, but at L = 300 nm the file "
+        "gives it from 2.82e-07 to 2.98e-07."
+    )
+
+
+def test_a_sign_in_the_map_needs_a_column(tmp_path):
+    with pytest.raises(ValueError) as error:
+        import_csv(
+            _basic(tmp_path),
+            columns={"vth": {"sign": -1}},
+            meta=NFET,
+            output=tmp_path / "x.npz",
+        )
+
+    assert str(error.value) == (
+        "The map gives a unit, scale or sign for VTH, but no column was "
+        "found for it. Give its column in the map."
+    )
+
+
+def test_a_map_file_on_an_old_python_says_what_to_install(
+    tmp_path, monkeypatch,
+):
+    path = tmp_path / "map.toml"
+    path.write_text("[columns]\n")
+
+    # Setting a module to None in sys.modules makes importing it fail,
+    # which is what Python 3.10 without tomli does.
+    monkeypatch.setitem(sys.modules, "tomllib", None)
+    monkeypatch.setitem(sys.modules, "tomli", None)
+
+    with pytest.raises(ImportError, match="pip install tomli"):
+        read_map(path)
+
+
 def test_the_device_type_is_required(tmp_path):
     with pytest.raises(ValueError, match="meta must give 'device_type'"):
-        import_csv(_basic(tmp_path), meta={"W": W_CHAR}, output=tmp_path / "x.npz")
+        import_csv(
+            _basic(tmp_path), meta={"W": W_CHAR}, output=tmp_path / "x.npz",
+        )
 
 
 # ----------------------------------------------------------------------
@@ -897,7 +1012,9 @@ def test_moslut_import_csv_with_a_map_file(tmp_path, capsys):
     assert "  GM       'gm_mS', in mS\n" in printed
     assert "  GMB      'M0:gmbs'\n" in printed
     assert "Ignored\n  'M0:region' (not a moslut name)\n" in printed
-    assert f"Wrote {output}, a grid of 2 x 2 x 3 x 10 = 120 points\n" in printed
+    assert (
+        f"Wrote {output}, a grid of 2 x 2 x 3 x 10 = 120 points\n" in printed
+    )
     assert "What it offers" in printed
     assert "Nothing looks wrong." in printed
 

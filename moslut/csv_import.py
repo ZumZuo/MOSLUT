@@ -491,7 +491,9 @@ def _normalise_map(columns):
             )
 
         if "unit" in value:
-            entry["scale"] = _scale_for(name, value["unit"], f"{name} in the map")
+            entry["scale"] = _scale_for(
+                name, value["unit"], f"{name} in the map",
+            )
             entry["how"] = f"in {value['unit']}"
 
         elif "scale" in value:
@@ -617,7 +619,9 @@ def _split(line, delimiter):
     if delimiter is None:
         return line.split()
 
-    return [cell.strip() for cell in next(csv.reader([line], delimiter=delimiter))]
+    cells = next(csv.reader([line], delimiter=delimiter))
+
+    return [cell.strip() for cell in cells]
 
 
 def _split_whitespace_header(line):
@@ -655,7 +659,7 @@ def _detect(header, first):
     return None
 
 
-def _numbers(cells, lines, header, decimal_comma):
+def _numbers(cells, lines, header, *, decimal_comma):
     """Turn one column of cells into floats, naming a cell that isn't one."""
 
     try:
@@ -708,9 +712,14 @@ def _cluster(values, tolerance):
 
 def _point(axes, index):
     return ", ".join(
-        f"{name} = {database._engineering(axes[name][i], 'm' if name == 'L' else 'V')}"
+        f"{name} = "
+        f"{database._engineering(axes[name][i], database.AXIS_UNITS[name])}"
         for name, i in zip(database.AXES, index)
     )
+
+
+def _points(count):
+    return f"{count:,} point is" if count == 1 else f"{count:,} points are"
 
 
 def _check_bounds(name, axis, detail):
@@ -722,9 +731,9 @@ def _check_bounds(name, axis, detail):
         if axis[0] < low or axis[-1] > high:
             raise ValueError(
                 f"The L axis ({detail}) runs from {axis[0]:g} to "
-                f"{axis[-1]:g}, which is not a channel length in metres. If the "
-                "column is in micrometres, give it unit = \"um\" in the "
-                "map, or head it \"L (um)\"."
+                f"{axis[-1]:g}, which is not a channel length in metres. "
+                f"If the column is in micrometres, give it unit = \"um\" "
+                f"in the map, or head it \"L (um)\"."
             )
 
     elif np.max(np.abs(axis)) > database._VOLTAGE_BOUND:
@@ -848,7 +857,10 @@ def _match_columns(headers, spec, device_type):
             automatic.setdefault(name, []).append(index)
 
     for name, entry in spec.items():
-        if entry is not None and entry["column"] is None and name not in automatic:
+        if entry is None or entry["column"] is not None:
+            continue
+
+        if name not in automatic:
             raise ValueError(
                 f"The map gives a unit, scale or sign for {name}, but no "
                 f"column was found for it. Give its column in the map."
@@ -916,8 +928,10 @@ def _apply_signs(name, values, device_type, how, changes, remarks):
     finite = values[np.isfinite(values)]
 
     if name in _VOLTAGE_AXES:
-        all_negative = finite.size and np.all(finite <= 0) and np.any(finite < 0)
-        mixed = finite.size and np.any(finite < 0) and np.any(finite > 0)
+        all_negative = bool(
+            finite.size and np.all(finite <= 0) and np.any(finite < 0)
+        )
+        mixed = bool(finite.size and np.any(finite < 0) and np.any(finite > 0))
 
         if device_type == "pfet" and all_negative:
             stored = {"VGS": "V_SG", "VDS": "V_SD", "VSB": "V_BS"}[name]
@@ -1063,14 +1077,23 @@ def read_csv_grid(
     width = len(headers)
 
     rows = []
-    numbers = []
+    numbers = [number for number, _ in lines[1:]]
 
-    for number, line in lines[1:]:
-        cells = _split(line, delimiter)
+    if delimiter is None:
+        split = (line.split() for _, line in lines[1:])
+    else:
+        split = csv.reader(
+            (line for _, line in lines[1:]),
+            delimiter=delimiter,
+        )
+
+    for number, cells in zip(numbers, split):
+        if delimiter is not None:
+            cells = [cell.strip() for cell in cells]
 
         # A delimiter at the end of the line gives empty cells, which we
         # let go.
-        if len(cells) > width and not any(cell.strip() for cell in cells[width:]):
+        if len(cells) > width and not any(cells[width:]):
             cells = cells[:width]
 
         if len(cells) != width:
@@ -1080,7 +1103,6 @@ def read_csv_grid(
             )
 
         rows.append(cells)
-        numbers.append(number)
 
     matched, ignored = _match_columns(headers, spec, device_type)
 
@@ -1095,7 +1117,9 @@ def read_csv_grid(
     if "VGS" not in matched:
         raise ValueError(
             "No column was found for VGS. Map the column that holds it, "
-            "as in VGS = \"v(g)\"."
+            "as in VGS = \"v(g)\". A file with one column per sweep "
+            "value has to be turned into one row per point first, as in "
+            "docs/importing.md."
         )
 
     for name in ("L", "VDS"):
@@ -1128,7 +1152,12 @@ def read_csv_grid(
         index, how, scale, sign = matched[name]
         header = headers[index]
 
-        column = _numbers([row[index] for row in rows], numbers, header, delimiter != ",")
+        column = _numbers(
+            [row[index] for row in rows],
+            numbers,
+            header,
+            decimal_comma=delimiter != ",",
+        )
 
         column = column * scale
 
@@ -1137,7 +1166,9 @@ def read_csv_grid(
         elif sign is not None:
             column = column * sign
         else:
-            column = _apply_signs(name, column, device_type, how, changes, remarks)
+            column = _apply_signs(
+                name, column, device_type, how, changes, remarks,
+            )
 
         values[name] = column
         described.append((name, header, ", ".join(how)))
@@ -1191,10 +1222,11 @@ def read_csv_grid(
                 else "as the file has no VSB column"
             )
 
-            unit = "m" if name == "L" else "V"
+            value = database._engineering(single, database.AXIS_UNITS[name])
+
             described.insert(
                 list(database.AXES).index(name),
-                (name, None, f"{database._engineering(single, unit)}, {detail}"),
+                (name, None, f"{value}, {detail}"),
             )
 
         _check_bounds(name, axis, detail)
@@ -1218,18 +1250,20 @@ def read_csv_grid(
             example = np.unravel_index(absent[0], shape)
 
             parts.append(
-                f"{absent.size:,} {'point is' if absent.size == 1 else 'points are'} "
-                f"missing, such as {_point(axes, example)}"
+                f"{_points(absent.size)} missing, such as "
+                f"{_point(axes, example)}"
             )
 
         if repeated.size:
             example = np.unravel_index(repeated[0], shape)
             where = [numbers[i] for i in np.flatnonzero(flat == repeated[0])]
 
+            lines_given = ", ".join(str(n) for n in where[:-1])
+
             parts.append(
-                f"{repeated.size:,} {'point is' if repeated.size == 1 else 'points are'} "
-                f"given more than once, such as {_point(axes, example)} on "
-                f"lines {', '.join(str(n) for n in where[:-1])} and {where[-1]}"
+                f"{_points(repeated.size)} given more than once, such as "
+                f"{_point(axes, example)} on lines {lines_given} and "
+                f"{where[-1]}"
             )
 
         raise ValueError(
