@@ -167,7 +167,7 @@ def write_deck(profile, device, corner, pdk_root, raw_path, *, lengths=None):
     if not lengths:
         raise ValueError("The deck needs at least one length.")
 
-    path = setup.device.lower()
+    path = setup.device_path(device)
     pfet = device.type == "pfet"
 
     gate, drain, body = ("vsg", "vsd", "vbs") if pfet else ("vgs", "vds", "vsb")

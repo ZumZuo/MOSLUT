@@ -196,7 +196,7 @@ def _body(profile, device, setup, corner, pdk_root):
         .replace("{nf}", str(device.nf))
     )
 
-    path = setup.device
+    path = setup.device_path(device)
     saves = [f"{path}:{name}" for name in SAVED]
     save_lines = []
 
@@ -476,7 +476,7 @@ def write_deck(profile, device, corner=None, pdk_root=None):
             "device": device.name,
             "device_type": device.type,
             "corner": corner,
-            "device_path": setup.device,
+            "device_path": setup.device_path(device),
             "L": list(device.L),
             "VSB": list(device.VSB),
             "VDS": list(device.VDS),
@@ -869,7 +869,7 @@ def read(folder, profile, device, corner=None, out=None, *, dtype="float32",
     meta = profile.table_meta(device, corner, "spectre")
 
     info_path = folder / DECK_INFO
-    device_path = setup.device
+    device_path = setup.device_path(device)
 
     if info_path.is_file():
         info = json.loads(info_path.read_text())

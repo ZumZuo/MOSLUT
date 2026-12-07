@@ -1055,6 +1055,12 @@ def test_spectre_is_handed_to_its_own_module(tmp_path, monkeypatch):
 
     monkeypatch.setitem(sys.modules, "moslut.spectre", spectre)
 
+    # Once the real module has been imported, "from . import spectre"
+    # finds it as an attribute of the package, so we replace that too.
+    import moslut
+
+    monkeypatch.setattr(moslut, "spectre", spectre, raising=False)
+
     profile = tmp_path / "with_spectre.toml"
     profile.write_text(
         pdk.load("gf180mcu").path.read_text()

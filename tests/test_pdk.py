@@ -177,3 +177,13 @@ def test_a_table_built_from_a_profile_describes_itself(tmp_path):
 
     with pytest.raises(ValueError, match="not 'ss'"):
         profile.table_meta("nfet_03v3", "ss", "ngspice")
+
+
+def test_the_device_path_takes_the_model_and_ngspice_s_lower_case(tmp_path):
+    text = PROFILE.replace('device = "m.xm1.m0"', 'device = "M.XM1.M{model}"')
+    text = text.replace('device = "M1"', 'device = "I0.M{model}"')
+    profile = pdk.load(_write(tmp_path, text))
+    nfet = profile.device("nfet_03v3")
+
+    assert profile.simulator("ngspice").device_path(nfet) == "m.xm1.mnfet_03v3"
+    assert profile.simulator("spectre").device_path(nfet) == "I0.Mnch_33"

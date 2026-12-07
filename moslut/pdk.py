@@ -32,7 +32,8 @@ nodes d, g, s and b and contains {model}, {L} and {W}, and may contain
 {nf}, which the deck writers fill in. "device" is the name under which
 the simulator reports the operating point of the transistor, such as
 m.xm1.m0 in ngspice for a device inside the X instance XM1, or M1 in
-Spectre. "scale" is the unit the instance line's lengths are written
+Spectre, and it may contain {model} where that name includes the
+model's, as m.xm1.m{model} does on SKY130. "scale" is the unit the instance line's lengths are written
 in, which is 1e-6 for a library that sets ".option scale=1.0u" (SKY130)
 and 1 otherwise.
 
@@ -167,6 +168,19 @@ class Simulator:
             )
             for line in self.library
         ]
+
+    def device_path(self, device):
+        """
+        The name under which the simulator reports the device's operating
+        point, with {model} filled in, as SKY130's devices sit under a
+        name that contains the model's (m.xm1.msky130_fd_pr__nfet_01v8).
+        ngspice reports every name in lower case, so we lower it there,
+        while Spectre keeps the case it was given.
+        """
+
+        path = self.device.replace("{model}", self.model(device))
+
+        return path.lower() if self.name == "ngspice" else path
 
     def length(self, value):
         """A length in metres as the instance line writes it."""

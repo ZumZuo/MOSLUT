@@ -1145,7 +1145,7 @@ def characterise(
             raw_file=raws,
             output_file=table,
             device_type=device.type,
-            device_path=setup.device,
+            device_path=setup.device_path(device),
             L=device.L,
             VSB_values=device.VSB,
             meta=meta,

@@ -128,7 +128,7 @@ def device_path(setup, device):
     writes it.
     """
 
-    return setup.device.replace("{model}", setup.model(device)).lower()
+    return setup.device_path(device)
 
 
 def _deck_number(value):
