@@ -51,9 +51,11 @@ The format is defined in `moslut/database.py`, whose module docstring is
 the short version of this page, and the same module gives us `write()`
 to write a table, `describe()` to read its description without loading
 its data and `check()` to report what it offers and what looks wrong with
-it. An importer for CSV files and a Spectre deck with a reader for its
-results are planned, so for now a table from another simulator is
-written with `write()`, as in Section 7.
+it. moslut builds its own tables from a PDK profile with ngspice
+([ngspice.md](ngspice.md)) or with Spectre ([spectre.md](spectre.md)),
+a table from another tool can be brought in with the CSV importer,
+`moslut import csv` ([importing.md](importing.md)), and any other table
+can be written with `write()`, as in Section 7.
 
 ---
 
@@ -264,8 +266,8 @@ and the totals, and it may carry either of them or both.
 
 ### 5.1 The parts
 
-This is what a BSIM model reports in ngspice, and what the decks in
-`decks/` save. We have the intrinsic matrix
+This is what a BSIM model reports in ngspice, and what the deck of
+`moslut characterise` saves. We have the intrinsic matrix
 C<sub>xy</sub> = ∂Q<sub>x</sub>/∂V<sub>y</sub> (`CGG` to `CBB`) with the
 signs that the model gives, where the diagonal entries are positive and
 the other entries of the gate row negative over most of the bias range,
@@ -289,27 +291,35 @@ the junction as well. There are six of them, which are `CGG_TOT` (the
 whole gate capacitance), `CGD_TOT`, `CGS_TOT`, `CGB_TOT`, `CDB_TOT` and
 `CSB_TOT`.
 
-Some simulators and tools give their capacitances in a form close to
-this. For BSIM4, the operating point in Spectre appears to give `cgg`,
-`cgd`, `cgs` and `cgb` with the overlap already included, although with
-the signs of ∂Q<sub>x</sub>/∂V<sub>y</sub>, while the junction
-capacitances seem to be given separately as `cjd` and `cjs` (this is
-from the Spectre manual and from Spectre output that others have
-published, as we have not run Spectre ourselves), and the tables of
-Jespers and Murmann [1] hold positive values with the overlap included.
-In both cases it is the magnitude that is stored as the total, with the
-junction added to the drain-bulk and source-bulk terms where it is given
-separately.
+The totals are a form that a table may carry, for example when it comes
+from a CSV export of a tool that adds the parts up itself, and they are
+also the form that moslut's own Spectre path stores
+([spectre.md](spectre.md), section 7). BSIM4 in Spectre reports the
+matrix C<sub>xy</sub> = ∂Q<sub>x</sub>/∂V<sub>y</sub> with its signs,
+where the gate terms `cgg`, `cgd`, `cgs` and `cgb` already include the
+overlap, and it reports the junction capacitances `cjd` and `cjs` apart
+from the matrix (this is from the Spectre manuals and from Spectre
+output that others have published, as the Spectre path has not been
+tested against a live Spectre). Therefore, the Spectre path assembles
+the six totals from these, as
+
+```
+CGG_TOT = cgg            CGD_TOT = -cgd          CGS_TOT = -cgs
+CGB_TOT = -cgb           CDB_TOT = cjd - cdb     CSB_TOT = cjs - csb
+```
+
+rather than storing Spectre's gate terms under the intrinsic names.
+moslut has no importer for the `.mat` files of Jespers and Murmann [1].
 
 A capacitance that already includes the overlap must not be stored under
 the intrinsic names (`CGD`, `CGS` and so on), as moslut takes those to be
 the bare charge-model terms, so it would add `CGDO` to them a second time
-or, without `CGDO`, report the bandwidths as optimistic. This is easy to
-get wrong with the tables of Jespers and Murmann, as they use the names
-CGG, CGS, CGD and CGB for their totals, which belong in `CGG_TOT`,
-`CGS_TOT`, `CGD_TOT` and `CGB_TOT`, while their CDD and CSS (the whole
-capacitance at the drain and at the source) have no counterpart among the
-six totals.
+or, without `CGDO`, report the bandwidths as optimistic. In the same
+way, a node total such as the whole capacitance at the drain,
+C<sub>dd</sub>, or at the source, C<sub>ss</sub>, is not a capacitance
+between two terminals, as it also holds the gate overlap and the other
+junction, so it has no counterpart among the six totals and must not be
+stored as `CDB_TOT` or `CSB_TOT`.
 
 ### 5.3 Assembling a total from the parts
 
@@ -450,14 +460,19 @@ records, and taking them from the table is planned.
 `simulator`, `source` and `notes` say where the numbers came from, which
 matters as soon as a table is shared. `write()` fills in `created` with
 the date (in UTC) and `generator` with the moslut version, such as
-"moslut 0.1.0", unless they are given. The characterisation that comes
-with moslut records the `Command:` line of the RAW file's header as
-`simulator`, which ngspice fills with its name, version and build date,
-and the name of the RAW file with the title of its first plot as
-`source`, where any directory in the title is left out. `profile` and
-`profile_sha256` are kept for the PDK profiles that moslut's
-characterisation is planned to use, so a table from another simulator
-can leave them out. All of these are read into `lut.provenance`, and
+"moslut 0.1.0", unless they are given. `moslut characterise` records
+the `Command:` line of the RAW file's header as `simulator`, which
+ngspice fills with its name, version and build date, and as `source`
+the profile it wrote the deck from, such as "ngspice deck written by
+moslut from the profile gf180mcu.toml", with the name and the SHA-256
+of the profile in `profile` and `profile_sha256`, so a table can be
+traced back to the exact profile that built it. A table built from a
+RAW file alone records the name of the RAW file with the title of its
+first plot as `source`, where any directory in the title is left out,
+and the Spectre path records Spectre's version line as `simulator` and
+the deck's folder as `source` (or the profile, when the deck was a
+temporary one). A table from another simulator can leave `profile` and
+`profile_sha256` out. All of these are read into `lut.provenance`, and
 `moslut info` prints them.
 
 ---
@@ -603,7 +618,8 @@ Carries 4 quantities
   id gm gds vth
 ```
 
-and on the GF180MCU NFET table that the decks build it gives
+and on the GF180MCU NFET table that the decks used before the profiles
+built, it gives
 
 ```
 $ moslut info data/gf180_nfet_3v3_typical.npz
@@ -626,7 +642,9 @@ Carries 36 quantities
 
 where the 36 quantities are its 34 grid arrays together with `l_eff` and
 `cgbo`, and it records no supply, temperature or corner, as it was built
-before this format. A file that is not a table, or one that lacks a
+before this format. A table built by `moslut characterise` records these
+as well, along with the profile it came from, the version of ngspice and
+the Pelgrom constants of the profile. A file that is not a table, or one that lacks a
 required member, is reported on its own line, such as
 "moslut info: no_gds.npz is not a moslut table: it has no 'GDS'.", and
 the exit status is then 1. A table that can be described but has a
@@ -646,10 +664,10 @@ $ moslut check my_nfet.npz
 ...
 What it offers
   yes  sizing by gm/ID, gain, output resistance, current density
-  no   body effect (gmb), for followers, cascodes and pairs above the rail: no gmb
+  no   body effect (gmb), for the source follower, the cascode and the telescopic OTA: no gmb
   yes  threshold voltage, for common-mode range limits
   yes  saturation mask (use_valid): from V* = 2 ID/gm, as there is neither vdsat nor vov
-  no   terminal capacitances, for Miller effect, poles and bandwidth: no cgs_tot, cgd_tot, cdb_tot, csb_tot
+  no   terminal capacitances, for Miller effect, poles and bandwidth: no cgs_tot, cgd_tot, cdb_tot or csb_tot
   no   transit frequency fT: no gate capacitance
   no   mismatch (Pelgrom coefficients): none recorded, but they can be given to DesignKit
   yes  supply voltage: 1.8 V
@@ -728,15 +746,15 @@ Table 6. What each feature needs, and what it does when the table lacks it.
 | feature | needs | without it |
 |---|---|---|
 | sizing by g<sub>m</sub>/I<sub>D</sub>, `lookup()`, `lookup_by_gmid()`, `size()`, gain, output resistance, current density | `ID`, `GM`, `GDS` | (always there) |
-| body effect (g<sub>mb</sub>), in followers, cascodes, diode loads and the mirror pole of `ota_5t` | `GMB` | The blocks take g<sub>mb</sub> = 0 and warn, naming the table, the metrics that move and in which direction, and they leave out the metrics that report g<sub>mb</sub> itself (`gmb`, `gmb_gm`, `body_effect_loss`, `gmb_cas`). The body bias of a pair above the rail comes from the `VSB` axis, so it is applied either way. |
+| body effect (g<sub>mb</sub>), in the source follower, the cascode and the telescopic OTA | `GMB` | The blocks take g<sub>mb</sub> = 0 and warn, naming the table, the metrics that move and in which direction, and they leave out the metrics that report g<sub>mb</sub> itself (`gmb`, `gmb_gm`, `body_effect_loss`, `gmb_cas`). The body bias of a pair above the rail comes from the `VSB` axis, so it is applied either way, and a diode-connected device whose source is on a rail needs no g<sub>mb</sub>, as its source and bulk are at the same AC ground. |
 | threshold voltage, for the common-mode range of `ota_5t` | `VTH` | `ota_5t` keeps the limit set by its tail and leaves out the other limit and `ICMR`, with a warning. |
 | saturation mask, `use_valid=True` | `VDSAT`, else `VOV`, else neither | The mask falls back from `VDSAT` to `VOV` to V* = 2 I<sub>D</sub>/g<sub>m</sub>, and once the mask has been built (by `lut.valid` or a call with `use_valid=True`), `lut.valid_criteria["saturation_from"]` says which one it used ([DESIGN.md §9](../DESIGN.md#9-validity-masks)). |
 | terminal capacitances in the blocks, for the Miller effect, poles, bandwidth, slew rate and phase margin | `CGS_TOT`, `CGD_TOT`, `CDB_TOT` and `CSB_TOT` (and `CGB_TOT` or `CGB` in the common-source stage), stored or assembled from their parts | With only the intrinsic matrix, the blocks give these metrics and warn that they are optimistic, unless `kit.cgdo_n` or `kit.cgdo_p` stands in for the gate-drain overlap in the blocks that use it. With neither, the blocks leave out `C_in`, `C_out`, `f_3db`, `GBW`, `SR`, `PM_est` and the other metrics that need a capacitance, with one warning naming the arrays and the tables, and their DC, gain, noise and swing results are unchanged. |
-| transit frequency `ft` | `GM`, and `CGG_TOT` or `CGG`, `CGSO` and `CGDO` | `ft` is not offered. `ft_est` is, when the table carries `CGG`, and the blocks' `ft_in` takes `ft_est`, else `ft`, else is left out with a warning. |
+| transit frequency `ft` | `GM`, and `CGG_TOT` or `CGG`, `CGSO` and `CGDO` | `ft` is not offered. `ft_est` is, when the table carries `CGG`, and the blocks' `ft_in` takes `ft` whenever the table can give it, else `ft_est` with a warning that it is optimistic, else is left out with a warning. |
 | mismatch | `avt`, `abeta` (Section 6.2) | Nothing changes at present, as `DesignKit` takes these as its own arguments either way. |
 | supply voltage | `vdd` | Nothing changes at present, as `DesignKit` and `moslut ui` take V<sub>DD</sub> as their own argument. |
 | a calculator fact, a plotted quantity or an expression | the arrays it names | `calculate()` refuses the fact, and the plots refuse to draw the quantity, before anything is solved or drawn, with the arrays and the table named. |
-| NFET against PFET in `moslut.compare` | the arrays of each quantity, in both tables | `compare_at()` and `compare_table()` leave out the default quantities that either table lacks and refuse one that is asked for by name. `matched_current()` gives `cgg_ratio` and `ft_ratio` from the intrinsic C<sub>gg</sub> when both tables carry it, else from `CGG_TOT` and `ft`, else leaves them out with a warning. |
+| NFET against PFET in `moslut.compare` | the arrays of each quantity, in both tables | The defaults of `compare_at()` and `compare_table()` take the total gate capacitance per width (`cgg_tot_w`) and `ft` when both tables can give them, else `cgg_w` and `ft_est` with a warning that they leave out the overlaps, else leave them out with a warning, and the other default quantities that either table lacks are left out with a warning too (which `compare_at()` gives in a `"warnings"` entry and `compare_table()` in each row), while one that is asked for by name is refused. `matched_current()` gives `cgg_ratio` and `ft_ratio` in the same order. |
 | noise densities | `STH`, `SFL` | They are not shown, and the noise figures of the blocks are the same either way, as those use the kit's γ. |
 | the browser interface | `ID`, `GM`, `GDS` in an NFET and a PFET table | The calculator report marks what a table cannot give with "-", or leaves its section out, with a note that names the table, and a trace that needs a missing array is refused with its message. The tables are found by their file names, `gf180_nfet_3v3_<corner>.npz` and `gf180_pfet_3v3_<corner>.npz`, in the directory given with `--data`, and finding them by what they hold is planned. |
 

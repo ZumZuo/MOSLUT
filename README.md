@@ -1,23 +1,27 @@
-# MOS LUT
-
-**Lookup-table-based g<sub>m</sub>/I<sub>D</sub> design for the GF180MCU 3.3 V CMOS devices.**
+# CMOS sizing assistant
 
 Disclaimer: Although the lookup table generation was mostly done by Ziad Elgendy, the rest of this utility has been made by ChatGPT+Claude and it's validity on actual designs hasn't been tested yet.
 
-MOS LUT characterises a transistor once with ngspice and stores the
-result as a dense multidimensional table. Design then proceeds in the
-g<sub>m</sub>/I<sub>D</sub> coordinate system — by inversion level and
-channel length rather than by gate voltage — with the table supplying
-every small-signal quantity the compact model knows. A Python library
-(`moslut`) exposes device queries, an operating-point calculator,
-circuit-block analysis, design-space search and process-corner
-envelopes; a browser interface exposes the same functionality without
-code.
+CMOS sizing assistant is a toolkit for sizing analogue CMOS circuits by
+g<sub>m</sub>/I<sub>D</sub> from lookup tables, and moslut is the Python
+package and the command that it provides, which is the name we use for
+it in the rest of this page and in the code.
+
+We characterise a transistor once, with ngspice or with Spectre, and
+store the result as a dense multidimensional table. Design then proceeds
+in the g<sub>m</sub>/I<sub>D</sub> coordinate system, by inversion level
+and channel length rather than by gate voltage, with the table supplying
+every small-signal quantity the compact model gives. The Python library
+gives us device queries, an operating-point calculator, circuit-block
+analysis, design-space search and process-corner envelopes, and a
+browser interface gives the same functionality without code.
 
 The method follows Silveira, Flandre and Jespers [1] and the systematic
-treatment in Jespers and Murmann [2]. The implementation is specific to
-GF180MCU in its characterisation decks and its process constants, and
-general in everything else.
+treatment in Jespers and Murmann [2]. A Process Design Kit (PDK) is
+described to moslut by a small profile, where the profiles for GF180MCU
+and SKY130 ship with it, and a table can also be written from any other
+simulator's output, while the default mismatch constants of `DesignKit`
+are still those of GF180MCU.
 
 ```python
 from moslut import MOSLUT, DesignKit
@@ -39,15 +43,18 @@ ota = ota_5t(
 )
 
 ota["Av"], ota["GBW"], ota["PM_est"]
-# (248.0, 11.69e6, 85.9)
+# (248.0, 11.69e6, 83.9)
 ```
 
 ---
 
 ## Contents
 
+- [Getting started](#getting-started)
+  - [Installation](#installation)
+  - [Three ways to a table](#three-ways-to-a-table)
+  - [Using a table](#using-a-table)
 - [Overview](#overview)
-- [Installation](#installation)
 - [Characterisation](#characterisation)
 - [Writing a table](#writing-a-table)
 - [The browser interface](#the-browser-interface)
@@ -57,6 +64,163 @@ ota["Av"], ota["GBW"], ota["PM_est"]
 - [Documentation](#documentation)
 - [Licence](#licence)
 - [References](#references)
+
+---
+
+## Getting started
+
+### Installation
+
+moslut needs Python 3.11 or later, and it depends on NumPy (1.24 or
+later), SciPy (1.10 or later) and Matplotlib (3.7 or later) only. We
+install it from a clone of the repository,
+
+```bash
+git clone https://github.com/ZumZuo/moslut.git
+cd moslut
+
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -e ".[dev]"
+pytest
+```
+
+where `[dev]` adds pytest for the test suite. The test suite constructs
+an analytic device model of its own and therefore passes without any
+simulation data present, and the tests that need the real tables,
+ngspice or a PDK are skipped until those exist.
+
+The install is editable (`-e`) so that the interface finds the tables
+in the repository's `data/` directory. With a regular install, we tell
+it where they are with `moslut ui --data path/to/data`.
+
+The install also gives us the `moslut` command, which gathers the
+command-line tools under one name (and `python -m moslut` runs the same
+command):
+
+```
+moslut info FILE...             describe a table without loading its data
+moslut check FILE...            say what a table offers and what looks wrong with it
+moslut pdk list|show|probe|template
+                                look at the PDK profiles, check one against its PDK or start a new one
+moslut characterise PROFILE     build the tables of a profile with ngspice, or with Spectre
+moslut spectre deck|read        write a Spectre deck, or read its results into a table
+moslut import csv FILE...       make a table from CSV files (docs/importing.md)
+moslut ui                       open the browser interface
+```
+
+`moslut ui` and `moslut characterise` take the same options as
+`moslut-ui` and `moslut-characterise`, which can still be run on their
+own, and `--help` after any of them lists its options.
+
+### Three ways to a table
+
+Each of these ends in the same kind of file, one table for each device
+and corner, which everything else in moslut reads in the same way.
+
+1. An open PDK with ngspice. We need ngspice 42 or later and the PDK
+   installed as ciel or Open_PDKs install it (which
+   [environment/](environment/README.md) describes), and then for
+   GF180MCU
+
+   ```bash
+   export PDK_ROOT=/path/to/PDKs     # the folder that holds gf180mcuD/
+   moslut pdk probe gf180mcu         # a short ngspice run that checks the profile against the PDK
+   moslut characterise gf180mcu --jobs 3
+   ```
+
+   The last command builds a table for each device of the profile at
+   each of its corners, which for `gf180mcu` is ten tables
+   (`nfet_03v3` and `pfet_03v3` at typical, ff, ss, fs and sf), and
+   writes them into the current folder, or the one given with `--out`,
+   as `gf180mcu_nfet_03v3_typical.npz` and so on. Each table is about
+   550 MB, and with `--jobs 3`, which shares each sweep between three
+   ngspice processes, a table took about 50 s on a six-core machine,
+   so `moslut characterise gf180mcu --corner typical --jobs 3`, which
+   builds the typical corner only, took 1 min 37 s for both devices.
+   The `sky130`
+   profile ships as well, and `moslut pdk list` gives the profiles.
+   [docs/ngspice.md](docs/ngspice.md) has the details, including how
+   to write a profile for another open PDK.
+
+2. A PDK we can only simulate with Spectre, with Cadence on a server.
+   We should say plainly that this path has not been run against a
+   live Spectre yet, as we don't have one, so it was written from the
+   Spectre manuals and tested on files that we make ourselves in
+   Spectre's format, and the first table built this way is worth a
+   careful look. moslut writes a deck that needs nothing on the server
+   but Spectre and the PDK, we run it there and copy the results back,
+   and moslut reads them into a table:
+
+   ```bash
+   moslut pdk template --simulator spectre > mypdk.toml    # then fill in the parts in <angle brackets>
+   moslut spectre deck mypdk.toml --device nch --corner typical \
+       --pdk-root /path/to/the/pdk/on/the/server -o deck/
+   scp -r deck server:work/
+
+   # on the server, with Cadence set up as usual
+   cd work/deck
+   sh run.sh
+
+   # back on our own machine
+   scp -r server:work/deck/results server:work/deck/manifest.txt deck/
+   moslut spectre read deck --profile mypdk.toml --device nch --corner typical
+   ```
+
+   where `nch` stands for the name we gave the NFET in `mypdk.toml`.
+   `run.sh` runs Spectre once per length, and running it again finishes
+   a run that stopped, while `moslut spectre read` writes the table into
+   the deck's folder as `mypdk_nch_typical.npz` (or to the file given
+   with `-o`) and prints the report of `moslut check` on it. When moslut
+   is installed on the Cadence machine itself (which needs Python 3.11
+   or later there as well), one command does all of this:
+
+   ```bash
+   moslut characterise mypdk.toml --simulator spectre --device nch --corner typical \
+       --pdk-root /path/to/the/pdk
+   ```
+
+   [docs/spectre.md](docs/spectre.md) describes the profile, the deck,
+   the run on the server, the size of the results and the conventions
+   that the reader checks.
+
+3. A table made another way. A table from any other flow can be brought
+   in with the CSV importer, `moslut import csv`, which
+   [docs/importing.md](docs/importing.md) describes, or written from
+   NumPy arrays with `moslut.database.write()`, which
+   [docs/table-format.md](docs/table-format.md) describes along with
+   the format itself ([Writing a table](#writing-a-table) below has a
+   short example).
+
+### Using a table
+
+`moslut info` describes a table from its headers, which is quick even
+for a 550 MB table, and `moslut check` loads it and says what it offers
+and what looks wrong with its numbers:
+
+```bash
+moslut info gf180mcu_nfet_03v3_typical.npz
+moslut check gf180mcu_nfet_03v3_typical.npz
+```
+
+`moslut ui` opens the browser interface on the tables in the folder
+given with `--data` ([The browser interface](#the-browser-interface)),
+which for now it finds by the names `gf180_nfet_3v3_<corner>.npz` and
+`gf180_pfet_3v3_<corner>.npz`, so a pair of tables from
+`moslut characterise` has to be renamed to these first. From Python, a
+table loads with `MOSLUT.load()` and is queried by
+g<sub>m</sub>/I<sub>D</sub>, so the width of an NFET that carries
+100 µA at g<sub>m</sub>/I<sub>D</sub> = 15 V⁻¹, L = 1 µm and
+V<sub>DS</sub> = 1.2 V is
+
+```python
+from moslut import MOSLUT
+
+nmos = MOSLUT.load("gf180mcu_nfet_03v3_typical.npz")
+nmos.size(ID=100e-6, gm_id=15, L=1e-6, VDS=1.2)["W"]     # 148.9e-6, in metres
+```
+
+and [Library](#library) goes through the rest.
 
 ---
 
@@ -76,54 +240,14 @@ and a design question can be asked as it is naturally posed:
 > L = 0.7 µm and V<sub>DS</sub> = 1.2 V, and how wide must the device
 > be to carry 100 µA?
 
-The databases cover both 3.3 V devices over channel length, body bias,
-drain voltage and gate voltage: 34 quantities on a (74, 7, 33, 331)
-grid — 74 lengths from 0.28 µm to 9.86 µm, seven body biases up to
-1.2 V, and V<sub>DS</sub> and V<sub>GS</sub> up to 3.3 V in steps of
-0.1 V and 10 mV. They include the intrinsic charge-based capacitance
+The tables that the `gf180mcu` profile builds cover both 3.3 V devices
+over channel length, body bias, drain voltage and gate voltage, with 34
+quantities on a (74, 7, 33, 331) grid, which is 74 lengths from 0.28 µm
+to 9.86 µm, seven body biases up to 1.2 V, and V<sub>DS</sub> and
+V<sub>GS</sub> up to 3.3 V in steps of 0.1 V and 10 mV. They include the intrinsic charge-based capacitance
 matrix, the overlap and junction capacitances, the model's own
 saturation voltage, and the effective device geometry. Circuit blocks
 built on the tables report their assumptions alongside their results.
-
----
-
-## Installation
-
-Python 3.11 or later.
-
-```bash
-git clone https://github.com/ZumZuo/moslut.git
-cd moslut
-
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -e ".[dev]"
-pytest
-```
-
-The package depends on NumPy, SciPy and Matplotlib only. The test
-suite constructs an analytic device model of its own and therefore
-passes without any simulation data present; the tests that need the
-real databases are skipped until those exist.
-
-The install is editable (`-e`) so that the interface finds the
-databases in the repository's `data/` directory. With a regular
-install, tell it where they are: `moslut-ui --data path/to/data`.
-
-The install also gives us the `moslut` command, which gathers the
-command-line tools under one name (and `python -m moslut` runs the same
-command):
-
-```
-moslut info FILE...        describe a table without loading its data
-moslut check FILE...       say what a table offers and what looks wrong with it
-moslut ui                  open the browser interface
-moslut characterise ...    build a table from an ngspice RAW sweep
-```
-
-`moslut ui` and `moslut characterise` take the same options as
-`moslut-ui` and `moslut-characterise`, which can still be run on their
-own.
 
 ---
 
@@ -155,11 +279,13 @@ ngspice takes all but about twenty seconds, and building the table
 needs about 2 GB of memory. With `--jobs N` the lengths are shared
 between N ngspice processes that run at the same time, so with
 `--jobs 3` the same table took 53 s on a six-core machine (and came
-out the same to the last bit). The RAW file ngspice writes is about
-2 GB and is put in a temporary folder next to the table, which is
-deleted once the table is built. `--keep-raw` keeps the RAW file next
-to the table instead, and a table can then be built from it again
-without running ngspice:
+out the same to the last bit), and both typical tables took 1 min 37 s
+together. The RAW file ngspice writes is about 2 GB and is put in a
+temporary folder next to the table, which is deleted once the table is
+built. `--keep-raw` keeps the RAW file next to the table instead (with
+`--jobs N` there are N of them, ending in `_1.raw`, `_2.raw` and so on,
+which are all given to `--from-raw`), and a table can then be built
+from it again without running ngspice:
 
 ```bash
 moslut characterise --from-raw data/gf180mcu_nfet_03v3_typical.raw \
@@ -171,9 +297,10 @@ Without `--corner` the command builds all five corners (`typical`,
 `ff`, `ss`, `fs` and `sf`), and `--corner` can be given more than once.
 Each corner of both devices occupies about 1.5 GB of memory once
 loaded, so it is best to build only the ones you will use. The
-interface and `moslut.corners` still look for the names the old
-scripts gave the tables, which are `gf180_<nfet|pfet>_3v3_<corner>.npz`,
-so for now a table built this way has to be renamed to be found there.
+interface, `moslut.corners` and the examples still look for the names
+the GF180MCU tables had before the profiles, which are
+`gf180_<nfet|pfet>_3v3_<corner>.npz`, so for now a table built this
+way has to be renamed to be found there.
 
 The deck sweeps a single 2.8 µm device, with a two-dimensional DC
 sweep in V<sub>GS</sub> and V<sub>DS</sub> nested inside loops over
@@ -187,14 +314,21 @@ reasoning behind each saved quantity is in
 [DESIGN.md §1](DESIGN.md#1-characterisation).
 
 A profile can also be any TOML file you write for another PDK, which is
-passed by its path in place of `gf180mcu`, and the profile that ships
-is an example of one.
+passed by its path in place of `gf180mcu`, and the profiles that ship
+are examples of one. `moslut pdk template` prints a profile to start
+from, `moslut pdk probe` checks a profile against its PDK with a short
+ngspice run, and [docs/ngspice.md](docs/ngspice.md) describes the
+profiles, the probe and the options of `moslut characterise` in full.
+With `--simulator spectre` the same command builds the tables with
+Spectre, and [docs/spectre.md](docs/spectre.md) describes that path,
+including the case where Spectre runs on a server and the deck is
+written and read on another machine.
 
 ---
 
 ## Writing a table
 
-A table does not have to come from the decks in this repository, as
+A table does not have to come from `moslut characterise`, as
 everything in moslut reads it through one file format, which needs only
 the device type, the four axes, the width the device was simulated at
 and the drain current, the transconductance and the output conductance
@@ -232,10 +366,10 @@ $ moslut check my_nfet.npz
 ...
 What it offers
   yes  sizing by gm/ID, gain, output resistance, current density
-  no   body effect (gmb), for followers, cascodes and pairs above the rail: no gmb
+  no   body effect (gmb), for the source follower, the cascode and the telescopic OTA: no gmb
   yes  threshold voltage, for common-mode range limits
   yes  saturation mask (use_valid): from V* = 2 ID/gm, as there is neither vdsat nor vov
-  no   terminal capacitances, for Miller effect, poles and bandwidth: no cgs_tot, cgd_tot, cdb_tot, csb_tot
+  no   terminal capacitances, for Miller effect, poles and bandwidth: no cgs_tot, cgd_tot, cdb_tot or csb_tot
   no   transit frequency fT: no gate capacitance
   no   mismatch (Pelgrom coefficients): none recorded, but they can be given to DesignKit
   yes  supply voltage: 1.8 V
@@ -250,18 +384,17 @@ browser interface still finds its tables by their file names, so for
 directory given with `--data`, with `--vdd` set to their supply. Its
 mismatch figures, such as those of the Matching panel, use the GF180MCU
 coefficients whatever the tables record, so they only hold for that
-process. An importer for CSV files, a Spectre deck with a reader for its
-results and finding tables by what they hold are planned.
+process.
 
 ---
 
 ## The browser interface
 
 ```bash
-moslut-ui
+moslut ui
 ```
 
-serves a local page at `http://127.0.0.1:8765/` with five panels:
+(or `moslut-ui`) serves a local page at `http://127.0.0.1:8765/` with five panels:
 
 | panel | function |
 |---|---|
@@ -275,7 +408,8 @@ Each panel has its own instructions under "How to use this tab".
 Results are typeset as symbols with subscripts, and every quantity is
 labelled with the width it refers to.
 
-`--data` names the directory holding the databases, `--port` the port,
+`--data` names the directory holding the tables, which are found by
+the names `gf180_<nfet|pfet>_3v3_<corner>.npz`, `--port` the port,
 `--vdd` the supply, and `--no-browser` keeps it from opening a window.
 The first request loads the databases, which takes about ten seconds
 and 1.5 GB of memory for one corner.
@@ -300,8 +434,13 @@ another site can use it.
 | `moslut.compare` | NFET against PFET at matched bias |
 | `moslut.corners` | process-corner envelopes |
 | `moslut.plotting` | the standard plot set |
-| `moslut.characterise` | RAW sweep to database |
+| `moslut.pdk` | the PDK profiles, which describe the devices, their grids and how each simulator runs them |
+| `moslut.pdk_tools` | `moslut pdk`: listing and showing the profiles, the probe and the template |
+| `moslut.ngspice_deck` | the ngspice deck written from a profile |
+| `moslut.characterise` | runs ngspice from a profile and builds the table, or builds it from a RAW file |
 | `moslut.ngspice_raw` | reader for ngspice RAW files, binary or ASCII |
+| `moslut.spectre` | the Spectre deck, its run script and the reader of its results |
+| `moslut.nutbin` | reader for the nutbin files that Spectre writes |
 | `moslut.ui` | the browser interface |
 
 ### Device queries
@@ -378,8 +517,10 @@ examples/standard_plots.py    the canonical g_m/I_D plot set
 examples/plots.py             the plotting helpers one by one
 ```
 
-The examples read the typical-corner databases from `data/`, so they
-run once those are built ([Characterisation](#characterisation)).
+The examples read the typical-corner tables from `data/`, under the
+names `gf180_nfet_3v3_typical.npz` and `gf180_pfet_3v3_typical.npz`,
+so they run once those are built and named so
+([Characterisation](#characterisation)).
 
 ---
 
@@ -395,32 +536,41 @@ holding only the intrinsic matrix cannot represent Miller
 multiplication at all. Both parts are stored and combined; an
 older database without the overlap terms still loads, and
 blocks built on it report their bandwidth figures as optimistic. A table
-may instead hold the total capacitances, which are closer to what other
-simulators give, and on a table with no capacitance at all the blocks
-leave their bandwidth figures out and say so.
+may instead hold the total capacitances, which is how the Spectre path
+stores them, and on a table with no capacitance at all the blocks
+leave their bandwidth figures out and say so. The transit frequency of
+the blocks, `ft_in`, and the gate capacitance of `design.cap()` are
+taken from the total gate capacitance on every table that can give it.
 
 **Effective width.** Current density and every per-width quantity are
-normalised by the effective width, which in this PDK is 20 nm narrower
+normalised by the effective width, which in GF180MCU is 20 nm narrower
 than the drawn width for the NFET and 20 nm wider for the PFET. Sizing
 returns both widths.
 
-**Mismatch.** Threshold and current-factor coefficients are read from
-the PDK's statistical model rather than estimated, together with its
-effective mismatch area (L − 150 nm)(W + 100 nm). Mismatch describes
+**Mismatch.** For GF180MCU, the threshold and current-factor
+coefficients are read from the PDK's statistical model rather than
+estimated, together with its effective mismatch area
+(L − 150 nm)(W + 100 nm), and these are the defaults of `DesignKit`,
+while the SKY130 profile gives none, so for SKY130 they have to be
+given to `DesignKit`. Mismatch describes
 random device-to-device variation only; systematic process variation is
 handled by corners.
 
 **Body effect.** A differential pair's source sits at the tail voltage
 above a grounded bulk, and the blocks apply that body bias by default.
 On a table without g<sub>mb</sub> the pair still has its body bias,
-which comes from the V<sub>SB</sub> axis, while the followers, cascodes
-and diode loads leave the body effect out and say which results it
-moves, and in which direction.
+which comes from the V<sub>SB</sub> axis, while the source follower,
+the cascode and the telescopic OTA leave the body effect out and say
+which results it moves, and in which direction. A diode-connected
+device whose source is on a rail, such as a diode load or the mirror
+device of the 5T OTA, has its source and bulk at the same AC ground,
+so g<sub>mb</sub> plays no part in it.
 
 **Not modelled.** Flicker noise, gate resistance, a bias-dependent noise
 factor, temperature, and an AC-derived f<sub>T</sub>. Interpolation
-error is not bounded. Junction capacitance follows the deck's
-single-finger, unshared-diffusion layout.
+error is not bounded. Junction capacitance follows the diffusion areas
+of the profile's instance line, which for `gf180mcu` describe a single
+finger with unshared diffusions.
 
 The complete list is in [DESIGN.md §16](DESIGN.md#16-assumptions-collected).
 
@@ -430,38 +580,50 @@ The complete list is in [DESIGN.md §16](DESIGN.md#16-assumptions-collected).
 
 ```
 moslut/         the package
-decks/          ngspice characterisation decks, as templates
-scripts/        simulate and convert; convert only
+moslut/pdks/    the PDK profiles that ship, gf180mcu.toml and sky130.toml
 examples/       runnable design examples
 tests/          the test suite
-docs/           the table format
+docs/           characterising with ngspice and with Spectre, importing, and the table format
 DESIGN.md       the technical reference
 environment/    optional: installing the open-source tools and PDKs
-data/, raw/     databases and RAW sweeps, built locally and not tracked
+data/           tables, built locally and not tracked
 ```
 
 ---
 
 ## Documentation
 
-[**DESIGN.md**](DESIGN.md) is the technical reference: the
+[DESIGN.md](DESIGN.md) is the technical reference, which covers the
 characterisation procedure, the numerical methods, the conventions the
 data obeys, the equations of every circuit block, the rationale for the
 search and corner strategies, the testing approach, and every assumption
 in one place.
 
-[**docs/table-format.md**](docs/table-format.md) describes the table
+[docs/ngspice.md](docs/ngspice.md) describes how we build tables with
+ngspice from an open PDK, which covers the profiles that ship, the
+options of `moslut characterise`, checking a profile with
+`moslut pdk probe` and writing a profile for another open PDK.
+
+[docs/spectre.md](docs/spectre.md) describes how we build tables with
+Spectre, for a PDK that has Spectre models, which covers the profile,
+writing the deck, running it on a server, reading the results into a
+table, the one-command path and the conventions the reader checks.
+
+[docs/importing.md](docs/importing.md) describes the CSV importer,
+`moslut import csv`.
+
+[docs/table-format.md](docs/table-format.md) describes the table
 format for anyone who brings their own data, which covers the members a
 table must have, its conventions, every quantity it can carry, the two
 forms of capacitance, how to write a table with
 `moslut.database.write()`, how to check it with `moslut info` and
 `moslut check`, and what each feature needs.
 
-[**environment/**](environment/README.md) is a separate, optional
-guide: how the surrounding open-source flow — ngspice, Xschem, Magic,
-KLayout, Netgen, and the GF180MCU and SKY130 PDKs — was built and
-configured on the machine MOS LUT was developed on, with the scripts
-that switch between PDKs.
+[environment/](environment/README.md) is a separate, optional guide to
+how the surrounding open-source flow (ngspice, Xschem, Magic, KLayout,
+Netgen, and the GF180MCU and SKY130 PDKs) was built and configured on
+the machine moslut was developed on, with the scripts that switch
+between PDKs.
 
 ---
 
@@ -469,9 +631,9 @@ that switch between PDKs.
 
 Apache-2.0; see [LICENSE](LICENSE) and [NOTICE](NOTICE).
 
-MOS LUT contains no PDK. The databases you build with it are derived
-from the PDK's device models and remain subject to the PDK's own
-licence — Apache-2.0 for GF180MCU.
+moslut contains no PDK. The tables you build with it are derived from
+the PDK's device models and remain subject to the PDK's own licence,
+which is Apache-2.0 for GF180MCU.
 
 ---
 

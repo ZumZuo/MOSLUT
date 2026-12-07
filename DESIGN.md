@@ -57,17 +57,17 @@ V<sub>DS</sub> and V<sub>SB</sub> denote the source-referenced magnitudes
 
 A single device is biased by three independent sources. The body has its
 own supply so that body effect is a characterised dimension rather than
-an assumption.
+an assumption. For the GF180MCU NFET, the deck that moslut writes from
+the `gf180mcu` profile places it as
 
 ```spice
-XM1 D G 0 B nfet_03v3 L=L_val W=W_val nf=1
-+ ad='int((nf+1)/2) * W/nf * 0.18u'  as='int((nf+2)/2) * W/nf * 0.18u'
-+ pd='2*int((nf+1)/2) * (W/nf + 0.18u)'
-+ ps='2*int((nf+2)/2) * (W/nf + 0.18u)'
+XM1 d g 0 b nfet_03v3 L=L_val W=W_val nf=1
++ ad='int((nf+1)/2) * W/nf * 0.18u' as='int((nf+2)/2) * W/nf * 0.18u'
++ pd='2*int((nf+1)/2) * (W/nf + 0.18u)' ps='2*int((nf+2)/2) * (W/nf + 0.18u)'
 + nrd='0.18u / W' nrs='0.18u / W' sa=0 sb=0 sd=0
-VGS G 0 0
-VSB 0 B bulk
-VDS D 0 3.3
+VGS g 0 0
+VSB 0 b bulk
+VDS d 0 3.3
 ```
 
 The diffusion parameters `ad`, `as`, `pd`, `ps` determine the junction
@@ -75,31 +75,46 @@ capacitances the model reports, and therefore encode a layout: a single
 finger with unshared source and drain diffusions. This is the one respect
 in which the database is layout-specific (§6.3).
 
-The decks for both devices are in `decks/`, as templates in which the
-PDK location, the corner and the output file are placeholders;
-`scripts/run_corners.sh` fills them in and runs the result.
+The decks are not kept in the repository, as moslut writes them from
+the PDK profile ([moslut/pdks/gf180mcu.toml](moslut/pdks/gf180mcu.toml)
+for GF180MCU, and [docs/ngspice.md](docs/ngspice.md) describes the
+profiles), which gives the library lines, the corner sections, the
+instance line (the one the PDK's Xschem symbol writes), the path of the
+device's operating point and the grid. `moslut characterise` writes one
+deck for each device and corner, with the PDK folder, the library
+section of the corner and the RAW file filled in, runs ngspice on it
+and builds the table. The PFET deck is the mirror image, as it keeps the
+source at ground and drives the body, the gate and the drain with
+`VBS b 0 bulk`, `VSG 0 g 0` and `VSD 0 d 3.3`, so that every swept
+voltage is a positive magnitude for both devices.
 
 ### 1.2 Sweep structure
 
 The characterisation is a two-dimensional DC sweep nested inside two
-loops:
+loops, with the body bias outside and the length inside, where the
+deck lists every length of the profile's grid in full (abridged here):
 
 ```spice
 set filetype=binary
 set num_threads=1
-while vsb_val le vsb_stop            ; body bias
-    let L = 280n
-    while L le L_stop                ; channel length
-        alterparam bulk = $&vsb_val
-        alterparam L_val = $&L
-        reset
-        save all + <instance parameters>
-        dc vgs 0 3.3 0.01  vds 0.1 3.3 0.1
-        write nfet_typical.raw
-        set appendwrite
-        let L = L * L_mul
+foreach vsb 0 0.2 0.4 0.6 0.8 1 1.2                ; body bias
+  foreach lval 2.8e-07 2.940000000000003e-07 ...   ; channel length, all 74
+    alterparam bulk = $vsb
+    alterparam L_val = $lval
+    reset
+    save g d b @m.xm1.m0[id] @m.xm1.m0[gm] ...    ; 38 quantities in all
+    dc vgs 0 3.3 0.01 vds 0.1 3.3 0.1
+    let lchk = 0
+    let lchk = @m.xm1.m0[l]
+    if abs(lchk - $lval) > 1e-6 * $lval
+      echo "MOSLUT-FAIL requested l=$lval simulated l=$&lchk"
+      quit 3
     end
-    let vsb_val = vsb_val + vsb_step
+    set curplottitle = "moslut l=$lval vsb=$vsb"
+    write gf180mcu_nfet_03v3_typical.raw
+    set appendwrite
+    destroy all
+  end
 end
 ```
 
@@ -112,22 +127,56 @@ transistor they have nothing to divide: the threads spend the sweep
 waking one another. Four plots of this sweep took 18 s by default and
 1 s on one thread, and the two files held the same numbers.
 
-The loop order defines the storage order. Body bias is the outer loop
-and length the inner, so plot index *i* corresponds to
-(V<sub>SB</sub>, L) = divmod(*i*, n<sub>L</sub>). The converter relies on
-this and verifies it against each plot's body-node voltage.
+The lengths are written out in full rather than stepped inside
+ngspice. The decks that were used before the profiles set the length
+with `alterparam L_val = $&L`, which ngspice prints to six significant
+figures, so their tables were simulated at lengths up to 3.5 × 10⁻⁶
+(relative) away from their own L axis, while the L axis of a table
+from the profile is exactly what was simulated. With the lengths
+rounded as before, the deck gives the old GF180MCU tables to the last
+bit, and as it is, the drain current differs from them by at most
+1.5 × 10⁻⁵ (relative).
+
+Each plot is titled with its length and body bias, as
+`moslut l=<length> vsb=<body bias>`, and the converter places every
+plot by its title rather than by its position in the file (§3.2), so
+the plots can come in any order and from several files, and a plot
+that is missing, written twice or off the grid is refused.
+
+ngspice carries on without an error when a step of such a loop fails,
+and a length outside every bin of the model doesn't stop the loop but
+writes the previous plot again under the new title. Therefore, after
+each sweep the deck reads back the length the device was simulated at
+and quits with exit status 3 when it isn't the length it asked for,
+where `let lchk = 0` comes first so that a length that can't be read
+does not pass as the previous one. moslut turns that status into an
+error naming both lengths, and it also looks in the output of ngspice
+for what it prints when a write fails, an `alterparam` is skipped or
+the circuit doesn't parse, as these leave the exit status at 0, so a
+run that went wrong does not give a table.
+
+With `--jobs N`, the lengths are split between N decks, each writing
+its own RAW file, and N ngspice processes run at the same time. One
+device at one corner takes about two and a half minutes on one process
+and 53 s with `--jobs 3` on a six-core machine, and the two tables are
+the same to the last bit. `destroy all` after each write lets ngspice
+free the plot it has just written, so its memory doesn't grow over the
+run.
 
 The length ladder is geometric. Short-channel behaviour changes rapidly
 per unit length and slowly once the device is long; a constant ratio
 places grid points where the curvature is. A ratio of 1.05 from 280 nm
-to a 10 µm bound yields 74 lengths, the last at 9.862 µm. With seven
-body biases that is 518 plots, and about three minutes of simulation
-for one device at one corner.
+to a 10 µm bound yields 74 lengths, the last at 9.862 µm, which the
+profile gives as 74 geometric points from 280 nm to 9.862 µm. With
+seven body biases that is 518 plots.
 
 ### 1.3 Saved quantities
 
-Each plot records 45 vectors. Beyond the terminal voltages, currents and
-the standard small-signal set:
+Each plot records 43 vectors, which are the swept gate voltage, the
+gate, drain and bulk voltages, the 38 quantities of the device that the
+deck saves, and the length check of §1.2, which ngspice writes as an
+empty column that the converter leaves out. Beyond the standard
+small-signal set:
 
 | vector | purpose |
 |---|---|
@@ -149,9 +198,29 @@ different characterisation, not a longer `save` list.
 ### 1.4 Output format
 
 Binary RAW (`set filetype=binary`) is used in preference to ASCII. For
-this sweep — 45 vectors × 10 923 points × 518 plots — the binary file is
-2.0 GB and is parsed in about a second; the ASCII equivalent is three
-times the size and takes over a minute.
+this sweep, which is 43 vectors × 10 923 points × 518 plots, the binary
+file is 1.9 GB and is parsed in about a second, while the ASCII
+equivalent is three times the size and takes over a minute.
+
+### 1.5 Spectre
+
+For a PDK that has Spectre models, `moslut spectre deck` writes the
+same characterisation as a folder of command-line Spectre netlists,
+from the `[spectre]` table of a profile. Spectre is run once per
+length, as a binned model can change its bin when the length is swept
+inside one run, and each length's netlist sweeps the body bias, then
+V<sub>DS</sub>, then a DC analysis over V<sub>GS</sub>, with every
+value of the grid written out. A POSIX shell script, `run.sh`, runs
+them on the machine that has Spectre, needing nothing there but Spectre
+and the PDK, and writes one gzip-compressed nutbin file per length,
+which `moslut spectre read` reads into a table wherever the files are
+copied to, while `moslut characterise --simulator spectre` does all
+three steps when moslut is installed where Spectre is. BSIM4 in Spectre
+reports its capacitance matrix with the overlap already inside the gate
+terms and the junction capacitances apart from it, so this path stores
+the six totals of §6.1 rather than the parts. It has not been tested
+against a live Spectre, and [docs/spectre.md](docs/spectre.md)
+describes it in full.
 
 ---
 
@@ -170,7 +239,7 @@ legacy ASCII file and a current binary one are handled identically.
 
 `iter_raw_plots()` is a generator. It reads one header, reads exactly
 n<sub>points</sub> × n<sub>variables</sub> × 8 bytes, yields the plot, and
-proceeds to the next. Peak memory is a single plot (about 3.9 MB for
+proceeds to the next. Peak memory is a single plot (about 3.8 MB for
 this sweep) regardless of file length. Binary data is written
 point-major, so the block is reshaped to (n<sub>points</sub>,
 n<sub>variables</sub>) and each column copied out as a contiguous vector.
@@ -203,6 +272,12 @@ positive magnitudes.
 ### 3.2 Validation
 
 The converter refuses to produce a plausible but incorrect database.
+A RAW file from moslut's own deck carries the length and the body bias
+in the title of each plot (§1.2), so each plot is placed by its title,
+the grid is taken from the titles, and a plot written twice, a missing
+point, a title off the grid and a required vector that ngspice flagged
+as not reported are each refused. The order-based checks that follow
+are those for a RAW file from an older deck, without these titles.
 Every plot is checked for the body bias its index implies, for a
 V<sub>GS</sub>/V<sub>DS</sub> grid identical to the first plot's, and for the
 expected point count. The plot count must equal n<sub>L</sub> × n<sub>VSB</sub>;
@@ -237,7 +312,10 @@ writes
 - the description, with `device_type`, `technology`, `model` and
   `corner`, the `simulator` taken from the `Command:` line of the RAW
   header and the `source`, which is the RAW file's name and the title of
-  its first plot,
+  its first plot, or the profile for a table built from one,
+- for a table built from a profile, the profile's name and SHA-256
+  (`profile` and `profile_sha256`), the supply, the temperature and the
+  Pelgrom constants that the profile gives,
 - the axes `L`, `VSB`, `VDS` and `VGS`, always float64,
 - 34 quantities on the (L, V<sub>SB</sub>, V<sub>DS</sub>,
   V<sub>GS</sub>) grid,
@@ -278,8 +356,8 @@ both devices at five corners are 7.6 GB resident rather than 15 GB.
 ## 4. Conventions
 
 These are the conventions of the table format, so they hold for a table
-from any simulator and not only for the ones the decks in `decks/`
-produce.
+from any simulator and not only for the ones that `moslut characterise`
+builds.
 
 ### 4.1 Axis order
 
@@ -405,13 +483,14 @@ entirely overlap.
 
 A table can hold the capacitances in two forms, and it may carry either
 of them or both ([docs/table-format.md §5](docs/table-format.md#5-capacitance-parts-or-totals)).
-The parts are what BSIM reports in ngspice and what the decks save,
-which is the intrinsic matrix with the overlap and junction terms stored
-separately. The totals (`CGG_TOT`, `CGD_TOT`, `CGS_TOT`, `CGB_TOT`,
+The parts are what BSIM reports in ngspice and what the ngspice deck
+saves, which is the intrinsic matrix with the overlap and junction terms
+stored separately. The totals (`CGG_TOT`, `CGD_TOT`, `CGS_TOT`, `CGB_TOT`,
 `CDB_TOT` and `CSB_TOT`) are positive capacitances between two terminals
 with the overlap and, for the drain-bulk and source-bulk totals, the
-junction already included, which are closer to what other simulators and
-other tables give. A total that is stored is used as it is, and one that
+junction already included, which is a form a table may carry when it
+comes from a CSV export, for example, and the form that the Spectre path
+of §1.5 stores. A total that is stored is used as it is, and one that
 is not stored is assembled from the parts when they are all there:
 
 ```
@@ -472,10 +551,23 @@ C<sub>out</sub>, f<sub>3dB</sub>, GBW, the slew rate, the phase margin
 and the other metrics that need a capacitance, with one warning that
 names the missing arrays and the tables, while their DC, gain, noise and
 swing results are unchanged. The input device's transit frequency
-`ft_in` is `ft_est` when the table carries the intrinsic
-C<sub>gg</sub>, so that a full table gives the number it always gave,
-and `ft` otherwise, and it is left out with a warning when the table can
-give neither.
+`ft_in` is `ft`, with C<sub>gg,total</sub> in the denominator, on every
+table that can give C<sub>gg,total</sub>, stored or assembled, as this
+is the capacitance a designer has to drive. Only on a table with the
+intrinsic C<sub>gg</sub> alone is it `ft_est`, with a warning that it
+leaves out the overlaps and so comes out high, and it is left out with
+a warning when the table can give neither. Before this was settled,
+`ft_in` was `ft_est` whenever the table carried the intrinsic
+C<sub>gg</sub>, and on the GF180MCU tables the change takes the 5T
+OTA's NFET pair of the README's example from 757.3 MHz to 653.6 MHz.
+`design.cap(dev, "cgg")` is the total
+gate capacitance in the same way, and `moslut.compare` takes the total
+gate capacitance per width (`cgg_tot_w`) and `ft` as its defaults,
+with `cgg_w` and `ft_est` in their place, and a warning, only on a
+table that carries no overlaps, so at g<sub>m</sub>/I<sub>D</sub> =
+10 V⁻¹, L = 1 µm and V<sub>DS</sub> = 1.2 V the f<sub>T</sub> it gives
+for the GF180MCU NFET is 1.141 GHz rather than the 1.296 GHz of
+`ft_est`.
 
 ### 6.3 Layout dependence
 
@@ -500,7 +592,7 @@ ones it can give.
   them and interpolated as stored. Only I<sub>D</sub>, g<sub>m</sub> and
   g<sub>ds</sub> are required, and `MOSLUT.primitives` holds the ones
   that are present, which are 34 in a GF180MCU database built from the
-  decks and 3 in the smallest table that loads.
+  profile and 3 in the smallest table that loads.
 - Derived quantities are ratios and normalisations, which are
   g<sub>m</sub>/I<sub>D</sub>, g<sub>m</sub>/g<sub>ds</sub>,
   g<sub>ds</sub>/I<sub>D</sub>, I<sub>D</sub>/W, g<sub>m</sub>/W,
@@ -790,6 +882,17 @@ V<sub>DS</sub>. For the PFET at g<sub>m</sub>/I<sub>D</sub> = 10 V⁻¹, L = 1 �
 the solution is 0.9402 V. Current mirrors, diode loads and the 5T OTA
 require this value before any device can be sized.
 
+The small-signal conductance of a diode-connected device is
+g<sub>m</sub> + g<sub>ds</sub>. Where its source is on a rail, as for a
+diode load or the mirror device of the 5T OTA, its source and bulk are
+both at AC ground, so v<sub>bs</sub> = 0 and g<sub>mb</sub> plays no
+part, and the blocks don't add it. They did add it before this was
+corrected, and on the GF180MCU tables, at the defaults of the
+interface's Circuit blocks panel, this made the conductance of the
+NFET diode load 692.5 µS rather than 501.7 µS, and put the mirror pole
+of the 5T OTA of the README at 161.9 MHz rather than 109.9 MHz, with a
+phase margin of 85.9° rather than 83.9°.
+
 ### 12.3 Topologies
 
 | block | reports |
@@ -847,6 +950,26 @@ above by its load; a p-type stack the reverse. Limits are ordered by
 value before labelling, so `V_out_min` is the minimum for either
 polarity.
 
+### 12.6 Node capacitance
+
+The capacitance at a node is the sum of what every device connected to
+it puts there, each read through `design.cap()` (§6.1). At the output
+of the common-source stage this is the load capacitance C<sub>L</sub>,
+the driver's C<sub>db</sub> and C<sub>gd</sub>, and the load device's
+own capacitance, which for a current-source load is its C<sub>db</sub>
+and C<sub>gd</sub>, as its gate is at AC ground and its drain is on the
+output, and for a diode load is its C<sub>db</sub>, C<sub>gs</sub> and
+C<sub>gb</sub>, as its gate is the output and its source and bulk are
+at AC ground (its C<sub>gd</sub> joins two points of the same node, so
+it doesn't count). The load's gate terms were left out before this was
+corrected, and on the GF180MCU tables, at the panel's defaults, the
+diode-loaded NFET stage had a C<sub>out</sub> of 1406 fF rather than
+2784 fF and a GBW of 67.90 MHz rather than 34.30 MHz, while with a
+current-source load C<sub>out</sub> moves only from 1396 fF to
+1427 fF. At the input,
+C<sub>in</sub> = C<sub>gs</sub> + C<sub>gb</sub> + C<sub>gd</sub>(1 + |A<sub>v</sub>|),
+so the gate-drain term carries the Miller effect (§6.2).
+
 ---
 
 ## 13. Design-space search
@@ -897,8 +1020,8 @@ reports the pass count of each constraint individually.
 Each section of the model file — `typical`, `ff`, `ss`, `fs`, `sf` —
 defines the same subcircuit names, so ngspice loads one at a time, and
 `.lib` is resolved before `.control` executes. One netlist per corner
-is required; `scripts/run_corners.sh` generates them from the templates
-in `decks/`.
+is required, and `moslut characterise` writes one for each corner of
+the profile.
 
 Independently of that constraint, a corner is not a coordinate to
 interpolate between. The design question is whether specification is
@@ -970,8 +1093,10 @@ Each block records the assumptions that applied in `result["assumptions"]`.
 
 **Approximations in the analysis**
 
-1. Single dominant pole for f<sub>3dB</sub> and GBW. The 5T OTA's phase
-   margin includes the mirror pole only.
+1. Single dominant pole for f<sub>3dB</sub> and GBW, with every device
+   on the output node contributing its capacitance, the load device
+   included (§12.6). The 5T OTA's phase margin includes the mirror pole
+   only.
 2. V* = 2/(g<sub>m</sub>/I<sub>D</sub>) as the headroom metric; optimistic in
    strong inversion, pessimistic in weak. V<sub>dsat</sub> is reported
    alongside.
@@ -1009,7 +1134,9 @@ Each block records the assumptions that applied in `result["assumptions"]`.
     move, with the direction they move in (a follower's gain and output
     resistance come out high, a cascode's output resistance and gain
     boost low), and they leave out the metrics that report
-    g<sub>mb</sub> itself.
+    g<sub>mb</sub> itself. A diode-connected device whose source is on a
+    rail needs no g<sub>mb</sub>, as its source and bulk are at the same
+    AC ground (§12.2).
 15. On a table with only the intrinsic capacitance matrix, the
     capacitance-dependent metrics are optimistic unless `kit.cgdo_*` or
     `C_*_extra` supply what is missing, and on a table with no
@@ -1017,8 +1144,10 @@ Each block records the assumptions that applied in `result["assumptions"]`.
 16. On a table without V<sub>TH</sub>, `ota_5t` gives only the
     common-mode limit set by its tail, and leaves out the other limit and
     the ICMR.
-17. `ft_in` divides g<sub>m</sub> by the intrinsic C<sub>gg</sub> when
-    the table carries it, and by C<sub>gg,total</sub> otherwise (§6.2).
+17. `ft_in` divides g<sub>m</sub> by C<sub>gg,total</sub> on every
+    table that can give it, and by the intrinsic C<sub>gg</sub>, with a
+    warning that the result is optimistic, only on a table that cannot
+    (§6.2).
 18. On a table without V<sub>dsat</sub>, the validity mask takes
     V<sub>ov</sub> as the saturation voltage, and on one without either
     it takes V*, which is the most conservative of the three (§9).

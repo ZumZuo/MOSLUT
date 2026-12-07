@@ -460,21 +460,31 @@ The test suite constructs an analytic device model of its own, so it
 passes with no simulation data present; the tests that need the real
 databases are skipped until those exist.
 
-The characterisation databases are not in the repository — they are
+The characterisation tables are not in the repository, as they are
 about 550 MB each. With the environment sourced, `PDK_ROOT` and
-`ngspice` are already set, and each database is one command and about
-four minutes:
+`ngspice` are already set, and one command builds both typical
+GF180MCU tables, which took 1 min 37 s with three ngspice processes on
+a six-core machine:
 
 ```bash
-scripts/run_corners.sh nfet typical
-scripts/run_corners.sh pfet typical
+moslut characterise gf180mcu --corner typical --jobs 3 --out data
 ```
 
 [Characterisation](../README.md#characterisation) in the top-level
-README has the details. Then:
+README and [docs/ngspice.md](../docs/ngspice.md) have the details. The
+interface still finds its tables by the names
+`gf180_<nfet|pfet>_3v3_<corner>.npz`, so for now we rename the two
+tables,
 
 ```bash
-moslut-ui
+mv data/gf180mcu_nfet_03v3_typical.npz data/gf180_nfet_3v3_typical.npz
+mv data/gf180mcu_pfet_03v3_typical.npz data/gf180_pfet_3v3_typical.npz
+```
+
+and then
+
+```bash
+moslut ui
 ```
 
 serves the design interface at `http://127.0.0.1:8765/`.

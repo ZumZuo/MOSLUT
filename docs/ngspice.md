@@ -31,7 +31,7 @@ profile keeps the facts about the devices (the type, the supply, the
 width and the grid) apart from the facts about each simulator (the
 library line, the corner sections, the instance line, the device path
 and the length scale), so the same devices can also be described for
-Spectre on another machine, which is covered in its own page.
+Spectre on another machine, which is covered in [spectre.md](spectre.md).
 
 The profile format is described in the docstring of `moslut/pdk.py`,
 and in this page we go through how a profile is used and checked.
@@ -159,9 +159,13 @@ process runs on a single thread.
 The time it takes depends mostly on the size of the grid and on how
 long the PDK takes to load:
 
-- A GF180 table takes about four minutes with the grid above, as its
-  library loads in a fraction of a second and almost all of the time is
-  spent in the sweep.
+- A GF180 table takes about two and a half minutes with the grid above
+  on one ngspice process, as its library loads in a fraction of a
+  second and almost all of the time is spent in the sweep. With
+  `--jobs 3` on a six-core machine, a table took 53 s, and
+  `moslut characterise gf180mcu --corner typical --jobs 3` built both
+  typical tables in 1 min 37 s, with a peak memory of about 2 GB, which
+  is the building and checking of the table rather than ngspice.
 - The SKY130 library takes about 34 s to load in each ngspice process,
   which is paid once for each process rather than for each sweep, so
   with `--jobs` it is paid by every process. We timed 20 of the 280 sweeps
