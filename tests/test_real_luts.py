@@ -290,7 +290,9 @@ def test_reference_ota_matches_its_measured_operating_point(real_kit):
         "Av": 247.533,
         "GBW": 11.694e6,
         "SR": 9.79675e6,
-        "PM_est": 85.875,
+        # 85.875 before the mirror pole stopped counting gmb, as the
+        # diode's source and bulk are both on the rail.
+        "PM_est": 83.9246,
         "power": 66.0e-6,
         "W_in": 14.8694e-6,
         "W_load": 19.9729e-6,

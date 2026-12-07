@@ -2011,14 +2011,19 @@ def plot_gmid_length_map(
     in SI at every point as on the other plots.
     """
 
-    # The map reads each point at the table's characterisation width,
-    # where there is no device to give a current or a width of its own.
+    # A bare table is read at its characterisation width, where there is
+    # no device to give a current or a width of its own, while a sized
+    # device (the interface's, with ID or W held) does give them, as the
+    # sweeps already allow.
+    sized = hasattr(lut, "_ratio_at")
+
     for name in (
         expression_names(quantity) if is_expression(quantity)
         else [quantity]
     ):
-        if name in _SIZING_QUANTITIES or (
-            is_expression(quantity) and name.lower() in ("w", "w_eff")
+        if not sized and (
+            name in _SIZING_QUANTITIES
+            or (is_expression(quantity) and name.lower() in ("w", "w_eff"))
         ):
             raise ValueError(
                 f"The map reads the table at its characterisation width, "
