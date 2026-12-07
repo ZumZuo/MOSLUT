@@ -1019,7 +1019,7 @@ def test_moslut_import_csv_with_a_map_file(tmp_path, capsys):
     map_file.write_text(
         "[columns]\n"
         "id = { column = \"I(VD)\", sign = -1 }\n"
-        "gm = { column = \"gm_mS\", unit = \"mS\" }\n"
+        "gm = { column = \"gm_mS\", scale = 1e-3 }\n"
         "\n"
         "[meta]\n"
         "technology = \"synthetic\"\n"
@@ -1046,7 +1046,7 @@ def test_moslut_import_csv_with_a_map_file(tmp_path, capsys):
     assert printed.startswith("Read sweep.csv: 120 rows, comma-separated\n")
     assert "  L        'L (um)', in um\n" in printed
     assert "  ID       'I(VD)', negated, from the map\n" in printed
-    assert "  GM       'gm_mS', in mS\n" in printed
+    assert "  GM       'gm_mS', scaled by 0.001\n" in printed
     assert "  GMB      'M0:gmbs'\n" in printed
     assert "Ignored\n  'M0:region' (not a moslut name)\n" in printed
     assert (

@@ -45,7 +45,9 @@ L (um),vsb,vds,vgs,/I0/M0:id,/I0/M0:gm,/I0/M0:gds
 ```
 
 The first line that is not blank and not a comment (a line starting
-with `#` or `*`) is the header. The delimiter is found from the header
+with `#` or `*`) is the header, or the comment just above it when that
+line holds only numbers, as `numpy.savetxt()` writes the header as a
+comment. The delimiter is found from the header
 and the first row, among a comma, a semicolon, a tab and whitespace,
 and it can also be given with `--delimiter`.
 

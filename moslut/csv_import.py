@@ -11,10 +11,13 @@ The file
 --------
 The first line that is not blank and not a comment (a line starting
 with "#" or "*") is the header, and every line after it is one bias
-point, which is what we call the long format. The delimiter is found
-from the header and the first row when it isn't given, among a comma, a
-semicolon, a tab and whitespace. With whitespace, a unit in brackets
-that follows a name after a space ("gm (S)") is kept with that name.
+point, which is what we call the long format. When that first line
+holds only numbers, the comment just above it is taken as the header,
+as numpy.savetxt() writes it ("# L,VSB,VDS,VGS,..."). The delimiter
+is found from the header and the first row when it isn't given, among
+a comma, a semicolon, a tab and whitespace. With whitespace, a unit in
+brackets that follows a name after a space ("gm (S)") is kept with
+that name.
 
 The four axes L, VSB, VDS and VGS are columns, where VSB may be left
 out, in which case it is a single point at 0 V, and L and VDS may be
