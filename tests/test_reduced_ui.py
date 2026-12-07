@@ -49,12 +49,19 @@ from moslut.ui import (
 # Sessions
 # ----------------------------------------------------------------------
 
+_MATRIX = ("CGG", "CGD", "CGS", "CGB", "CDB", "CSB")
+
 KEEP = {
     "minimal": MINIMAL_ARRAYS,
     "totals": TOTALS_ARRAYS,
     # Only the model's saturation voltage on top of the minimum, which
     # used to be enough for the page to claim the overlap was included.
     "vdsat": MINIMAL_ARRAYS + ("VDSAT",),
+    # The intrinsic matrix with only some of the parts or totals, where
+    # some pairs are physical and the rest intrinsic only.
+    "overlaps": MINIMAL_ARRAYS + _MATRIX + ("CGDO", "CGSO"),
+    "junctions": MINIMAL_ARRAYS + _MATRIX + ("CAPBD", "CAPBS"),
+    "cgd_tot": MINIMAL_ARRAYS + _MATRIX + ("CGD_TOT",),
 }
 
 
@@ -272,6 +279,9 @@ def test_state_starts_on_a_totals_table(totals_api, minimal_api, extended_api):
         ("base", False),
         ("minimal", False),
         ("vdsat", False),
+        ("overlaps", False),
+        ("junctions", False),
+        ("cgd_tot", False),
     ],
 )
 def test_extended_means_the_overlap_and_junction_are_included(
@@ -843,12 +853,63 @@ def test_a_chart_with_nothing_swept_says_what_the_table_lacks(minimal_api):
 
     assert str(caught.value) == _refusal(lut, "gmb")
 
-    result = minimal_api.plot(_chart(lut, rows, ["gm", "=gm/cgd_tot"]))
-    (values,) = result["values"]
+    # An expression trace is what was asked for as much as a plain one,
+    # so it is refused in the same way, swept or not.
+    with pytest.raises(MissingQuantity) as caught:
+        minimal_api.plot(_chart(lut, rows, ["gm", "=gm/cgd_tot"]))
 
-    assert values["sections"][0]["note"] == _refusal(
+    assert str(caught.value) == _refusal(
         lut, "cgd_tot", purpose="the expression gm/cgd_tot"
     )
+
+
+def test_an_also_report_expression_still_degrades(minimal_api):
+    lut = minimal_api.session.lut("nfet")
+
+    result = minimal_api.calculate({
+        "device": "nfet",
+        "rows": _known(lut, ID="100u"),
+        "expressions": "gm/cgd_tot",
+    })
+
+    assert result["sections"][0]["note"] == _refusal(
+        lut, "cgd_tot", purpose="the expression gm/cgd_tot"
+    )
+    assert result["sections"][0]["rows"][0]["values"] == ["-"]
+
+
+def test_an_expression_names_every_array_the_table_lacks(minimal_api):
+    lut = minimal_api.session.lut("nfet")
+    expected = (
+        "The expression gmb/cgg needs cgg and gmb, which the "
+        f"{lut.label} table does not carry."
+    )
+
+    # As a plain chart trace, swept and not.
+    for rows in ({"ID": "100u"}, {"gm/ID": "5:20"}):
+        with pytest.raises(MissingQuantity) as caught:
+            minimal_api.plot(_chart(lut, rows, ["=gmb/cgg"]))
+
+        assert str(caught.value) == expected
+        assert caught.value.missing == ("cgg", "gmb")
+
+    # As a calculator row.
+    with pytest.raises(MissingQuantity) as caught:
+        minimal_api.calculate({
+            "device": "nfet",
+            "rows": _known(lut, **{"=gmb/cgg": "0.1"}),
+        })
+
+    assert str(caught.value) == expected
+
+    # As an "Also report" expression, which gives its note instead.
+    result = minimal_api.calculate({
+        "device": "nfet",
+        "rows": _known(lut, ID="100u"),
+        "expressions": "gmb/cgg",
+    })
+
+    assert result["sections"][0]["note"] == expected
 
 
 # ----------------------------------------------------------------------
@@ -1069,3 +1130,353 @@ def test_matching_names_a_missing_fact_without_the_sweep_note(
     assert str(caught.value) == (
         f"The {lut.label} table does not carry gmb."
     )
+
+
+# ----------------------------------------------------------------------
+# Tables with only some of the capacitance parts
+# ----------------------------------------------------------------------
+
+@pytest.mark.parametrize(
+    "kind, note",
+    [
+        ("extended", "physical: intrinsic plus overlap or junction"),
+        ("totals", "physical: stored as totals, overlap and junction included"),
+        ("overlaps",
+         "physical: intrinsic plus overlap or junction, except cdb and csb, "
+         "which are intrinsic only"),
+        ("junctions",
+         "physical: intrinsic plus overlap or junction, except cgg, cgs and "
+         "cgd, which are intrinsic only"),
+        ("cgd_tot",
+         "physical: intrinsic plus overlap or junction, except cgg, cgs, cdb "
+         "and csb, which are intrinsic only"),
+    ],
+)
+def test_the_capacitance_note_says_which_pairs_are_physical(
+    tmp_path, kind, note
+):
+    """
+    The note is the table's own judgement of each pair, the one the
+    blocks and moslut check use, so a table with only some of the parts
+    is not called physical over rows that are intrinsic only.
+    """
+
+    api = _api(tmp_path, kind)
+    lut = api.session.lut("nfet")
+
+    result = api.calculate(
+        {"device": "nfet", "rows": _known(lut, ID="100u")}
+    )
+
+    (capacitance,) = [
+        sec for sec in result["sections"] if sec["title"] == "Capacitance"
+    ]
+
+    assert capacitance["note"] == note
+
+
+# ----------------------------------------------------------------------
+# Tables of different widths
+# ----------------------------------------------------------------------
+
+def test_each_column_is_at_its_own_tables_width(tmp_path):
+    for device, W in (("nfet", 2e-6), ("pfet", 10e-6)):
+        write_reduced_lut(
+            tmp_path / f"gf180_{device}_3v3_typical.npz",
+            keep=TOTALS_ARRAYS,
+            device_type=device,
+            W=W,
+        )
+
+    api = Api(Session(tmp_path, VDD=3.3))
+    lut = api.session.lut("nfet")
+
+    result = api.calculate({"device": "both", "rows": _known(lut)})
+    at = "the characterised W = 2 µm (NFET), 10 µm (PFET)"
+
+    assert at in result["notes"][0]
+
+    sections = {sec["title"]: sec for sec in result["sections"]}
+
+    assert sections["Capacitance"]["note"].endswith(at)
+
+    # Two columns at two widths are not compared for what scales with
+    # the width, but they are for what doesn't.
+    rows = {
+        row["key"]: row
+        for sec in result["sections"] for row in sec["rows"]
+    }
+
+    assert rows["gm"]["ratio"] == "-"
+    assert rows["gm_id"]["ratio"] != "-"
+
+
+def test_equal_widths_keep_one_width_and_the_ratio(totals_api):
+    lut = totals_api.session.lut("nfet")
+
+    result = totals_api.calculate({"device": "both", "rows": _known(lut)})
+    width = f"{lut.W * 1e6:.3g} µm"
+
+    assert f"the characterised W = {width};" in result["notes"][0]
+
+    rows = {
+        row["key"]: row
+        for sec in result["sections"] for row in sec["rows"]
+    }
+
+    assert rows["gm"]["ratio"] != "-"
+
+
+# ----------------------------------------------------------------------
+# What the page offers
+# ----------------------------------------------------------------------
+
+def test_each_device_offers_what_its_own_tables_carry(tmp_path):
+    api = _api(tmp_path, "minimal", "totals")
+    devices = api.state({})["devices"]
+
+    assert "cgg_tot" in devices["pfet"]["quantities"]
+    assert "gmb" in devices["pfet"]["quantities"]
+    assert "cgg_tot" not in devices["nfet"]["quantities"]
+
+
+def test_a_device_offers_what_any_corner_carries(tmp_path):
+    for corner, keep in (("typical", MINIMAL_ARRAYS), ("ss", TOTALS_ARRAYS)):
+        for device in ("nfet", "pfet"):
+            write_reduced_lut(
+                tmp_path / f"gf180_{device}_3v3_{corner}.npz",
+                keep=keep,
+                device_type=device,
+                corner=corner,
+            )
+
+    api = Api(Session(tmp_path, VDD=3.3))
+    state = api.state({})
+
+    assert state["nominal"] == "typical"
+
+    quantities = state["devices"]["nfet"]["quantities"]
+
+    assert "cgg_tot" in quantities and "gmb" in quantities
+
+    # The nominal table's own come first, in its order.
+    nominal = [
+        q for q in api.session.lut("nfet").available_quantities if q != "id"
+    ]
+
+    assert quantities[:len(nominal)] == nominal
+
+
+# ----------------------------------------------------------------------
+# Blocks and corners on reduced tables
+# ----------------------------------------------------------------------
+
+def _block_values(api, name):
+    lut = api.session.lut("nfet")
+    values = {
+        field["name"]: field["default"] for field in ui.BLOCK_FORMS[name]
+    }
+
+    # The synthetic axes are narrower than the real ones.
+    for key in list(values):
+        if key.startswith("L") and isinstance(values[key], (int, float)):
+            values[key] = lut.L[1] * 1e6
+
+    return values
+
+
+@pytest.mark.parametrize("name", ui.BLOCK_ORDER)
+@pytest.mark.parametrize("kind", ["minimal", "totals"])
+def test_every_block_runs_on_a_reduced_table(tmp_path, kind, name):
+    api = _api(tmp_path, kind)
+
+    result = api.block({"block": name, "values": _block_values(api, name)})
+
+    assert result["topology"]
+    assert result["sections"]
+
+    if kind == "minimal":
+        # Each warning that says what a table lacks names the table.
+        lacking = [
+            text for text in result["warnings"]
+            if "carries no" in text or "lacks" in text
+        ]
+
+        assert all(
+            "synthetic_nfet (typical)" in text
+            or "synthetic_pfet (typical)" in text
+            for text in lacking
+        )
+
+
+@pytest.mark.parametrize("kind", ["minimal", "totals"])
+def test_the_corners_view_gives_the_blocks_warnings(tmp_path, kind):
+    api = _api(tmp_path, kind)
+
+    block = api.block(
+        {"block": "ota_5t", "values": _block_values(api, "ota_5t")}
+    )
+    corners = api.corners(
+        {"block": "ota_5t", "values": _block_values(api, "ota_5t")}
+    )
+
+    assert corners["warnings"] == block["warnings"]
+
+    if kind == "minimal":
+        assert corners["warnings"]
+
+
+def test_the_corners_view_says_which_corners_a_row_is_missing_at(tmp_path):
+    for corner, keep in (("typical", MINIMAL_ARRAYS), ("ss", TOTALS_ARRAYS)):
+        for device in ("nfet", "pfet"):
+            write_reduced_lut(
+                tmp_path / f"gf180_{device}_3v3_{corner}.npz",
+                keep=keep,
+                device_type=device,
+                corner=corner,
+            )
+
+    api = Api(Session(tmp_path, VDD=3.3))
+    result = api.corners(
+        {"block": "ota_5t", "values": _block_values(api, "ota_5t")}
+    )
+
+    rows = {
+        row["key"]: row
+        for sec in result["sections"] for row in sec["rows"]
+    }
+
+    # The nominal table has no capacitance, but ss does, so the row is
+    # there and says it is not at typical.
+    assert rows["GBW"]["missing"] == ["typical"]
+    assert rows["Av"]["missing"] == []
+    assert any(text.startswith("typical: ") for text in result["warnings"])
+
+
+# ----------------------------------------------------------------------
+# A table's name from its file is text, not markup
+# ----------------------------------------------------------------------
+
+_MARKUP = """nfet<img src=x onerror="alert('&')">"""
+
+
+def test_a_tables_name_reaches_the_page_as_text(tmp_path):
+    for device in ("nfet", "pfet"):
+        write_reduced_lut(
+            tmp_path / f"gf180_{device}_3v3_typical.npz",
+            keep=MINIMAL_ARRAYS,
+            device_type=device,
+            meta={"device": _MARKUP},
+        )
+
+    api = Api(Session(tmp_path, VDD=3.3))
+    lut = api.session.lut("nfet")
+
+    assert lut.label == f"{_MARKUP} (typical)"
+
+    escaped = """nfet&lt;img src=x onerror="alert('&amp;')"&gt;"""
+
+    block = api.block(
+        {"block": "ota_5t", "values": _block_values(api, "ota_5t")}
+    )
+    corners = api.corners(
+        {"block": "ota_5t", "values": _block_values(api, "ota_5t")}
+    )
+    calculated = api.calculate(
+        {"device": "nfet", "rows": _known(lut, ID="100u"),
+         "expressions": "gmb/gm"}
+    )
+
+    texts = (
+        block["warnings"]
+        + corners["warnings"]
+        + calculated["notes"]
+        + [sec["note"] or "" for sec in calculated["sections"]]
+    )
+
+    assert any(escaped in text for text in texts)
+    assert not any("<img" in text for text in texts)
+
+
+def test_the_page_escapes_what_comes_from_a_file():
+    from moslut.ui_page import PAGE
+
+    # The corners, the models and the failures name files and tables.
+    assert "${r.corners.map(escapeHtml)" in PAGE
+    assert "${escapeHtml(n.model)} / ${escapeHtml(p.model)}" in PAGE
+    assert "${escapeHtml(c)}</b>: ${escapeHtml(m)}" in PAGE
+    assert 'value="${escapeHtml(o)}"' in PAGE
+    assert "html + messages(r)" in PAGE
+
+
+# ----------------------------------------------------------------------
+# A request the interface can't serve is a 400 with a plain message
+# ----------------------------------------------------------------------
+
+def _post(api, action, payload):
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.api = api
+
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/{action}",
+        data=json.dumps(payload).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+
+    try:
+        with pytest.raises(urllib.error.HTTPError) as caught:
+            urllib.request.urlopen(request, timeout=60)
+
+        return caught.value.code, json.loads(caught.value.read())["error"]
+
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.mark.parametrize("quantity", ["ID", "W", "W_eff", "=ID/gm"])
+def test_a_map_of_a_size_without_a_size_is_a_400(extended_api, quantity):
+    lut = extended_api.session.lut("nfet")
+    rows = {"gm/ID": "5:20", "L": f"{lut.L[0]:.4g}:{lut.L[-1]:.4g}"}
+
+    code, error = _post(extended_api, "plot", _chart(lut, rows, [quantity]))
+
+    assert code == 400
+    assert error.startswith("A map of ")
+    assert "needs the device sized" in error
+
+
+def test_a_map_of_a_size_draws_once_the_device_is_sized(extended_api):
+    lut = extended_api.session.lut("nfet")
+    rows = {
+        "gm/ID": "5:20",
+        "L": f"{lut.L[0]:.4g}:{lut.L[-1]:.4g}",
+        "ID": "10u",
+    }
+
+    result = extended_api.plot(_chart(lut, rows, ["W"]))
+
+    assert result["png"]
+
+
+def test_an_unknown_corner_is_a_400(extended_api):
+    lut = extended_api.session.lut("nfet")
+
+    code, error = _post(
+        extended_api,
+        "calculate",
+        {"device": "nfet", "rows": _known(lut), "corner": "ss"},
+    )
+
+    assert code == 400
+    assert error == "No corner 'ss'. The corners are: typical."
+
+
+def test_an_unknown_block_on_the_corners_view_is_a_400(extended_api):
+    code, error = _post(extended_api, "corners", {"block": "nope"})
+
+    assert code == 400
+    assert error.startswith("Unknown block 'nope'.")

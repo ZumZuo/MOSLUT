@@ -288,7 +288,14 @@ class Session:
         if corner in (None, "", "nominal"):
             return corners.nominal_kit
 
-        return corners[corner]
+        try:
+            return corners[corner]
+
+        except KeyError:
+            raise ValueError(
+                f"No corner '{corner}'. The corners are: "
+                f"{', '.join(corners)}."
+            ) from None
 
     def lut(self, device, corner=None):
         return self.kit(corner).device(device)
@@ -303,6 +310,17 @@ class Session:
 
         for name in ("nfet", "pfet"):
             lut = kit.device(name)
+
+            # The page offers a chart or a form whatever its device's
+            # tables carry at any corner, the nominal one's first, as a
+            # corner other than the nominal one may carry more.
+            offered = []
+
+            for _, one in [(None, kit), *corners.items()]:
+                offered += [
+                    q for q in one.device(name).available_quantities
+                    if q != "id" and q not in offered
+                ]
 
             panels[name] = {
                 "model": lut.model,
@@ -328,7 +346,7 @@ class Session:
                 # "ID" now reports whenever nothing else is sized, so
                 # offering both would be the same number twice.
                 "quantities": (
-                    [q for q in lut.available_quantities if q != "id"]
+                    offered
                     + list(BIAS_QUANTITIES)
                     + list(SIZING_QUANTITIES)
                 ),
@@ -394,6 +412,16 @@ _PROSE_PATTERN = re.compile(
     )
     + ")(?![A-Za-z0-9_])"
 )
+
+
+def _prose(text):
+    """
+    A message for the page, which sets it as markup. A table's name
+    comes from its file and may hold < or &, so we escape the text
+    before typeset() adds its subscripts.
+    """
+
+    return typeset(html.escape(text, quote=False))
 
 
 def typeset(text):
@@ -1600,16 +1628,17 @@ BIAS_QUANTITIES = ("VGS", "VDS", "VSB", "L")
 # junction for the page to say the capacitances are physical. These are
 # the four that database.check() looks for when it reports on the
 # terminal capacitances.
-_TERMINAL_TOTALS = ("cgs_tot", "cgd_tot", "cdb_tot", "csb_tot")
+_TERMINAL_PAIRS = ("cgs", "cgd", "cdb", "csb")
 
 
 def _overlap_included(lut):
     """
     Whether the table's terminal capacitances include the overlap and
-    the junction, either stored as totals or assembled from the parts.
+    the junction, either stored as totals or assembled from the parts,
+    as the table itself judges it.
     """
 
-    return all(lut.has(name) for name in _TERMINAL_TOTALS)
+    return lut.gives_physical_capacitance(*_TERMINAL_PAIRS)
 
 
 def _missing(lut, name, purpose=None):
@@ -1635,6 +1664,46 @@ def _missing(lut, name, purpose=None):
     return None
 
 
+def _expression_problem(lut, expression, names):
+    """
+    What is wrong with an expression whose `names` are not among what
+    the table offers, or None when nothing is. A name that is not a
+    quantity at all gives a plain ValueError, as that is a mistake in
+    the expression, and otherwise one MissingQuantity names every array
+    the table lacks for the expression rather than only the first.
+    """
+
+    purpose = f"the expression {expression}"
+    errors = []
+
+    for name in names:
+        error = _missing(lut, name, purpose=purpose)
+
+        if error is not None:
+            errors.append(error)
+
+        elif not lut.knows(name):
+            return ValueError(
+                f"'{name}' in '{expression}' is not a quantity."
+            )
+
+    if not errors:
+        return None
+
+    missing = []
+
+    for error in errors:
+        missing += [array for array in error.missing if array not in missing]
+
+    return MissingQuantity(
+        expression,
+        missing=missing,
+        table=lut.label,
+        purpose=purpose,
+        hint=next((error.hint for error in errors if error.hint), None),
+    )
+
+
 def _check_quantities(lut, names):
     """
     Reject a quantity the table cannot report, before any sweeping.
@@ -1658,22 +1727,18 @@ def _check_quantities(lut, names):
             continue
 
         if plotting.is_expression(name):
-            expression = name[1:].strip()
+            problem = _expression_problem(
+                lut,
+                name[1:].strip(),
+                [
+                    used for used in plotting.expression_names(name)
+                    if used not in available
+                    and used.lower() not in lowered
+                ],
+            )
 
-            for used in plotting.expression_names(name):
-                if used in available or used.lower() in lowered:
-                    continue
-
-                missing = _missing(
-                    lut, used, purpose=f"the expression {expression}"
-                )
-
-                if missing is not None:
-                    raise missing
-
-                raise ValueError(
-                    f"'{used}' in '{expression}' is not a quantity."
-                )
+            if problem is not None:
+                raise problem
 
             continue
 
@@ -2309,22 +2374,17 @@ def _given_from_rows(rows, lut):
             continue
 
         if plotting.is_expression(variable):
-            expression = variable[1:].strip()
+            problem = _expression_problem(
+                lut,
+                variable[1:].strip(),
+                [
+                    used for used in plotting.expression_names(variable)
+                    if used not in known and used.lower() not in lowered
+                ],
+            )
 
-            for used in plotting.expression_names(variable):
-                if used in known or used.lower() in lowered:
-                    continue
-
-                missing = _missing(
-                    lut, used, purpose=f"the expression {expression}"
-                )
-
-                if missing is not None:
-                    raise missing
-
-                raise ValueError(
-                    f"'{used}' in '{expression}' is not a quantity."
-                )
+            if problem is not None:
+                raise problem
 
         elif variable not in known:
             if variable.lower() not in lowered:
@@ -2577,27 +2637,54 @@ def _physical_capacitance(op, terminal):
 
 def _capacitance_kind(lut, op):
     """
-    What the Capacitance section holds for one table, which is "stored"
-    totals, totals assembled from "parts", the "intrinsic" terms only,
-    or None when there is no capacitance at all.
+    What the Capacitance section holds for one table, as (kind, rows).
+    The kind is "stored" totals, totals assembled from "parts", the
+    "intrinsic" terms only, "partial" when some pairs are physical and
+    the rest intrinsic only, or None when there is no capacitance at
+    all, and rows names the pairs that are intrinsic only. We ask the
+    table how it gives each pair the section shows, so the note agrees
+    with the blocks and with moslut check on every kind of table.
     """
 
-    totals = [
-        parts
-        for name, parts in lut.available_totals.items()
-        if name in op
+    shown = [
+        pair for pair in _INTRINSIC_PAIRS
+        if pair in op or f"{pair}_tot" in op
     ]
 
-    if any(parts is None for parts in totals):
-        return "stored"
+    if not shown:
+        return None, ()
 
-    if totals:
-        return "parts"
+    forms = {pair: lut.capacitance_form(pair) for pair in shown}
+    intrinsic = tuple(
+        pair for pair in shown if forms[pair] not in ("stored", "assembled")
+    )
 
-    if any(key in op for key in _INTRINSIC_PAIRS):
-        return "intrinsic"
+    if len(intrinsic) == len(shown):
+        return "intrinsic", intrinsic
 
-    return None
+    if intrinsic:
+        return "partial", intrinsic
+
+    if all(form == "stored" for form in forms.values()):
+        return "stored", ()
+
+    return "parts", ()
+
+
+def _capacitance_text(kind, rows, *, alone):
+    """
+    The words for one table's kind: the whole note when every column
+    is of that kind, else the phrase that follows its device's name.
+    """
+
+    if kind != "partial":
+        return _CAPACITANCE_NOTES[kind][0 if alone else 1]
+
+    return (
+        f"physical{':' if alone else ','} intrinsic plus overlap or "
+        f"junction, except {_spoken(rows)}, which "
+        f"{'is' if len(rows) == 1 else 'are'} intrinsic only"
+    )
 
 
 def _capacitance_note(cases):
@@ -2608,15 +2695,16 @@ def _capacitance_note(cases):
     """
 
     kinds = [
-        (device, _capacitance_kind(lut, op))
+        (device, *_capacitance_kind(lut, op))
         for device, lut, op in _tables(cases)
     ]
 
-    if len({kind for _, kind in kinds}) == 1:
-        return _CAPACITANCE_NOTES[kinds[0][1]][0]
+    if len({(kind, rows) for _, kind, rows in kinds}) == 1:
+        return _capacitance_text(kinds[0][1], kinds[0][2], alone=True)
 
     return ". ".join(
-        f"{device}: {_CAPACITANCE_NOTES[kind][1]}" for device, kind in kinds
+        f"{device}: {_capacitance_text(kind, rows, alone=False)}"
+        for device, kind, rows in kinds
     )
 
 
@@ -2673,22 +2761,17 @@ def _expression_value(expression, op, lut):
 
     lowered = {key.lower() for key in op}
 
-    for name in plotting.expression_names("=" + expression):
-        if name in op or name.lower() in lowered:
-            continue
+    problem = _expression_problem(
+        lut,
+        expression,
+        [
+            name for name in plotting.expression_names("=" + expression)
+            if name not in op and name.lower() not in lowered
+        ],
+    )
 
-        missing = _missing(
-            lut, name, purpose=f"the expression {expression}"
-        )
-
-        if missing is not None:
-            return np.nan, str(missing)
-
-        if not lut.knows(name):
-            return (
-                np.nan,
-                f"'{name}' in '{expression}' is not a quantity.",
-            )
+    if problem is not None:
+        return np.nan, str(problem)
 
     return plotting.evaluate_expression("=" + expression, op), None
 
@@ -2715,6 +2798,32 @@ def _calculation_report(cases, expressions=()):
     given = set().union(*(case["given"] for case in cases))
     solved = set().union(*(case["result"]["solved"] for case in cases))
     width_given = cases[0]["result"]["width_given"]
+
+    # Each table's own characterised width, which the columns are at
+    # when nothing is sized. Tables of different widths are named each
+    # with its own.
+    widths = []
+
+    for device, lut, _ in _tables(cases):
+        one = f"{lut.W * 1e6:.3g} \u00b5m"
+
+        if one not in [w for w, _ in widths]:
+            widths.append((one, device))
+
+    if len(widths) == 1:
+        width = widths[0][0]
+    else:
+        width = ", ".join(f"{w} ({device})" for w, device in widths)
+
+    # Two columns at two different widths can't be compared for a
+    # quantity that scales with the width.
+    unequal = not width_given and len(widths) > 1
+
+    def scales(key, label):
+        if label is not None:
+            return _depends_on_width("=" + key)
+
+        return bool(_width_power(key))
 
     def carried(key):
         return any(key in op for op in ops)
@@ -2771,12 +2880,12 @@ def _calculation_report(cases, expressions=()):
                 f"{n / p:.4g}"
                 if isinstance(n, float) and isinstance(p, float)
                 and np.isfinite(n) and np.isfinite(p) and p != 0
+                and not (unequal and scales(key, label))
                 else "-"
             )
 
         return entry
 
-    width = f"{cases[0]['lut'].W * 1e6:.3g} \u00b5m"
     at_char = f"at the characterised W = {width}"
 
     sections = []
@@ -2902,7 +3011,7 @@ def _calculation_report(cases, expressions=()):
     for case in cases:
         for note in case["result"]["notes"]:
             prefix = f"{case['heading']}: " if case["heading"] else ""
-            notes.append(typeset(prefix + note))
+            notes.append(typeset(prefix + html.escape(note, quote=False)))
 
     return {
         "columns": [case["heading"] for case in cases],
@@ -3045,10 +3154,10 @@ class Api:
             "devices": devices,
             "device_labels": device_labels,
             "warnings": [
-                typeset(text) for text in result.get("warnings", [])
+                _prose(text) for text in result.get("warnings", [])
             ],
             "assumptions": [
-                typeset(text) for text in result.get("assumptions", [])
+                _prose(text) for text in result.get("assumptions", [])
             ],
         }
 
@@ -3222,6 +3331,12 @@ class Api:
 
         name = payload.get("block", "ota_5t")
 
+        if name not in BLOCK_FORMS:
+            raise ValueError(
+                f"Unknown block '{name}'. Available: "
+                f"{', '.join(BLOCK_ORDER)}."
+            )
+
         values = _to_si(BLOCK_FORMS[name], payload.get("values", {}))
         values = {
             key: value
@@ -3253,6 +3368,9 @@ class Api:
                     if np.isfinite(spread)
                     else "-"
                 ),
+                # The corners whose tables could not give it, so the
+                # row is taken over the others only.
+                "missing": entry.get("missing_corners", []),
             }
 
         sections = [
@@ -3270,6 +3388,7 @@ class Api:
             "nominal": summary["nominal_corner"],
             "sections": sections,
             "failures": summary["failures"],
+            "warnings": [_prose(text) for text in summary["warnings"]],
         }
 
     def plot(self, payload):
@@ -3295,15 +3414,15 @@ class Api:
         ):
             # The report shows everything the table has, so a trace
             # naming something it lacks would otherwise just not be
-            # there. The expressions are checked in the report itself.
+            # there. A trace is what was asked for, so a plain one and
+            # an expression are refused alike, as on a swept chart.
             for chart in charts:
-                plain = [
-                    name for name in chart.get("quantities") or []
-                    if name and not plotting.is_expression(name)
+                traces = [
+                    name for name in chart.get("quantities") or [] if name
                 ]
 
                 for _, one in _devices_for(kit, chart.get("device") or "nfet"):
-                    _check_quantities(one, plain)
+                    _check_quantities(one, traces)
 
             return {
                 "values": [
@@ -3386,12 +3505,30 @@ class Api:
                     "needs a single device rather than both."
                 )
 
+            # The bare table has no drain current or width of its own
+            # at a point, only the sized device has.
+            device = plan["devices"][0][1]
+            sizing = [
+                name for name in (
+                    plotting.expression_names(quantity)
+                    if plotting.is_expression(quantity)
+                    else [quantity]
+                )
+                if name in SIZING_QUANTITIES
+            ]
+
+            if sizing and not isinstance(device, SizedDevice):
+                raise ValueError(
+                    f"A map of {_spoken(sizing)} needs the device sized. "
+                    f"Give ID or W a value, with the gm/ID and L ranges."
+                )
+
             low_g, high_g = plan["ranges"]["gate"]
             low_l, high_l = plan["ranges"]["L"]
             _sane("L", high_l)
 
             fig, _ = plotting.plot_gmid_length_map(
-                plan["devices"][0][1],
+                device,
                 quantity,
                 VDS=plan["held"].get("VDS", 1.2),
                 VSB=plan["held"].get("VSB", 0.0),

@@ -809,7 +809,7 @@ function field(f) {
       ? (f.default || []) : [f.default];
 
     const opts = f.options.map(o =>
-      `<option value="${o}"${chosen.includes(o) ? " selected" : ""}>${o}</option>`).join("");
+      `<option value="${escapeHtml(o)}"${chosen.includes(o) ? " selected" : ""}>${escapeHtml(o)}</option>`).join("");
 
     const many = f.type === "choices"
       ? ` multiple size="${Math.min(9, Math.max(4, f.options.length))}"` : "";
@@ -965,9 +965,16 @@ function buildForms() {
     field({name: "target", label: "Mismatch budget", type: "number", unit: "%", default: 2}) +
     cornerField();
 
-  const quantities = STATE.devices.nfet.quantities;
+  // A form offers what its own device's tables carry, so choosing the
+  // other device builds its rows again with that device's list.
+  [["op-form", "op-rows"], ["match-form", "match-rows"]].forEach(([f, box]) => {
+    el(f).addEventListener("change", event => {
+      if (!event.target.closest('[data-name="device"]')) return;
+      el(box).innerHTML = factRows(readRows(box), event.target.value);
+    });
+  });
 
-  initPlotTab(quantities, STATE.slot_variables || [], d, {
+  initPlotTab(STATE.slot_variables || [], d, {
     nfet: STATE.devices.nfet.ranges, pfet: STATE.devices.pfet.ranges,
   });
 
@@ -1002,12 +1009,31 @@ function renderCornerForm() {
 // each names something known and holds its value.
 // ----------------------------------------------------------------------
 
-function factOptions(current) {
+// What a device's tables carry at any corner, and for both devices
+// what either carries, as the server names the table that lacks one.
+function quantitiesFor(device) {
+  if (device === "nfet" || device === "pfet") {
+    return STATE.devices[device].quantities;
+  }
+
+  const either = STATE.devices.nfet.quantities.slice();
+  STATE.devices.pfet.quantities.forEach(q => {
+    if (!either.includes(q)) either.push(q);
+  });
+  return either;
+}
+
+function factOptions(current, device) {
   const slots = STATE.slot_variables && STATE.slot_variables.length
     ? STATE.slot_variables
     : ["gm/ID", "V*", "VGS", "ID", "W", "L", "VDS", "VSB"];
-  const others = STATE.devices.nfet.quantities.filter(
+  const others = quantitiesFor(device || "nfet").filter(
     q => !slots.includes(q) && q !== "W_eff");
+  // A row keeps what it names when the device changes, and the server
+  // says if the new device's table lacks it.
+  if (current && !slots.includes(current) && !others.includes(current)) {
+    others.push(current);
+  }
   const option = v => `<option${v === current ? " selected" : ""}>${v}</option>`;
 
   return `<optgroup label="bias and size">` + slots.map(option).join("") +
@@ -1015,10 +1041,10 @@ function factOptions(current) {
     others.map(option).join("") + `</optgroup>`;
 }
 
-function factRows(list) {
+function factRows(list, device) {
   return list.map((row, i) =>
     `<div class="oprow">
-      <select data-var="${i}">${factOptions(row.var)}</select>
+      <select data-var="${i}">${factOptions(row.var, device)}</select>
       <input type="text" data-val="${i}" value="${escapeHtml(row.value)}"
         placeholder="value, or a comma list">
     </div>`).join("");
@@ -1090,7 +1116,7 @@ async function runBlock() {
 
     const r = await api("block", {block: name, values, corner});
 
-    let html = `<p class="muted">${r.topology}</p>` + sections(r.sections);
+    let html = `<p class="muted">${escapeHtml(r.topology)}</p>` + sections(r.sections);
 
     const devices = Object.entries(r.devices);
 
@@ -1132,7 +1158,6 @@ const SWEEP_ON_X = "the swept variable";
 // a new chart stacks. An expression typed into Y-Expr is a trace too.
 // ----------------------------------------------------------------------
 
-let QUANTITY_OPTIONS = [];
 let SLOT_VARIABLES = [];
 let RANGES = {};            // device -> quantity -> [min, max], in SI
 let CHARTS = [];
@@ -1228,8 +1253,7 @@ function defaultChart() {
   };
 }
 
-function initPlotTab(quantities, slotVariables, d, ranges) {
-  QUANTITY_OPTIONS = quantities;
+function initPlotTab(slotVariables, d, ranges) {
   SLOT_VARIABLES = slotVariables.length ? slotVariables
     : ["gm/ID", "V*", "VGS", "ID", "W", "L", "VDS", "VSB"];
   RANGES = ranges || {};
@@ -1266,6 +1290,14 @@ function initPlotTab(quantities, slotVariables, d, ranges) {
   // quantity is on the x axis end to end with one click and a bias
   // sweep starts from its characterised span.
   el("chart-form").addEventListener("change", event => {
+    // The quantities on offer are the chart's device's.
+    if (event.target.closest('[data-name="device"]')) {
+      syncChart();
+      renderChartForm();
+      renderQuantityTable();
+      return;
+    }
+
     const select = event.target.closest("[data-var]");
     if (!select) return;
     const value = el("chart-form").querySelector(
@@ -1311,10 +1343,14 @@ function renderChartTabs() {
 function renderChartForm() {
   const c = chart();
 
-  const others = QUANTITY_OPTIONS.filter(q => !SLOT_VARIABLES.includes(q));
+  const others = quantitiesFor(c.device).filter(q => !SLOT_VARIABLES.includes(q));
 
   const option = (v, current) =>
     `<option${v === current ? " selected" : ""}>${v}</option>`;
+
+  // A row keeps what it names when the device changes, and the server
+  // says if the new device's table lacks it.
+  const own = v => SLOT_VARIABLES.includes(v) || others.includes(v) ? [] : [v];
 
   const rows = c.rows.map((row, i) =>
     `<div class="oprow">
@@ -1323,7 +1359,7 @@ function renderChartForm() {
         SLOT_VARIABLES.map(v => option(v, row.var)).join("") +
         `</optgroup>
         <optgroup label="on the x axis">` +
-        others.map(v => option(v, row.var)).join("") +
+        others.concat(own(row.var)).map(v => option(v, row.var)).join("") +
         `</optgroup>
       </select>
       <input type="text" data-val="${i}" value="${escapeHtml(row.value)}"
@@ -1351,7 +1387,7 @@ function renderQuantityTable() {
   const c = chart();
   const filter = el("qfilter").value.trim().toLowerCase();
 
-  el("quantity-table").innerHTML = QUANTITY_OPTIONS
+  el("quantity-table").innerHTML = quantitiesFor(c.device)
     .filter(q => !filter || q.toLowerCase().includes(filter))
     .map(q => {
       const on = c.quantities.includes(q);
@@ -2188,8 +2224,8 @@ async function runCorners() {
     const name = el("corner-pick").value;
     const r = await api("corners", {block: name, values: readForm("corner-form")});
 
-    let html = `<p class="muted">${r.topology} across
-      ${r.corners.join(", ")} (nominal ${r.nominal})</p>`;
+    let html = `<p class="muted">${escapeHtml(r.topology)} across
+      ${r.corners.map(escapeHtml).join(", ")} (nominal ${escapeHtml(r.nominal)})</p>`;
 
     if (r.corners.length < 2) {
       html += `<div class="note">Only one corner database is present, so
@@ -2204,11 +2240,16 @@ async function runCorners() {
       const body =
         `<table><tr><th>metric</th><th>min</th><th>at</th><th>nominal</th>
          <th>max</th><th>at</th><th>spread</th></tr>` +
-        sec.rows.map(x =>
-          `<tr><td class="key">${x.label || x.key}</td><td>${x.min}</td>
-           <td class="muted">${x.min_corner}</td><td>${x.nominal}</td>
-           <td>${x.max}</td><td class="muted">${x.max_corner}</td>
-           <td class="num">${x.spread}</td></tr>`).join("") + `</table>`;
+        sec.rows.map(x => {
+          // A row some corners could not give is over the others only.
+          const partial = x.missing && x.missing.length
+            ? ` <span class="at">not at ${x.missing.map(escapeHtml).join(", ")}</span>`
+            : "";
+          return `<tr><td class="key">${x.label || x.key}${partial}</td><td>${x.min}</td>
+           <td class="muted">${escapeHtml(x.min_corner)}</td><td>${x.nominal}</td>
+           <td>${x.max}</td><td class="muted">${escapeHtml(x.max_corner)}</td>
+           <td class="num">${x.spread}</td></tr>`;
+        }).join("") + `</table>`;
 
       if (sec.collapsed) {
         return `<details class="fold"><summary>${sec.title}
@@ -2222,10 +2263,11 @@ async function runCorners() {
 
     if (failed.length) {
       html += `<div class="warn"><b>Corners that could not be biased</b><ul>` +
-        failed.map(([c, m]) => `<li><b>${c}</b>: ${m}</li>`).join("") + `</ul></div>`;
+        failed.map(([c, m]) =>
+          `<li><b>${escapeHtml(c)}</b>: ${escapeHtml(m)}</li>`).join("") + `</ul></div>`;
     }
 
-    el("corner-out").innerHTML = html;
+    el("corner-out").innerHTML = html + messages(r);
   } catch (e) { fail("corner-out", e); }
 }
 
@@ -2248,11 +2290,11 @@ async function boot() {
   const p = STATE.devices.pfet;
 
   el("status").innerHTML =
-    `<b>${n.technology}</b> at ${STATE.VDD} V &middot; ` +
-    `${n.model} / ${p.model} &middot; ` +
+    `<b>${escapeHtml(n.technology)}</b> at ${STATE.VDD} V &middot; ` +
+    `${escapeHtml(n.model)} / ${escapeHtml(p.model)} &middot; ` +
     `L ${(n.axes.L.min * 1e6).toFixed(3)}&ndash;${(n.axes.L.max * 1e6).toFixed(3)} um ` +
     `(${n.axes.L.count}) &middot; VDS ${n.axes.VDS.min.toFixed(2)}&ndash;${n.axes.VDS.max.toFixed(2)} V &middot; ` +
-    `corners: <b>${STATE.corners.join(", ")}</b> &middot; ${n.dtype}` +
+    `corners: <b>${STATE.corners.map(escapeHtml).join(", ")}</b> &middot; ${n.dtype}` +
     (n.extended ? " &middot; <b>overlap and junction capacitance included</b>" : "");
 
   el("footer").innerHTML =
@@ -2261,7 +2303,7 @@ async function boot() {
     `${(p.W_eff * 1e6).toFixed(3)} um (PFET). ` +
     `Mismatch A_VT ${(STATE.constants.avt_n * 1e9).toFixed(2)} mV&middot;um (N) / ` +
     `${(STATE.constants.avt_p * 1e9).toFixed(2)} (P), from the PDK. ` +
-    `Databases in ${STATE.data_dir}.`;
+    `Databases in ${escapeHtml(STATE.data_dir)}.`;
 
   buildForms();
 }
