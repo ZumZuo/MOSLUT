@@ -32,6 +32,9 @@ DATA_DIR = Path(__file__).resolve().parents[1] / "data"
 CL = 2e-12
 
 
+# GBW and SR come from the terminal capacitances, so this example needs
+# tables that carry them, as the GF180 tables here do. On a table with
+# only ID, gm and gds the OTA leaves them out with a warning.
 kit = DesignKit(
     nmos=MOSLUT.load(f"{DATA_DIR}/gf180_nfet_3v3_typical.npz"),
     pmos=MOSLUT.load(f"{DATA_DIR}/gf180_pfet_3v3_typical.npz"),

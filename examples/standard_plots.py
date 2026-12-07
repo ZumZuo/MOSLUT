@@ -41,6 +41,12 @@ for device_name, lut in DEVICES.items():
 
     for quantity in QUANTITIES:
 
+        # gmb_gm, cgg_w and ft_est need arrays that a table may not
+        # carry, so we skip what this one can't give.
+        if quantity != "VGS" and not lut.has(quantity):
+            print(f"{device_name}: the {lut.label} table can't give {quantity}")
+            continue
+
         plot_vs_gmid(
             lut,
             quantity,

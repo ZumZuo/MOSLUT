@@ -71,6 +71,12 @@ for quantity in (
     "gmb_gm",
     "gds_id",
 ):
+    # compare_at() gives only what both tables carry, so cgg_w, ft_est
+    # and gmb_gm are missing from a table without the capacitances or
+    # gmb, and we skip them.
+    if quantity not in comparison:
+        continue
+
     entry = comparison[quantity]
 
     print(
@@ -141,6 +147,9 @@ for row in compare_table(
 
 
 for quantity in ("id_w", "gm_gds", "ft_est", "cgg_w"):
+    if not all(kit.device(device).has(quantity) for device in ("n", "p")):
+        continue
+
     plot_device_comparison(
         kit,
         quantity,

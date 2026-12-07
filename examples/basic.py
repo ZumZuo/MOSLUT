@@ -46,12 +46,17 @@ def print_operating_point(name, lut):
     print(f"L       = {op['L'] * 1e6:.3f} um")
     print(f"VDS     = {op['VDS']:.3f} V")
     print(f"VGS     = {op['VGS']:.3f} V")
-    print(f"VTH     = {op['vth']:.3f} V")
-    print(f"VOV     = {op['vov']:.3f} V")
+    # A table has to carry only ID, gm and gds, so we print vth, vov and
+    # gmb/gm only when the table has them, as the GF180 tables do.
+    if "vth" in op:
+        print(f"VTH     = {op['vth']:.3f} V")
+    if "vov" in op:
+        print(f"VOV     = {op['vov']:.3f} V")
     print(f"gm/ID   = {op['gm_id']:.2f} 1/V")
     print(f"ID/W    = {op['id_w']:.3f} uA/um")
     print(f"gm/gds  = {op['gm_gds']:.1f}")
-    print(f"gmb/gm  = {op['gmb_gm']:.3f}")
+    if "gmb_gm" in op:
+        print(f"gmb/gm  = {op['gmb_gm']:.3f}")
     print(f"Vstar   = {op['vstar']:.3f} V")
     print()
 

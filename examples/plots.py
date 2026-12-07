@@ -9,7 +9,7 @@ from moslut.plotting import plot_vs_vgs, plot_vs_gmid, plot_vs_length, plot_body
 DATA_DIR = Path(__file__).resolve().parents[1] / "data"
 
 x_axis = ["L", "vgs"]    # gm_id, vgs, vbs, L
-y_axis = ["cgg", "vov"]    # see beginning of moslut/lut.py
+y_axis = ["cgg", "vov"]    # see beginning of moslut/lut.py, and lut.available_quantities for what a table gives
 gm_id = 10
 VDS = 1.2
 VSB = 0.0
