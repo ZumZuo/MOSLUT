@@ -22,7 +22,7 @@ Layers, lowest first:
 from .design import DesignKit, diode_bias, print_design
 from .lut import MOSLUT, MissingQuantity, OperatingPoint
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "__version__",

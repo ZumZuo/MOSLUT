@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "moslut"
 dynamic = ["version"]
-description = "gm/ID lookup-table design for analog CMOS circuits: ngspice characterisation, device queries, circuit blocks and a browser interface"
+description = "gm/ID lookup tables for analogue CMOS design from any PDK, with ngspice or Spectre: characterisation, device queries, circuit blocks and a browser interface"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
@@ -18,6 +18,8 @@ keywords = [
     "lookup-table",
     "mosfet",
     "ngspice",
+    "spectre",
+    "pdk",
     "eda",
 ]
 classifiers = [
