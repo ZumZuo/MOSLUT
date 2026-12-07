@@ -351,7 +351,7 @@ def test_an_unknown_name_in_an_expression_is_refused(request, table):
         calculate(lut, _bias(lut) + [("=gm/foo", 1.0), ("L", 5.4e-7)])
 
     assert str(excinfo.value) == (
-        "'foo' in gm/foo is not a quantity this database carries."
+        "'foo' in 'gm/foo' is not a quantity."
     )
     assert not isinstance(excinfo.value, MissingQuantity)
 
@@ -361,7 +361,7 @@ def test_an_unknown_fact_keeps_its_message(minimal_lut):
         calculate(minimal_lut, _bias(minimal_lut) + [("foo", 1.0),
                                                      ("L", 5.4e-7)])
 
-    assert str(excinfo.value) == "'foo' is not a quantity this database carries."
+    assert str(excinfo.value) == "'foo' is not a quantity."
     assert not isinstance(excinfo.value, MissingQuantity)
 
 
@@ -388,6 +388,43 @@ def test_a_missing_array_found_during_the_solve_is_still_refused(
             calculate(minimal_lut, _bias(minimal_lut) + facts)
 
         assert str(excinfo.value) == f"The {_TABLE} table does not carry gmb."
+
+
+def test_a_missing_array_found_in_a_gate_solve_is_still_refused(
+    extended_lut, monkeypatch
+):
+    # gm_gds with the gate free is solved by root-finding on the gate,
+    # where each step reads the table. A missing array found there must
+    # not become a step that is "not reached".
+    original = extended_lut.lookup
+
+    def lookup(name, **kwargs):
+        if name == "gm_gds":
+            raise MissingQuantity("gmb", table=extended_lut.label)
+
+        return original(name, **kwargs)
+
+    monkeypatch.setattr(extended_lut, "lookup", lookup)
+
+    with pytest.raises(MissingFact) as excinfo:
+        calculate(extended_lut,
+                  _bias(extended_lut) + [("gm_gds", 150.0), ("L", 5.4e-7)])
+
+    assert str(excinfo.value) == f"The {_TABLE} table does not carry gmb."
+
+
+def test_scale_to_width_of_a_spread_point_names_the_array(minimal_lut):
+    # A spread {**op} is a plain dict and has no table, which is what a
+    # block holds for a mirror's second device.
+    from moslut.design import scale_to_width
+
+    sized = dict(minimal_lut.size(ID=50e-6, gm_id=12.0, L=5.4e-7,
+                                  VDS=1.2))
+
+    with pytest.raises(MissingQuantity) as excinfo:
+        scale_to_width(sized, "gmb")
+
+    assert str(excinfo.value) == "This table does not carry gmb."
 
 
 def test_missing_fact_survives_pickling(minimal_lut):
@@ -470,7 +507,8 @@ def test_compare_at_leaves_out_the_defaults_a_table_cant_give(
     totals = compare.compare_at(totals_kit, **point)
 
     def quantities(comparison):
-        return [key for key in comparison if not key.startswith("_")]
+        return [key for key in comparison
+                if not key.startswith("_") and key != "warnings"]
 
     assert quantities(reference) == list(compare.DEFAULT_QUANTITIES)
     assert quantities(minimal) == ["id_w", "gm_gds", "VGS", "vstar",
@@ -478,9 +516,51 @@ def test_compare_at_leaves_out_the_defaults_a_table_cant_give(
     assert quantities(totals) == ["id_w", "gm_gds", "VGS", "vstar",
                                   "gmb_gm", "gds_id"]
 
+    # What was left out is said, with the array and the tables.
+    tables = f"the {_TABLE} and synthetic_pfet (typical) tables"
+
+    assert reference["warnings"] == []
+    assert minimal["warnings"] == [
+        f"cgg_w and ft_est are left out, as {tables} do not carry cgg.",
+        f"gmb_gm is left out, as {tables} do not carry gmb.",
+    ]
+    assert totals["warnings"] == [
+        f"cgg_w and ft_est are left out, as {tables} do not carry cgg.",
+    ]
+
     for comparison in (minimal, totals):
         for quantity in quantities(comparison):
             assert comparison[quantity] == reference[quantity], quantity
+
+
+@pytest.mark.parametrize(
+    "name, message",
+    [
+        ("GM_GDS", "'GM_GDS' is not a quantity. Did you mean 'gm_gds'?"),
+        ("Gmb", "'Gmb' is not a quantity. Did you mean 'gmb'?"),
+        ("vgs", "'vgs' is not a quantity. Did you mean 'VGS'?"),
+        ("cgdd", "'cgdd' is not a quantity."),
+    ],
+)
+def test_compare_refuses_a_name_in_the_wrong_case(extended_kit, name,
+                                                  message):
+    # The pre-check matched the name in any case, and the read of the
+    # operating point after it then raised a bare KeyError.
+    point = dict(L=5.4e-7, VDS=1.2)
+
+    for call in (
+        lambda: compare.compare_at(extended_kit, gm_id=12.0,
+                                   quantities=[name], **point),
+        lambda: compare.compare_by_gmid(extended_kit, name, points=5,
+                                        **point),
+        lambda: compare.compare_table(extended_kit, gm_id_values=[12.0],
+                                      quantities=[name], **point),
+    ):
+        with pytest.raises(ValueError) as excinfo:
+            call()
+
+        assert str(excinfo.value) == message
+        assert not isinstance(excinfo.value, KeyError)
 
 
 def test_compare_at_refuses_a_named_quantity_a_table_lacks(totals_kit):
@@ -502,10 +582,17 @@ def test_compare_table_on_a_reduced_kit(reduced_kit, extended_kit):
     assert len(rows) == len(reference) == 3
 
     for row, expected in zip(rows, reference):
-        assert set(row) < set(expected)
+        assert set(row) < set(expected) | {"warnings"}
+        assert expected["warnings"] == []
+
+        # Each row says what was left out, as compare_at() does.
+        assert row["warnings"] == compare.compare_at(
+            reduced_kit, gm_id=row["gm_id"], L=5.4e-7, VDS=1.2,
+        )["warnings"] != []
 
         for key, value in row.items():
-            assert value == expected[key], key
+            if key != "warnings":
+                assert value == expected[key], key
 
 
 def test_compare_table_refuses_rather_than_skipping_every_row(minimal_kit):
@@ -653,6 +740,13 @@ def _matched(kit):
 
 _GM_ID = {"gm_id": np.linspace(6.0, 20.0, 8)}
 
+# What matched_current() says on the minimal kit, which a search that
+# finds no row reporting cgg_ratio or ft_ratio passes on.
+_LEFT_OUT = (
+    "cgg_ratio and ft_ratio are left out, as the synthetic_nfet (typical) "
+    "and synthetic_pfet (typical) tables carry neither cgg nor cgg_tot."
+)
+
 
 def test_missing_quantity_is_not_a_row_failure():
     def evaluate(x):
@@ -694,7 +788,8 @@ def test_a_constraint_no_row_reports_says_so(minimal_kit, totals_kit):
 
     assert str(excinfo.value) == (
         "No feasible design in 8 points (8 evaluated successfully): no row "
-        "reports cgg_ratio, gain_ratio>=0 passes 8/8, all together 0"
+        "reports cgg_ratio, gain_ratio>=0 passes 8/8, all together 0. "
+        + _LEFT_OUT
     )
 
     # The totals kit reports it, so the same search finds a design.
@@ -705,14 +800,18 @@ def test_a_constraint_no_row_reports_says_so(minimal_kit, totals_kit):
 
 
 def test_an_objective_no_row_reports_says_so(minimal_kit):
-    with pytest.raises(ValueError, match=r"^No row reports ft_ratio\.$"):
+    with pytest.raises(ValueError) as excinfo:
         search.optimise(_matched(minimal_kit), variables=_GM_ID,
                         objective="ft_ratio", sense="max")
 
+    assert str(excinfo.value) == "No row reports ft_ratio. " + _LEFT_OUT
+
     table = search.sweep_design(_matched(minimal_kit), variables=_GM_ID)
 
-    with pytest.raises(ValueError, match=r"^No row reports ft_ratio\.$"):
+    with pytest.raises(ValueError) as excinfo:
         table.best("ft_ratio")
+
+    assert str(excinfo.value) == "No row reports ft_ratio. " + _LEFT_OUT
 
     # A key the rows do report, but never as a finite number, keeps the
     # old message.
@@ -743,13 +842,50 @@ def test_a_pareto_front_on_a_key_no_row_reports_says_so(minimal_kit,
         search.pareto_front(table, {"W_ratio": "min", "ft_ratio": "max"})
 
     assert str(excinfo.value) == (
-        "No row reports ft_ratio, so there is no front on it."
+        "No row reports ft_ratio, so there is no front on it. " + _LEFT_OUT
     )
 
     full = search.sweep_design(_matched(totals_kit), variables=_GM_ID)
 
     assert len(search.pareto_front(full, {"W_ratio": "min",
                                           "ft_ratio": "max"})) > 0
+
+
+def test_a_callable_objective_that_reads_a_left_out_key_says_so(
+    minimal_kit
+):
+    # A block result is a plain dict, so a callable that reads a metric
+    # the block left out raises KeyError on every row.
+    table = search.sweep_design(_matched(minimal_kit), variables=_GM_ID)
+
+    with pytest.raises(ValueError) as excinfo:
+        table.best(lambda result: result["ft_ratio"])
+
+    assert str(excinfo.value) == (
+        "No row has a finite objective value, as the objective raised "
+        "KeyError 'ft_ratio' on every row. " + _LEFT_OUT
+    )
+
+
+def test_the_reason_is_matched_on_the_whole_name():
+    # Av is in Av_ideal_load, which must not count as a warning about Av.
+    rows = [{"x": 1.0, "warnings": [
+        "Av_ideal_load is left out, as the X table does not carry gmb.",
+    ]}]
+    table = search.DesignTable({"x": np.array([1.0])}, [{"x": 1.0}], rows)
+
+    with pytest.raises(ValueError) as excinfo:
+        table.best("Av")
+
+    assert str(excinfo.value) == "No row reports Av."
+
+    with pytest.raises(ValueError) as excinfo:
+        table.best("Av_ideal_load")
+
+    assert str(excinfo.value) == (
+        "No row reports Av_ideal_load. Av_ideal_load is left out, as the "
+        "X table does not carry gmb."
+    )
 
 
 def test_a_pareto_front_on_a_swept_variable_is_allowed():
@@ -773,7 +909,7 @@ def test_refining_on_a_key_the_best_design_lacks_says_so(minimal_kit):
 
     assert str(excinfo.value) == (
         "The best design does not report ft_ratio, so it can't be refined "
-        "to ft_ratio = 1."
+        "to ft_ratio = 1. " + _LEFT_OUT
     )
 
 
@@ -783,7 +919,7 @@ def test_solve_for_on_a_key_the_result_lacks_says_so(minimal_kit):
                          key="ft_ratio", target=1.0, bracket=(8.0, 16.0))
 
     assert str(excinfo.value) == (
-        "The result at gm_id = 8 does not report ft_ratio."
+        "The result at gm_id = 8 does not report ft_ratio. " + _LEFT_OUT
     )
 
 

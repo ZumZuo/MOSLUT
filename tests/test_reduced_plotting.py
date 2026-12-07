@@ -19,16 +19,19 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pytest
 
-from moslut import MissingQuantity, database, plotting
+from moslut import MissingQuantity, compare, database, plotting, search
 from moslut.design import DesignKit
 from moslut.lut import MOSLUT
 from moslut.plotting import (
     evaluate_expression,
     plot_body_bias,
     plot_device_comparison,
+    plot_design_table,
     plot_gmid_length_map,
     plot_panels,
+    plot_pareto,
     plot_quantities,
+    plot_table_contour,
     plot_vs_gmid,
     plot_vs_length,
     plot_vs_vds,
@@ -363,7 +366,9 @@ def test_an_expression_is_refused_for_the_name_inside_it(
         f"The expression {expression[1:].strip()} needs {missing}, which "
         f"the {NFET} table does not carry."
     )
-    assert error.quantity == missing
+    # The expression is what was asked for, as in the calculator.
+    assert error.quantity == expression[1:].strip()
+    assert error.missing == (missing,)
 
 
 def test_one_absent_quantity_refuses_the_whole_panel(minimal_lut):
@@ -407,7 +412,8 @@ def test_an_absent_x_quantity_is_refused(minimal_lut):
         x_quantity="vstar",
     )
 
-    assert error.quantity == "vth"
+    assert error.quantity == "VGS - vth"
+    assert error.missing == ("vth",)
 
 
 def test_the_bias_and_the_size_are_never_refused(minimal_lut, extended_lut):
@@ -785,3 +791,155 @@ def test_the_noise_densities_are_labelled_in_si(tmp_path):
 
     assert len(fig.axes) == 1
     assert len(axes[0].get_lines()) == 2
+
+
+# ----------------------------------------------------------------------
+# A key no row of a search reports, and a name that is no quantity
+# ----------------------------------------------------------------------
+
+def no_figure(call, *args, error=ValueError, **kwargs):
+    """The error a plot raises, checked to leave no figure open."""
+
+    assert plt.get_fignums() == []
+
+    with pytest.raises(error) as caught:
+        call(*args, **kwargs)
+
+    assert plt.get_fignums() == []
+
+    return caught.value
+
+
+def test_the_search_plots_refuse_a_key_no_row_reports(minimal_kit):
+    """
+    matched_current() leaves ft_ratio out on the minimal kit, so no row
+    of the sweep reports it. The grid and the three plots of a sweep
+    say so, with the row's own reason, rather than draw an empty curve
+    or a blank contour, and they leave no figure open.
+    """
+
+    lengths = list(minimal_kit.nmos.L[1:3])
+    table = search.sweep_design(
+        lambda gm_id, L: compare.matched_current(
+            minimal_kit, ID=50e-6, gm_id=gm_id, L=L, VDS=1.2,
+        ),
+        variables={"gm_id": np.linspace(8.0, 16.0, 3), "L": lengths},
+    )
+
+    reason = (
+        "cgg_ratio and ft_ratio are left out, as the synthetic_nfet "
+        "(typical) and synthetic_pfet (typical) tables carry neither cgg "
+        "nor cgg_tot."
+    )
+
+    with pytest.raises(ValueError) as caught:
+        table.grid("ft_ratio", x="gm_id", y="L")
+
+    assert str(caught.value) == f"No row reports ft_ratio. {reason}"
+
+    for call, kwargs in (
+        (plot_design_table, dict(x="gm_id", y="ft_ratio", curves="L")),
+        (plot_design_table, dict(x="ft_ratio", y="W_ratio")),
+        (plot_table_contour, dict(x="gm_id", y="L", z="ft_ratio")),
+    ):
+        error = no_figure(call, table, **kwargs)
+
+        assert str(error) == f"No row reports ft_ratio. {reason}"
+
+    error = no_figure(plot_pareto, table, x="W_ratio", y="ft_ratio")
+
+    assert str(error) == (
+        f"No row reports ft_ratio, so there is no front on it. {reason}"
+    )
+
+    error = no_figure(plot_design_table, table, x="gm_id", y="W_ratio",
+                      curves="nosuch")
+
+    assert str(error).startswith("'nosuch' is not a swept variable.")
+
+    # What the rows do report still draws.
+    fig, ax = plot_design_table(table, x="gm_id", y="W_ratio", curves="L")
+
+    assert len(ax.get_lines()) == 2
+
+
+def test_a_panel_that_fails_after_the_figure_is_made_closes_it(minimal_lut):
+    error = no_figure(
+        plot_panels,
+        minimal_lut,
+        ["gm_gds"],
+        L_values=[minimal_lut.L[1]],
+        VDS=minimal_lut.VDS[2],
+        points=10,
+        x_quantity="vstar",
+        x_range=(1e3, 2e3),
+    )
+
+    assert str(error) == "Nothing falls inside that x range."
+
+
+@pytest.mark.parametrize("name", ["ID", "W", "W_eff", "=gm/W"])
+def test_the_map_refuses_the_size_of_a_device(extended_lut, name):
+    """
+    The map reads each point at the table's characterisation width, so
+    there is no current or width of a device to show, and it says so
+    rather than raise a KeyError.
+    """
+
+    error = no_figure(plot_gmid_length_map, extended_lut, name,
+                      VDS=extended_lut.VDS[2], points=5)
+
+    used = "W" if name.startswith("=") else name
+
+    assert str(error) == (
+        f"The map reads the table at its characterisation width, so it "
+        f"has no {used}. Map id or id_w in its place."
+    )
+
+
+@pytest.mark.parametrize(
+    "quantity, message",
+    [
+        ("Gmb", "'Gmb' is not a quantity. Did you mean 'gmb'?"),
+        ("CGG", "'CGG' is not a quantity. Did you mean 'cgg'?"),
+        ("vgs", "'vgs' is not a quantity. Did you mean 'VGS'?"),
+        ("cgdd", "'cgdd' is not a quantity."),
+        ("=gm/cgdd", "'cgdd' in 'gm/cgdd' is not a quantity."),
+    ],
+)
+def test_a_name_that_is_no_quantity_is_refused_alike(
+    extended_lut, extended_kit, quantity, message,
+):
+    """
+    A name in the wrong case or one that is no quantity at all used to
+    draw an empty trace on the gm/ID sweep, raise KeyError on the map
+    and a ValueError in the comparison. Every plot now says what the
+    interface says.
+    """
+
+    L, VDS = extended_lut.L[1], extended_lut.VDS[2]
+
+    for call, args, kwargs in (
+        (plot_vs_gmid, (extended_lut,), dict(L_values=[L], VDS=VDS)),
+        (plot_vs_vgs, (extended_lut,), dict(L_values=[L], VDS=VDS)),
+        (plot_gmid_length_map, (extended_lut,), dict(VDS=VDS, points=5)),
+        (plot_device_comparison, (extended_kit,), dict(L=L, VDS=VDS)),
+    ):
+        error = no_figure(call, *args, quantity, **kwargs)
+
+        assert str(error) == message
+        assert not isinstance(error, MissingQuantity)
+
+
+def test_an_expression_names_every_array_it_lacks(minimal_lut):
+    error = refused(
+        plot_vs_gmid, minimal_lut, "=gmb/cgg",
+        L_values=[minimal_lut.L[1]], VDS=minimal_lut.VDS[2],
+    )
+
+    assert str(error) == (
+        f"The expression gmb/cgg needs cgg and gmb, which the {NFET} table "
+        f"does not carry."
+    )
+    assert error.quantity == "gmb/cgg"
+    assert error.missing == ("cgg", "gmb")

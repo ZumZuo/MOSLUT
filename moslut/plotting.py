@@ -704,50 +704,106 @@ def _device_list(devices):
 _BIAS_QUANTITIES = ("VGS", "VDS", "VSB", "L")
 _SIZING_QUANTITIES = ("ID", "W", "W_eff")
 
-_NOT_FROM_THE_TABLE = {
-    name.lower() for name in _BIAS_QUANTITIES + _SIZING_QUANTITIES
-}
-
 
 def _require_quantities(devices, quantities):
     """
     Raise MissingQuantity when a device's table can't give something
-    the plot is about to read.
+    the plot is about to read, and ValueError for a name that is no
+    quantity at all.
 
     We check every name the plot reads, which includes the names inside
     an expression and the quantity on the x axis, against every device
     in (name, LUT) form, and we do it before a figure is made. Without
     this, a quantity the table lacks would read as NaN at every point
     and the plot would come back with an empty trace and nothing to say
-    why. Expressions match names case-insensitively, so we do the same
-    here. A name that no table could carry is left alone, as a sized
-    device may put names of its own on a point and the expression
-    engine already turns an unknown name into NaN.
+    why. An expression names every array its table lacks at once, and
+    matches names case-insensitively, as the expression engine does. A
+    plain name must be spelt as the package spells it, so a name in the
+    wrong case is refused with the right spelling, as the interface
+    does, rather than drawn on one sweep and left empty on another.
     """
 
     for _, lut in devices:
+        available = (
+            list(lut.available_quantities)
+            + list(_BIAS_QUANTITIES)
+            + list(_SIZING_QUANTITIES)
+        )
+        lowered = {}
+
+        for name in available:
+            lowered.setdefault(name.lower(), name)
+
         for quantity in quantities:
             if quantity is None:
                 continue
 
-            expression = is_expression(quantity)
+            if is_expression(quantity):
+                text = quantity[1:].strip()
+                reads = []
 
-            for name in (
-                expression_names(quantity) if expression else [quantity]
-            ):
-                if name.lower() in _NOT_FROM_THE_TABLE:
-                    continue
+                for name in expression_names(quantity):
+                    if name.lower() in lowered:
+                        continue
 
-                if not lut.knows(name) or lut.has(name):
-                    continue
+                    if not lut.knows(name):
+                        raise ValueError(
+                            f"'{name}' in '{text}' is not a quantity."
+                        )
 
-                lut.require(
-                    name,
-                    purpose=(
-                        f"the expression {quantity[1:].strip()}"
-                        if expression else None
-                    ),
+                    reads.append(name)
+
+                _require_all(
+                    lut,
+                    reads,
+                    quantity=text,
+                    purpose=f"the expression {text}",
                 )
+
+                continue
+
+            if quantity in available:
+                continue
+
+            if lut.knows(quantity) and not lut.has(quantity):
+                lut.require(quantity)
+
+            if quantity.lower() in lowered:
+                raise ValueError(
+                    f"'{quantity}' is not a quantity. Did you mean "
+                    f"'{lowered[quantity.lower()]}'?"
+                )
+
+            raise ValueError(f"'{quantity}' is not a quantity.")
+
+
+def _require_all(lut, names, *, quantity, purpose):
+    """
+    Raise one MissingQuantity naming every array the table lacks for
+    `names`, rather than only the first, as the calculator does.
+    """
+
+    missing = []
+    hint = None
+
+    for name in names:
+        try:
+            lut.require(name)
+
+        except MissingQuantity as error:
+            missing += [
+                array for array in error.missing if array not in missing
+            ]
+            hint = hint or error.hint
+
+    if missing:
+        raise MissingQuantity(
+            quantity,
+            missing=missing,
+            table=lut.label,
+            purpose=purpose,
+            hint=hint,
+        )
 
 
 def _sweep_curves(
@@ -1559,86 +1615,93 @@ def plot_panels(
 
         axes = axes[: len(specs)]
 
-    for spec, ax in zip(specs, axes):
-        sweep = spec["sweep"]
+    # The figure is made before the sweeps, so a sweep or a panel that
+    # fails closes it rather than leaving it open in pyplot.
+    try:
+        for spec, ax in zip(specs, axes):
+            sweep = spec["sweep"]
 
-        xlabel, on_axis, curves = _curves(
-            spec["devices"],
-            spec["quantities"],
-            kind=sweep["kind"],
-            L_values=sweep["L_values"],
-            L_sweep=sweep["L_sweep"],
-            VDS=sweep["VDS"],
-            VSB=sweep["VSB"],
-            gm_id=sweep["gm_id"],
-            gm_id_min=sweep["gm_id_min"],
-            gm_id_max=sweep["gm_id_max"],
-            points=points,
-            VSB_values=sweep["VSB_values"],
-            VDS_values=sweep["VDS_values"],
-            VGS_values=sweep["VGS_values"],
-            VGS=sweep["VGS"],
-            density=sweep.get("density"),
-            density_values=sweep.get("density_values"),
-            show_grid_points=show_grid_points,
-            use_valid=use_valid,
-            x_quantity=spec["x_quantity"],
-            x_range=spec["x_range"],
-        )
-
-        if on_axis is not None:
-            # The prefix comes from the whole sweep, so the window
-            # below is read in the unit the axis will carry rather
-            # than one that shifts as the window narrows.
-            factor, prefix = _si_prefix(
-                on_axis,
-                [value for curve in curves for value in curve["x"]],
+            xlabel, on_axis, curves = _curves(
+                spec["devices"],
+                spec["quantities"],
+                kind=sweep["kind"],
+                L_values=sweep["L_values"],
+                L_sweep=sweep["L_sweep"],
+                VDS=sweep["VDS"],
+                VSB=sweep["VSB"],
+                gm_id=sweep["gm_id"],
+                gm_id_min=sweep["gm_id_min"],
+                gm_id_max=sweep["gm_id_max"],
+                points=points,
+                VSB_values=sweep["VSB_values"],
+                VDS_values=sweep["VDS_values"],
+                VGS_values=sweep["VGS_values"],
+                VGS=sweep["VGS"],
+                density=sweep.get("density"),
+                density_values=sweep.get("density_values"),
+                show_grid_points=show_grid_points,
+                use_valid=use_valid,
+                x_quantity=spec["x_quantity"],
+                x_range=spec["x_range"],
             )
 
-            if factor != 1.0:
-                for curve in curves:
-                    curve["x"] = [value * factor for value in curve["x"]]
-
-            xlabel = _quantity_label(on_axis, spec["lut"], prefix)
-
-        window = spec["x_range"]
-
-        if window and any(bound is not None for bound in window):
             if on_axis is not None:
-                # The window is given in SI, like everything typed
-                # into the rows. The axis is in the quantity's display
-                # unit -- per micron for the densities -- and then
-                # carries a prefix, so both steps apply.
-                window = tuple(
-                    None if bound is None
-                    else _display_value(on_axis, bound) * factor
-                    for bound in window
+                # The prefix comes from the whole sweep, so the window
+                # below is read in the unit the axis will carry rather
+                # than one that shifts as the window narrows.
+                factor, prefix = _si_prefix(
+                    on_axis,
+                    [value for curve in curves for value in curve["x"]],
                 )
 
-            _clip_to_range(curves, *window)
+                if factor != 1.0:
+                    for curve in curves:
+                        curve["x"] = [value * factor for value in curve["x"]]
 
-            if not any(curve["x"] for curve in curves):
-                raise ValueError(
-                    "Nothing falls inside that x range."
-                )
+                xlabel = _quantity_label(on_axis, spec["lut"], prefix)
 
-        panel_axes = _draw_panel(
-            ax, spec["lut"], spec["quantities"], curves
-        )
+            window = spec["x_range"]
 
-        ax.set_xlabel(xlabel)
-        ax.grid(True)
+            if window and any(bound is not None for bound in window):
+                if on_axis is not None:
+                    # The window is given in SI, like everything typed
+                    # into the rows. The axis is in the quantity's display
+                    # unit -- per micron for the densities -- and then
+                    # carries a prefix, so both steps apply.
+                    window = tuple(
+                        None if bound is None
+                        else _display_value(on_axis, bound) * factor
+                        for bound in window
+                    )
 
-        handles = []
-        names = []
+                _clip_to_range(curves, *window)
 
-        for target in panel_axes:
-            found, labelled = target.get_legend_handles_labels()
-            handles += found
-            names += labelled
+                if not any(curve["x"] for curve in curves):
+                    raise ValueError(
+                        "Nothing falls inside that x range."
+                    )
 
-        if names:
-            ax.legend(handles, names, loc="best")
+            panel_axes = _draw_panel(
+                ax, spec["lut"], spec["quantities"], curves
+            )
+
+            ax.set_xlabel(xlabel)
+            ax.grid(True)
+
+            handles = []
+            names = []
+
+            for target in panel_axes:
+                found, labelled = target.get_legend_handles_labels()
+                handles += found
+                names += labelled
+
+            if names:
+                ax.legend(handles, names, loc="best")
+
+    except BaseException:
+        plt.close(fig)
+        raise
 
     return fig, axes
 
@@ -1946,6 +2009,20 @@ def plot_gmid_length_map(
     in SI at every point as on the other plots.
     """
 
+    # The map reads each point at the table's characterisation width,
+    # where there is no device to give a current or a width of its own.
+    for name in (
+        expression_names(quantity) if is_expression(quantity)
+        else [quantity]
+    ):
+        if name in _SIZING_QUANTITIES or (
+            is_expression(quantity) and name.lower() in ("w", "w_eff")
+        ):
+            raise ValueError(
+                f"The map reads the table at its characterisation width, "
+                f"so it has no {name}. Map id or id_w in its place."
+            )
+
     _require_quantities([(None, lut)], [quantity])
 
     if L_values is None:
@@ -2146,6 +2223,13 @@ def plot_pareto(
 
     from .search import pareto_front
 
+    # The front refuses a key that no row reports, and it does not need
+    # the figure, so we find it before a figure is made.
+    front = pareto_front(
+        table,
+        {x: sense_x, y: sense_y},
+    )
+
     fig, ax = plt.subplots()
 
     raw_x = [_display_value(x, value) for value in table.column(x)]
@@ -2167,11 +2251,6 @@ def plot_pareto(
         alpha=0.25,
         color="tab:gray",
         label="all designs",
-    )
-
-    front = pareto_front(
-        table,
-        {x: sense_x, y: sense_y},
     )
 
     front_x = [
@@ -2222,12 +2301,25 @@ def plot_design_table(
     """
     Line-plot one column against another, one curve per value of a
     swept variable.
+
+    A key that no row reports is refused, with the row's own warning
+    that says which array of which table it needed, rather than drawn
+    as an empty curve.
     """
 
-    fig, ax = plt.subplots()
+    if curves is not None and curves not in table.variables:
+        raise ValueError(
+            f"'{curves}' is not a swept variable. "
+            f"Available: {list(table.variables)}."
+        )
+
+    for key in (x, y):
+        table.require_reported(key)
 
     x_values = table.column(x)
     y_values = table.column(y)
+
+    fig, ax = plt.subplots()
 
     if curves is None:
         order = np.argsort(x_values)
@@ -2238,12 +2330,6 @@ def plot_design_table(
         )
 
     else:
-        if curves not in table.variables:
-            raise ValueError(
-                f"'{curves}' is not a swept variable. "
-                f"Available: {list(table.variables)}."
-            )
-
         curve_values = table.column(curves)
 
         for level in np.unique(curve_values):
@@ -2293,7 +2379,8 @@ def plot_table_contour(
     Contour a swept result key over two swept variables.
 
     The block-level twin of plot_gmid_length_map(): it maps a circuit
-    metric rather than a device quantity.
+    metric rather than a device quantity. A key that no row reports is
+    refused by grid() before a figure is made.
     """
 
     X, Y, Z = table.grid(z, x=x, y=y)

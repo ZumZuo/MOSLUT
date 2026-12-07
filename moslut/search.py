@@ -32,6 +32,7 @@ satisfaction along a monotone coordinate, which is what solve_for()
 does with brentq.
 """
 
+import re
 from itertools import product
 
 import numpy as np
@@ -131,6 +132,26 @@ class DesignTable:
 
         return np.array(values, dtype=float)
 
+    def require_reported(self, key, *, so=None):
+        """
+        Raise ValueError when rows were evaluated but none of them
+        reports `key`, which is what happens when a block leaves a
+        metric out because its table lacks an array. Without this a
+        grid or a plot of the key comes back all NaN and says nothing.
+        The message quotes the row's own warning that says which array
+        of which table it needed, and `so` adds what can't be done,
+        such as "so there is no front on it".
+        """
+
+        if (
+            key in self.variables
+            or not self.n_evaluated
+            or _reported(self.results, key)
+        ):
+            return
+
+        raise ValueError(_not_reported(self.results, key, so=so))
+
     def rows(self):
         """Iterate merged {**point, **result} dicts for successful rows."""
 
@@ -165,6 +186,8 @@ class DesignTable:
                 f"table also varies {sorted(extra)}. Filter the "
                 f"table down or sweep only two variables."
             )
+
+        self.require_reported(key)
 
         x_values = np.asarray(self.variables[x], dtype=float)
         y_values = np.asarray(self.variables[y], dtype=float)
@@ -230,15 +253,29 @@ class DesignTable:
         callable result -> float.
         """
 
-        values = _objective_values(self.results, objective)
+        errors = []
+        values = _objective_values(self.results, objective, errors)
 
         finite = np.isfinite(values)
 
         if not finite.any():
-            if not callable(objective) and self.n_evaluated and not (
-                _reported(self.results, objective)
+            if not callable(objective):
+                self.require_reported(objective)
+
+            # A callable that reads a key off a block result, which is a
+            # plain dict, raises KeyError on every row when the block
+            # left that metric out, so we name the key and say why.
+            elif errors and len(errors) == self.n_evaluated and all(
+                isinstance(error, KeyError) for error in errors
             ):
-                raise ValueError(f"No row reports {objective}.")
+                key = errors[0].args[0] if errors[0].args else None
+                why = _why_missing(self.results, key)
+
+                raise ValueError(
+                    f"No row has a finite objective value, as the "
+                    f"objective raised KeyError {key!r} on every row."
+                    + (f" {why}" if why else "")
+                )
 
             raise ValueError(
                 "No row has a finite objective value."
@@ -305,6 +342,42 @@ def _reported(results, key):
     )
 
 
+def _why_missing(results, key):
+    """
+    The first warning of an evaluated row that says `key` was left out,
+    which names the array and the table it needed, or None. The key must
+    stand as a whole word, so that Av does not match Av_ideal_load.
+    """
+
+    if not isinstance(key, str):
+        return None
+
+    pattern = re.compile(rf"(?<!\w){re.escape(key)}(?!\w)")
+
+    for result in results:
+        if not isinstance(result, dict):
+            continue
+
+        for warning in result.get("warnings") or ():
+            if (
+                isinstance(warning, str)
+                and "left out" in warning
+                and pattern.search(warning)
+            ):
+                return warning
+
+    return None
+
+
+def _not_reported(results, key, *, so=None):
+    """'No row reports X.' with the reason the rows give, if any."""
+
+    text = f"No row reports {key}" + (f", {so}." if so else ".")
+    why = _why_missing(results, key)
+
+    return f"{text} {why}" if why else text
+
+
 def _within(value, bounds):
     if value is None:
         return False
@@ -352,7 +425,13 @@ def _passes_all(results, constraints, predicates):
     return keep
 
 
-def _objective_values(results, objective):
+def _objective_values(results, objective, errors=None):
+    """
+    The objective on every row, NaN where it can't be read. When
+    `errors` is a list, each error a callable objective raised is put
+    in it, so that a caller can say why no row has a value.
+    """
+
     values = []
 
     for result in results:
@@ -365,7 +444,11 @@ def _objective_values(results, objective):
                 value = objective(result)
             except MissingQuantity:
                 raise
-            except (KeyError, TypeError, ValueError, ZeroDivisionError):
+            except (KeyError, TypeError, ValueError,
+                    ZeroDivisionError) as error:
+                if errors is not None:
+                    errors.append(error)
+
                 value = np.nan
         else:
             value = result.get(objective, np.nan)
@@ -557,10 +640,26 @@ def optimise(
             )
         )
 
+        # A key no row reports is left out by the block on every row,
+        # so we quote the first row's warning that says which array of
+        # which table it needed.
+        reasons = [
+            why
+            for why in dict.fromkeys(
+                _why_missing(table.results, key)
+                for key in (constraints or {})
+                if report["__evaluated__"]
+                and not _reported(table.results, key)
+            )
+            if why
+        ]
+
         raise ValueError(
             f"No feasible design in {report['__points__']} points "
             f"({report['__evaluated__']} evaluated successfully)"
             + (f": {details}, all together 0" if details else ".")
+            + ("." if details and reasons else "")
+            + "".join(f" {why}" for why in reasons)
         )
 
     best, point = feasible.best(objective, sense=sense)
@@ -604,9 +703,12 @@ def _refine(evaluate, outcome, refine):
     }
 
     if key not in outcome["best"]:
+        why = _why_missing([outcome["best"]], key)
+
         raise ValueError(
             f"The best design does not report {key}, so it can't be "
             f"refined to {key} = {target:g}."
+            + (f" {why}" if why else "")
         )
 
     bracket = refine.get("bracket")
@@ -675,9 +777,11 @@ def solve_for(
 
     def reading(result, value):
         if key not in result:
+            why = _why_missing([result], key)
+
             raise ValueError(
                 f"The result at {variable} = {value:g} does not report "
-                f"{key}."
+                f"{key}." + (f" {why}" if why else "")
             )
 
         return result[key]
@@ -799,14 +903,8 @@ def pareto_front(table, objectives):
 
     # Without this a key that no row reports leaves every row out, and
     # the front comes back empty without saying why.
-    if table.n_evaluated:
-        for key in keys:
-            if key not in table.variables and not _reported(
-                table.results, key
-            ):
-                raise ValueError(
-                    f"No row reports {key}, so there is no front on it."
-                )
+    for key in keys:
+        table.require_reported(key, so="so there is no front on it")
 
     values = np.column_stack(
         [table.column(key) for key in keys]

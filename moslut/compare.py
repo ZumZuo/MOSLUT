@@ -10,7 +10,7 @@ visible rather than inferred.
 
 import numpy as np
 
-from .lut import MissingQuantity
+from .lut import _spoken_list
 
 
 DEFAULT_QUANTITIES = (
@@ -32,28 +32,85 @@ _BIAS_KEYS = frozenset({"L", "VSB", "VDS", "VGS"})
 def _defaults(kit):
     """
     The default quantities that both tables can give, so that a reduced
-    table gives a shorter comparison rather than failing on cgg_w.
+    table gives a shorter comparison rather than failing on cgg_w, and
+    the warnings that say which were left out and which array of which
+    table they needed.
     """
 
-    return tuple(
-        quantity
-        for quantity in DEFAULT_QUANTITIES
-        if quantity in _BIAS_KEYS
-        or all(kit.device(name).has(quantity) for name in ("nfet", "pfet"))
-    )
+    luts = [kit.device(name) for name in ("nfet", "pfet")]
+
+    chosen = []
+    reasons = {}
+
+    for quantity in DEFAULT_QUANTITIES:
+        lacking = [
+            lut for lut in luts
+            if quantity not in _BIAS_KEYS and not lut.has(quantity)
+        ]
+
+        if not lacking:
+            chosen.append(quantity)
+            continue
+
+        missing = []
+
+        for lut in lacking:
+            missing += [
+                array for array in lut.missing_for(quantity)
+                if array not in missing
+            ]
+
+        key = (tuple(lut.label for lut in lacking), tuple(missing))
+        reasons.setdefault(key, []).append(quantity)
+
+    warnings = []
+
+    for (labels, missing), names in reasons.items():
+        tables = (
+            f"the {labels[0]} table does not"
+            if len(labels) == 1
+            else f"the {_spoken_list(labels)} tables do not"
+        )
+
+        warnings.append(
+            f"{_spoken_list(names)} {'is' if len(names) == 1 else 'are'} "
+            f"left out, as {tables} carry {_spoken_list(missing)}."
+        )
+
+    return tuple(chosen), warnings
 
 
 def _require(kit, quantities):
     """
     Raise MissingQuantity for a quantity that was asked for by name and
-    that either table can't give, before anything is solved.
+    that either table can't give, before anything is solved, and
+    ValueError for a name that is no quantity at all. A name in the
+    wrong case is refused with its right spelling, as in the interface,
+    because the operating points are read by their exact names.
     """
 
     for name in ("nfet", "pfet"):
-        kit.device(name).require(
-            *(quantity for quantity in quantities
-              if quantity not in _BIAS_KEYS)
-        )
+        lut = kit.device(name)
+        available = list(lut.available_quantities) + sorted(_BIAS_KEYS)
+        lowered = {}
+
+        for known in available:
+            lowered.setdefault(known.lower(), known)
+
+        for quantity in quantities:
+            if quantity in available:
+                continue
+
+            if lut.knows(quantity):
+                lut.require(quantity)
+
+            if str(quantity).lower() in lowered:
+                raise ValueError(
+                    f"'{quantity}' is not a quantity. Did you mean "
+                    f"'{lowered[str(quantity).lower()]}'?"
+                )
+
+            raise ValueError(f"'{quantity}' is not a quantity.")
 
 
 def _gate_ratios(kit, n, p):
@@ -152,6 +209,9 @@ def compare_by_gmid(
         values = []
 
         for gm_id in gm_id_values:
+            # _require() has checked the quantity on both tables, and
+            # lookup_by_gmid() reads only what the table carries, so a
+            # ValueError here is a gm/ID this length can't reach.
             try:
                 op = lut.lookup_by_gmid(
                     gm_id,
@@ -160,9 +220,6 @@ def compare_by_gmid(
                     VSB=VSB,
                     use_valid=use_valid,
                 )
-
-            except MissingQuantity:
-                raise
 
             except ValueError:
                 values.append(np.nan)
@@ -201,20 +258,23 @@ def compare_at(
     Both devices at one design point, quantity by quantity.
 
     By default these are the DEFAULT_QUANTITIES that both tables can
-    give. A quantity named in `quantities` that either table can't give
-    raises MissingQuantity.
+    give, and "warnings" says which of them were left out and which
+    array of which table they needed. A quantity named in `quantities`
+    that either table can't give raises MissingQuantity.
 
     Returns
     -------
     dict
         quantity -> {"nfet", "pfet", "ratio"}, plus "_op_nfet" and
-        "_op_pfet" holding the full operating points.
+        "_op_pfet" holding the full operating points, and "warnings",
+        a list of what was left out and why.
     """
 
     if quantities is None:
-        quantities = _defaults(kit)
+        quantities, warnings = _defaults(kit)
     else:
         quantities = tuple(quantities)
+        warnings = []
         _require(kit, quantities)
 
     operating_points = {
@@ -249,6 +309,7 @@ def compare_at(
 
     comparison["_op_nfet"] = operating_points["nfet"]
     comparison["_op_pfet"] = operating_points["pfet"]
+    comparison["warnings"] = warnings
 
     return comparison
 
@@ -377,13 +438,16 @@ def compare_table(
 
     The quantities are chosen as in compare_at(), and one that was named
     but that either table can't give raises MissingQuantity rather than
-    leaving every row out.
+    leaving every row out. Each row carries the "warnings" of
+    compare_at(), which say which default quantities were left out and
+    why.
     """
 
     if quantities is None:
-        quantities = _defaults(kit)
+        quantities, warnings = _defaults(kit)
     else:
         quantities = tuple(quantities)
+        warnings = []
         _require(kit, quantities)
 
     rows = []
@@ -400,9 +464,8 @@ def compare_table(
                 use_valid=use_valid,
             )
 
-        except MissingQuantity:
-            raise
-
+        # The quantities were checked above, so a ValueError here is a
+        # gm/ID that one of the devices can't reach at this bias.
         except ValueError:
             continue
 
@@ -412,6 +475,8 @@ def compare_table(
             row[f"{quantity}_n"] = comparison[quantity]["nfet"]
             row[f"{quantity}_p"] = comparison[quantity]["pfet"]
             row[f"{quantity}_ratio"] = comparison[quantity]["ratio"]
+
+        row["warnings"] = list(warnings)
 
         rows.append(row)
 

@@ -301,9 +301,7 @@ def _resolve_name(lut, name):
     if lut.knows(name):
         _refuse_missing(lut, [name])
 
-    raise ConstraintError(
-        f"'{name}' is not a quantity this database carries."
-    )
+    raise ConstraintError(f"'{name}' is not a quantity.")
 
 
 def _check_expression(lut, expression):
@@ -330,8 +328,7 @@ def _check_expression(lut, expression):
 
         if not lut.knows(name):
             raise ConstraintError(
-                f"'{name}' in {text} is not a quantity this database "
-                f"carries."
+                f"'{name}' in '{text}' is not a quantity."
             )
 
         table_names.append(name)
