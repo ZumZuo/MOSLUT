@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from moslut import MOSLUT
+from moslut import MOSLUT, __version__, database
 from moslut.characterise import (
     DEFAULT_VSB_VALUES,
     DEVICE_VECTORS,
@@ -88,11 +88,17 @@ def write_sweep(
     device_type="nfet",
     gate_inner=True,
     body_offset=0.0,
+    title="fabricated sweep",
+    command=None,
 ):
     """
     Write a binary RAW file shaped like a characterisation sweep: body
     bias in the outer loop, length in the inner, one plot for each
     pair, the gate swept inside the drain.
+
+    The header has a Command line only when `command` is given, as we
+    use it to check that the builder records the simulator only when
+    the file names it.
     """
 
     sign = -1.0 if device_type == "pfet" else 1.0
@@ -138,8 +144,14 @@ def write_sweep(
                     columns[vector] = np.full(n_points, value)
 
                 header = [
-                    "Title: fabricated sweep",
+                    f"Title: {title}",
                     "Date: Thu Jan  1 00:00:00 1970",
+                ]
+
+                if command is not None:
+                    header.append(f"Command: {command}")
+
+                header += [
                     "Plotname: DC transfer characteristic",
                     "Flags: real",
                     f"No. Variables: {len(columns)}",
@@ -551,3 +563,203 @@ def test_empty_file_is_refused(tmp_path):
 
     with pytest.raises(ValueError, match="contains no plots"):
         _build(tmp_path, raw, VSB_values=SMALL_VSB, **SMALL)
+
+
+def test_body_bias_out_of_order_is_refused_before_the_file_is_read(
+    tmp_path,
+):
+    # An empty file would be refused for having no plots, so this
+    # message can only come from a check made before the file is read.
+    raw = tmp_path / "empty.raw"
+    raw.write_bytes(b"")
+
+    with pytest.raises(ValueError, match="strictly increasing, got 0.3, 0 V"):
+        _build(tmp_path, raw, VSB_values=(0.3, 0.0), **SMALL)
+
+
+# ----------------------------------------------------------------------
+# The table is written in the format of moslut/database.py
+# ----------------------------------------------------------------------
+
+def _write_as_before(built, path, *, device_type, model, corner):
+    """
+    Write a built table with the single np.savez_compressed call the
+    builder made before it wrote through database.write(), so that we
+    can compare the two files.
+    """
+
+    axes = built["axes"]
+
+    np.savez_compressed(
+        path,
+        device_type=device_type,
+        technology="gf180mcu",
+        model=model,
+        corner=corner,
+        L=axes["L"],
+        VSB=axes["VSB"],
+        VDS=axes["VDS"],
+        VGS=axes["VGS"],
+        W=W_DRAWN,
+        **built["geometry"],
+        **built["arrays"],
+    )
+
+    return path
+
+
+@pytest.mark.parametrize("dtype", ["float64", "float32"])
+@pytest.mark.parametrize("device", ["nfet", "pfet"])
+def test_table_holds_what_it_held_before_the_format_writer(
+    tmp_path, device, dtype
+):
+    raw = write_sweep(
+        tmp_path / "sweep.raw",
+        lengths=SMALL_LENGTHS,
+        vsb_values=SMALL_VSB,
+        device_type=device,
+        command="ngspice-46",
+    )
+
+    built = _build(
+        tmp_path,
+        raw,
+        device_type=device,
+        W_char=W_DRAWN,
+        VSB_values=SMALL_VSB,
+        corner="ff",
+        dtype=dtype,
+        **SMALL,
+    )
+
+    before = _write_as_before(
+        built,
+        tmp_path / "before.npz",
+        device_type=device,
+        model="nfet_test",
+        corner="ff",
+    )
+
+    # Every member is still there with the same values and dtype, and
+    # the writer adds only what the format records about the table.
+    with np.load(before) as old, np.load(built["output_file"]) as new:
+        assert set(new.files) - set(old.files) == {
+            "schema", "created", "generator", "simulator", "source",
+        }
+        assert set(old.files) <= set(new.files)
+
+        for name in old.files:
+            assert new[name].dtype == old[name].dtype, name
+            assert np.array_equal(new[name], old[name]), name
+
+    old_lut = MOSLUT.load(before)
+    new_lut = MOSLUT.load(built["output_file"])
+
+    assert (old_lut.schema, new_lut.schema) == (1, 2)
+
+    assert list(new_lut.primitives) == list(old_lut.primitives)
+
+    for key in old_lut.primitives:
+        assert new_lut.get(key).dtype == old_lut.get(key).dtype, key
+        assert np.array_equal(new_lut.get(key), old_lut.get(key)), key
+
+    for name in ("L", "VSB", "VDS", "VGS", "L_eff", "CGBO_L"):
+        assert np.array_equal(getattr(new_lut, name), getattr(old_lut, name))
+
+    for name in (
+        "device_type", "technology", "model", "corner", "label",
+        "W", "W_eff", "nf", "dW",
+    ):
+        assert getattr(new_lut, name) == getattr(old_lut, name), name
+
+
+def test_table_records_the_simulator_and_the_raw_file(tmp_path):
+    raw = write_sweep(
+        tmp_path / "nfet_sweep.raw",
+        lengths=SMALL_LENGTHS,
+        vsb_values=SMALL_VSB,
+        title="** moslut characterisation deck: GF180MCU nfet_03v3",
+        command="ngspice-46, Build Mon Jul  6 13:00:06 UTC 2026",
+    )
+
+    built = _build(tmp_path, raw, VSB_values=SMALL_VSB, **SMALL)
+
+    provenance = MOSLUT.load(built["output_file"]).provenance
+
+    assert provenance["simulator"] == (
+        "ngspice-46, Build Mon Jul 6 13:00:06 UTC 2026"
+    )
+
+    # The name of the RAW file without the directory it was in, and the
+    # first line of the deck without its comment marks.
+    assert provenance["source"] == (
+        "nfet_sweep.raw (title: moslut characterisation deck: GF180MCU "
+        "nfet_03v3)"
+    )
+
+    assert provenance["generator"] == f"moslut {__version__}"
+    assert "created" in provenance
+
+    assert database.describe(built["output_file"])["provenance"] == provenance
+
+
+def test_simulator_is_left_out_when_the_raw_file_does_not_name_it(tmp_path):
+    raw = write_sweep(
+        tmp_path / "sweep.raw",
+        lengths=SMALL_LENGTHS,
+        vsb_values=SMALL_VSB,
+    )
+
+    built = _build(tmp_path, raw, VSB_values=SMALL_VSB, **SMALL)
+
+    provenance = MOSLUT.load(built["output_file"]).provenance
+
+    assert "simulator" not in provenance
+    assert provenance["source"] == "sweep.raw (title: fabricated sweep)"
+
+
+def test_output_name_without_npz_is_given_it(tmp_path):
+    raw = write_sweep(
+        tmp_path / "sweep.raw",
+        lengths=SMALL_LENGTHS,
+        vsb_values=SMALL_VSB,
+    )
+
+    built = build_lut(
+        raw_file=raw,
+        output_file=tmp_path / "table",
+        device_type="nfet",
+        model="nfet_test",
+        VSB_values=SMALL_VSB,
+        verbose=False,
+        **SMALL,
+    )
+
+    assert built["output_file"] == tmp_path / "table.npz"
+    assert not (tmp_path / "table").exists()
+
+    assert MOSLUT.load(built["output_file"]).schema == 2
+
+
+def test_capacitance_check_is_the_one_in_the_format_module(tmp_path):
+    from moslut import characterise
+
+    assert characterise.check_capacitance_rows is (
+        database.check_capacitance_rows
+    )
+    assert characterise.CAPACITANCE_ROWS is database.CAPACITANCE_ROWS
+
+    raw = write_sweep(
+        tmp_path / "sweep.raw",
+        lengths=SMALL_LENGTHS,
+        vsb_values=SMALL_VSB,
+    )
+
+    built = _build(tmp_path, raw, VSB_values=SMALL_VSB, **SMALL)
+
+    # The fabricated values are markers rather than a capacitance
+    # matrix, so no row sums to zero and every one of them is flagged.
+    report = built["capacitance_report"]
+
+    assert list(report) == ["Gate", "Drain", "Source", "Bulk"]
+    assert not any(entry["ok"] for entry in report.values())

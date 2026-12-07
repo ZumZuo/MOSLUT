@@ -21,6 +21,13 @@ the output arrays rather than by the file: a 750 MB binary sweep imports
 in well under a second. Binary RAW ('set filetype=binary' in the deck)
 is roughly half the size of ASCII and parses far faster; both are
 accepted.
+
+We write the table through database.write(), which is the one writer
+in the package, so a table built here follows the format described in
+moslut/database.py like any other. In addition to what the sweep gives,
+we record the simulator from the Command line of the RAW header and the
+name and title of the RAW file as the table's source, when the file
+gives them.
 """
 
 import argparse
@@ -28,11 +35,16 @@ from pathlib import Path
 
 import numpy as np
 
+from . import database
 from .ngspice_raw import iter_raw_plots, raw_format
+
+# The charge-conservation check now lives with the table format. We
+# keep both names importable from here for the code that used them.
+from .database import CAPACITANCE_ROWS, check_capacitance_rows
 
 
 # Canonical axis order for every stored array.
-AXIS_ORDER = ("L", "VSB", "VDS", "VGS")
+AXIS_ORDER = database.AXES
 
 # LUT array name -> ngspice vector name.
 DEVICE_VECTORS = {
@@ -95,13 +107,6 @@ INSTANCE_PARAMETERS = {
     "CBG": "cbg", "CBD": "cbd", "CBS": "cbs", "CBB": "cbb",
 
     "QG": "qg", "QD": "qd", "QS": "qs", "QB": "qb",
-}
-
-CAPACITANCE_ROWS = {
-    "Gate": ("CGG", "CGD", "CGS", "CGB"),
-    "Drain": ("CDG", "CDD", "CDS", "CDB"),
-    "Source": ("CSG", "CSD", "CSS", "CSB"),
-    "Bulk": ("CBG", "CBD", "CBS", "CBB"),
 }
 
 DEFAULT_VSB_VALUES = np.array(
@@ -249,76 +254,59 @@ def validate_plot_grid(
         )
 
 
-def check_capacitance_rows(
-    arrays,
-    *,
-    tolerance=None,
-    absolute_floor=1e-21,
-):
+# ----------------------------------------------------------------------
+# Provenance
+# ----------------------------------------------------------------------
+
+def _raw_command(raw_file):
     """
-    Charge conservation: every capacitance-matrix row must sum to zero.
+    Return the Command line of the first header in a RAW file, or None.
 
-    Returns a dict of row name -> {"absolute", "relative", "ok"}. The
-    relative figure ignores terms below 1e-18 F, which are numerical
-    noise rather than capacitance.
-
-    The tolerance defaults to ten thousand times the storage dtype's
-    epsilon, so a float32 database is judged against float32
-    round-off rather than float64's.
-
-    A row is flagged only when it fails BOTH tests. Relative residuals
-    a few orders above float64 epsilon show up wherever the four terms
-    nearly cancel, and on the real GF180 data the source row reaches
-    2.6e-12 relative at an absolute residual of 1.5e-29 F -- twelve
-    orders below a femtofarad, so it is round-off rather than a
-    modelling or import error. Requiring the absolute residual to be
-    meaningful as well keeps the check sensitive to genuine corruption
-    without crying wolf.
+    ngspice writes its name, version and build date there (for example
+    "ngspice-46, Build Mon Jul  6 13:00:06 UTC 2026"), while the reader
+    in ngspice_raw.py skips that line, so we read the header again here
+    and stop at the list of variables, which comes before any data.
     """
 
-    if tolerance is None:
-        # Calibrate to the storage precision: a float32 database
-        # cannot cancel better than its own epsilon, about 1.2e-7,
-        # so a float64 tolerance would flag every row.
-        epsilon = np.finfo(
-            arrays[CAPACITANCE_ROWS["Gate"][0]].dtype
-        ).eps
+    with open(raw_file, "rb") as handle:
+        for raw_line in handle:
+            line = raw_line.decode("latin-1").strip()
 
-        tolerance = 1e4 * epsilon
+            if line.startswith("Command:"):
+                return " ".join(line.split(":", 1)[1].split()) or None
 
-    report = {}
+            if line in ("Variables:", "Binary:", "Values:"):
+                break
 
-    for name, keys in CAPACITANCE_ROWS.items():
-        terms = [arrays[key] for key in keys]
+    return None
 
-        row_sum = sum(terms)
 
-        scale = np.maximum.reduce(
-            [np.abs(term) for term in terms]
-        )
+def _raw_provenance(raw_file, title):
+    """
+    Return the simulator and the source as the RAW file records them.
 
-        meaningful = scale > 1e-18
+    We only take what the file says, so a header without a Command line
+    gives no simulator rather than a guessed one. The source is the
+    name of the RAW file without its directory, followed by the title
+    of its first plot, which is the first line of the deck.
+    """
 
-        if np.any(meaningful):
-            relative = float(
-                np.max(
-                    np.abs(row_sum[meaningful])
-                    / scale[meaningful]
-                )
-            )
-        else:
-            relative = 0.0
+    provenance = {}
 
-        absolute = float(np.max(np.abs(row_sum)))
+    command = _raw_command(raw_file)
 
-        report[name] = {
-            "absolute": absolute,
-            "relative": relative,
-            "ok": relative <= tolerance
-            or absolute <= absolute_floor,
-        }
+    if command:
+        provenance["simulator"] = command
 
-    return report
+    # The first line of a deck is a comment, so we leave out the
+    # asterisks it starts with.
+    title = (title or "").lstrip("*").strip()
+
+    provenance["source"] = (
+        f"{raw_file.name} (title: {title})" if title else raw_file.name
+    )
+
+    return provenance
 
 
 # ----------------------------------------------------------------------
@@ -343,7 +331,7 @@ def build_lut(
 ):
     """
     Read an ngspice RAW sweep, binary or ASCII, and write a canonical
-    LUT .npz.
+    LUT .npz through database.write().
 
     The defaults for the width, the length ladder and the body-bias
     points describe the decks in decks/; a deck that sweeps a different
@@ -352,6 +340,8 @@ def build_lut(
     Parameters
     ----------
     raw_file, output_file : path-like
+        The RAW file to read and the table to write, where ".npz" is
+        added to an output name that doesn't end in it.
 
     device_type : {"nfet", "pfet"}
         Selects the sign convention used to recover the sweep axes.
@@ -366,7 +356,8 @@ def build_lut(
         The geometric length ladder the deck swept.
 
     VSB_values : array-like, optional
-        Body-bias points, in the same order the deck swept them.
+        Body-bias points in increasing order, which is the order the
+        deck has to sweep them in.
 
     dtype : {"float64", "float32"}
         Storage precision. float32 halves the file and still carries
@@ -377,7 +368,10 @@ def build_lut(
     Returns
     -------
     dict
-        "axes", "arrays", "capacitance_report", "output_file".
+        "geometry" (W_EFF and NF, and L_EFF and CGBO per length, as far
+        as the deck saved them), "axes", "arrays",
+        "capacitance_report" and "output_file", which is the file that
+        was written.
     """
 
     sign = _sweep_sign(device_type)
@@ -387,6 +381,12 @@ def build_lut(
 
     raw_file = Path(raw_file)
     output_file = Path(output_file)
+
+    # We add .npz to a name without it, as np.savez_compressed did when
+    # it wrote the table, since the interface and CornerSet look for
+    # .npz files.
+    if not output_file.name.endswith(".npz"):
+        output_file = output_file.with_name(output_file.name + ".npz")
 
     def log(message=""):
         if verbose:
@@ -399,6 +399,18 @@ def build_lut(
             f"dtype must be 'float64' or 'float32', got '{dtype}'."
         )
 
+    VSB = np.atleast_1d(np.asarray(VSB_values, dtype=float))
+
+    # The table stores VSB as an increasing axis and the plots are
+    # placed in the order given, so we check this before reading the
+    # file rather than have the writer refuse the table at the end.
+    if VSB.ndim != 1 or VSB.size == 0 or np.any(np.diff(VSB) <= 0):
+        raise ValueError(
+            f"The body-bias points must be strictly increasing, got "
+            f"{', '.join(f'{value:g}' for value in VSB.ravel())} V. The "
+            f"deck has to sweep them in that order too."
+        )
+
     log(f"Reading {raw_file} ({raw_format(raw_file)})")
 
     plots = iter_raw_plots(raw_file)
@@ -408,12 +420,13 @@ def build_lut(
     if first_plot is None:
         raise ValueError(f"{raw_file} contains no plots.")
 
+    provenance = _raw_provenance(raw_file, first_plot["title"])
+
     # ------------------------------------------------------------------
     # Axes
     # ------------------------------------------------------------------
 
     L = make_geometric_axis(L_min, L_max, L_multiplier)
-    VSB = np.asarray(VSB_values, dtype=float)
 
     first = first_plot["vectors"]
 
@@ -652,24 +665,33 @@ def build_lut(
     # Save
     # ------------------------------------------------------------------
 
-    output_file.parent.mkdir(parents=True, exist_ok=True)
-
-    np.savez_compressed(
+    # The scalar geometry goes in with the description and L_EFF and
+    # CGBO go in with the arrays, as one value per length. The writer
+    # keeps all of it in float64 whatever the storage dtype is, as it
+    # is a handful of values and a length rounded to float32 no longer
+    # compares equal to the axis it came from.
+    database.write(
         output_file,
-        device_type=device_type,
-        technology=technology,
-        model=model,
-        corner=corner if corner is not None else "unspecified",
-        L=L,
-        VSB=VSB,
-        VDS=VDS,
-        VGS=VGS,
-        W=W_char,
-        # Geometry stays float64 regardless of the storage dtype: it
-        # is a handful of values, and a length rounded to float32
-        # no longer compares equal to the axis it came from.
-        **extras,
-        **arrays,
+        axes={"L": L, "VSB": VSB, "VDS": VDS, "VGS": VGS},
+        arrays={
+            **{
+                name: extras[name]
+                for name in LENGTH_VECTORS
+                if name in extras
+            },
+            **arrays,
+        },
+        meta={
+            "device_type": device_type,
+            "technology": technology,
+            "model": model,
+            "corner": corner if corner is not None else "unspecified",
+            "W": W_char,
+            "W_eff": extras.get("W_EFF"),
+            "nf": extras.get("NF"),
+            **provenance,
+        },
+        dtype=storage.name,
     )
 
     log()
@@ -747,8 +769,9 @@ def plot_validation(built, *, target_vds=1.2, vsb_idx=0, n_curves=5):
 # CLI
 # ----------------------------------------------------------------------
 
-def main(argv=None):
+def main(argv=None, *, prog=None):
     parser = argparse.ArgumentParser(
+        prog=prog,
         description=(
             "Build a MOS LUT .npz from an ngspice RAW sweep (binary or "
             "ASCII). The grid options default to what the decks in "
