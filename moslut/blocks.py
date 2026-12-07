@@ -24,10 +24,12 @@ intrinsic terms the bandwidths are optimistic unless kit.cgdo_* or the
 C_*_extra arguments make up the difference, and on a table with
 neither a block leaves out only the capacitance and bandwidth metrics
 that read the missing terms (C_in needs only the input device, for
-example, and C_out only the devices on the output node). In
-the same way, a table without gmb leaves the body effect out of the
-gain and output resistance, and one without vth leaves out the
-common-mode limit that needs it. Each result records the
+example, and C_out only the devices on the output node). In the same
+way, a table without gmb leaves the body effect out of the gain and
+output resistance, and one without vth leaves out the common-mode
+limit that needs it. A diode with its source on a rail (a diode load,
+or the mirror device in the 5T OTA) has no body effect to leave out,
+as its source and bulk are both at AC ground. Each result records the
 approximations that applied in result["assumptions"], and what was
 left out and why in result["warnings"].
 """
@@ -853,9 +855,11 @@ def diode_load(
     """
     A diode-connected device used as a load or a bias drop.
 
-    Its small-signal conductance is gm + gmb + gds, which is dominated
-    by gm, so a diode load trades gain for a well-defined, bias-stable
-    resistance.
+    Its small-signal conductance is gm + gds, which is dominated by gm,
+    so a diode load trades gain for a well-defined, bias-stable
+    resistance. The source sits on the rail, so the source and the bulk
+    are both at AC ground and gmb carries no current, which is why it
+    doesn't enter, whatever the DC body bias.
     """
 
     lut = kit.device(device)
@@ -883,16 +887,7 @@ def diode_load(
 
     _roles(result, {"M": ("M", "diode-connected load", 1)})
 
-    has_gmb = "gmb_gm" in m
-
-    gmb = _gmb(
-        result,
-        m,
-        "the diode's",
-        "g_out comes out low and r_out high, and gmb is not given",
-    )
-
-    g_out = m["gm"] + gmb + m["gds"]
+    g_out = m["gm"] + m["gds"]
 
     result.update(
         {
@@ -901,7 +896,6 @@ def diode_load(
             "g_out": float(g_out),
             "r_out": float(1.0 / g_out),
             "gm": float(m["gm"]),
-            **({"gmb": float(gmb)} if has_gmb else {}),
             "gds": float(m["gds"]),
             "W": float(m["W"]),
             "L": float(L),
@@ -1087,27 +1081,17 @@ def common_source(
         G_out = m1["gds"] + m_load["gds"]
 
     else:
-        high = ["the gain", "Rout", "vn_out"] + (
-            ["C_in"] if _given(capacitance, "input") else []
-        )
-
-        gmb_load_ratio = _gmb_gm(
-            result,
-            m_load,
-            "the load's",
-            f"{_spoken_list(high)} come out high"
-            + (" and f_3db low" if _given(capacitance, "output") else ""),
-        )
-
+        # The diode's source and bulk are both at AC ground on the rail,
+        # so its gmb carries no current and only gm and gds load the
+        # output, as in diode_load().
         gain_magnitude = gm_id / (
-            gm_id_load * (1.0 + gmb_load_ratio)
+            gm_id_load
             + gds_id_in
             + m_load["gds_id"]
         )
 
         G_out = (
             m_load["gm"]
-            + gmb_load_ratio * m_load["gm"]
             + m1["gds"]
             + m_load["gds"]
         )
@@ -1970,16 +1954,9 @@ def ota_5t(
             + cap(m3, "cdb")
         )
 
-        gmb3 = _gmb(
-            result,
-            m3,
-            "the mirror load's",
-            "f_p_mirror and PM_est come out low"
-            if _given(capacitance, "margin")
-            else "f_p_mirror comes out low",
-        )
-
-        f_p_mirror = (m3["gm"] + gmb3) / (TWO_PI * C_mirror)
+        # M3 is a diode with its source and bulk on the rail, so its gmb
+        # carries no current and the node sees gm3 alone.
+        f_p_mirror = m3["gm"] / (TWO_PI * C_mirror)
 
         bandwidth.update(
             {

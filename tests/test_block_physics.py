@@ -15,6 +15,7 @@ import conftest
 from conftest import TOTALS_ARRAYS, write_reduced_lut
 
 from moslut import MOSLUT, blocks
+from moslut.blocks import TWO_PI
 from moslut.design import DesignKit, cap, scale_to_width
 
 from test_reduced_blocks import CASES, _cs, _mirror, _ota
@@ -246,18 +247,10 @@ def test_block_takes_a_stored_total_over_its_parts(doubled_cgd_kit):
 # with {own} the device's table and {other} its complement's.
 BODY_WARNINGS = {
     "current_mirror": [],
-    "diode_load": [
-        "the diode's body effect is left out, as the {own} table carries "
-        "no gmb, so g_out comes out low and r_out high, and gmb is not "
-        "given",
-    ],
+    "diode_load": [],
     "common_source_resistive": [],
     "common_source_current_source": [],
-    "common_source_diode": [
-        "the load's body effect is left out, as the {other} table carries "
-        "no gmb, so the gain, Rout, vn_out and C_in come out high and "
-        "f_3db low",
-    ],
+    "common_source_diode": [],
     "source_follower": [
         "the follower's body effect is left out, as the {own} table "
         "carries no gmb, so Av and Rout come out high and f_3db low, and "
@@ -275,10 +268,7 @@ BODY_WARNINGS = {
         "carries no gmb, so gain_boost, Rout, |Av_ideal_load| and f_p2 "
         "come out low and f_3db high, and gmb_cas is not given",
     ],
-    "ota_5t": [
-        "the mirror load's body effect is left out, as the {other} table "
-        "carries no gmb, so f_p_mirror and PM_est come out low",
-    ],
+    "ota_5t": [],
     "telescopic_ota": [
         "the input cascode's body effect is left out, as the {own} table "
         "carries no gmb, so R_down, Rout and Av come out low and f_3db "
@@ -311,3 +301,43 @@ def test_body_effect_warnings_on_a_table_with_capacitances(
     assert [w for w in result["warnings"] if "body effect" in w] == [
         warning.format(**labels) for warning in BODY_WARNINGS[name]
     ]
+
+
+# ----------------------------------------------------------------------
+# A diode with its source on the rail is gm + gds, with no gmb
+# ----------------------------------------------------------------------
+
+@pytest.mark.parametrize("device", ["n", "p"])
+def test_diode_load_by_hand(device, extended_kit):
+    result = CASES["diode_load"][0](extended_kit, device)
+
+    m = result["devices"]["M"]
+
+    # The table has gmb, which we leave out on purpose.
+    assert m["gmb"] > 0.0
+    assert "gmb" not in result
+
+    assert result["g_out"] == m["gm"] + m["gds"]
+    assert result["r_out"] == 1.0 / (m["gm"] + m["gds"])
+
+
+@pytest.mark.parametrize("device", ["n", "p"])
+def test_diode_loaded_common_source_by_hand(device, extended_kit):
+    result = _cs("diode")(extended_kit, device)
+
+    m1 = result["devices"]["M1"]
+    load = result["devices"]["MLOAD"]
+
+    G_out = load["gm"] + m1["gds"] + load["gds"]
+
+    assert result["G_out"] == G_out
+    assert result["Av"] == pytest.approx(-m1["gm"] / G_out, rel=1e-9, abs=0)
+
+
+@pytest.mark.parametrize("device", ["n", "p"])
+def test_mirror_pole_by_hand(device, extended_kit):
+    result = _ota(extended_kit, device)
+
+    m3 = result["devices"]["M3"]
+
+    assert result["f_p_mirror"] == m3["gm"] / (TWO_PI * result["C_mirror"])

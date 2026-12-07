@@ -138,7 +138,7 @@ def _telescopic(kit, device):
 # capacitance warning must name)
 CASES = {
     "current_mirror": (_mirror, (), (), ("vov",), None),
-    "diode_load": (_diode, (), ("g_out", "r_out", "gmb"), ("gmb",), None),
+    "diode_load": (_diode, (), (), (), None),
     "common_source_resistive": (
         _cs("resistive"), CS_BANDWIDTH, (), ("ft_in",), "cgd_tot",
     ),
@@ -146,11 +146,7 @@ CASES = {
         _cs("current_source"), CS_BANDWIDTH, (), ("ft_in",), "cgd_tot",
     ),
     "common_source_diode": (
-        _cs("diode"),
-        CS_BANDWIDTH,
-        ("Av", "Av_db", "G_out", "Rout", "vn_out"),
-        ("ft_in",),
-        "cgd_tot",
+        _cs("diode"), CS_BANDWIDTH, (), ("ft_in",), "cgd_tot",
     ),
     "source_follower": (
         _follower(),
@@ -192,8 +188,6 @@ CASES = {
 }
 
 GMB_BLOCKS = (
-    "diode_load",
-    "common_source_diode",
     "source_follower",
     "source_follower_mos_tail",
     "cascode_stage",
@@ -311,13 +305,19 @@ def test_block_without_gmb_warns_that_the_body_effect_is_left_out(
     assert any(any(key in w for key in moved) for w in body)
 
 
-def test_body_effect_warning_names_the_load_table(minimal_kit):
-    result = _cs("diode")(minimal_kit, "n")
+@pytest.mark.parametrize("name", ["diode_load", "common_source_diode", "ota_5t"])
+def test_a_diode_on_the_rail_needs_no_gmb(name, minimal_kit, extended_kit):
+    # The diode's source and bulk are both at AC ground, so gmb carries
+    # no current, and a table without it gives the same gain and
+    # conductance with nothing to warn about.
+    reduced = CASES[name][0](minimal_kit, "n")
+    full = CASES[name][0](extended_kit, "n")
 
-    (warning,) = [w for w in result["warnings"] if "body effect" in w]
+    assert not any("body effect" in w for w in reduced["warnings"])
 
-    assert warning.startswith("the load's body effect is left out")
-    assert "the synthetic_pfet (typical) table carries no gmb" in warning
+    for key in ("g_out", "r_out", "Av", "Rout", "G_out", "vn_out"):
+        if key in full:
+            assert reduced[key] == full[key], key
 
 
 def test_body_effect_left_out_of_a_cascode_lowers_its_gain(
