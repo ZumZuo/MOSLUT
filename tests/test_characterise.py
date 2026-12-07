@@ -17,7 +17,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from moslut import MOSLUT, __version__, database
+from moslut import MOSLUT, __version__, characterise, database
 from moslut.characterise import (
     DEFAULT_VSB_VALUES,
     DEVICE_VECTORS,
@@ -708,7 +708,6 @@ def test_capacitance_check_is_the_one_in_the_format_module(tmp_path):
     assert characterise.check_capacitance_rows is (
         database.check_capacitance_rows
     )
-    assert characterise.CAPACITANCE_ROWS is database.CAPACITANCE_ROWS
 
     raw = write_sweep(
         tmp_path / "sweep.raw",
@@ -1106,3 +1105,26 @@ def test_wrong_names_are_reported_before_anything_runs(
 ):
     assert main(arguments) == 1
     assert message in capsys.readouterr().err
+
+@pytest.mark.parametrize(
+    "title, kept",
+    [
+        ("** sch_path: /home/jane/My Designs/lab 02/nfet_gm.sch",
+         "sch_path: nfet_gm.sch"),
+        (r"** sch_path: C:\Users\Jane Doe\designs\nfet_gm.sch",
+         "sch_path: nfet_gm.sch"),
+        ("** sch_path: ~/designs/lab02/nfet_gm.sch",
+         "sch_path: nfet_gm.sch"),
+        ("nfet gm/id sweep VDS 0/3.3", "nfet gm/id sweep VDS 0/3.3"),
+    ],
+    ids=["space in a directory", "windows", "home", "no path"],
+)
+def test_source_leaves_out_every_directory_of_a_path(tmp_path, title, kept):
+    # A directory whose name has a space in it, such as a Windows
+    # profile folder, must not leave the rest of the path behind.
+    raw = tmp_path / "nfet_sweep.raw"
+    raw.write_bytes(b"")
+
+    source = characterise._raw_provenance(raw, title)["source"]
+
+    assert source == f"nfet_sweep.raw (title: {kept})"

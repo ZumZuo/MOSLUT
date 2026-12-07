@@ -298,8 +298,8 @@ def test_info_lists_what_stops_a_table_from_loading(tmp_path, capsys):
         (
             "synthetic_nfet_path",
             [
-                "  yes  body effect (gmb), for followers, cascodes and "
-                "pairs above the rail",
+                "  yes  body effect (gmb), for the source follower, the "
+                "cascode and the telescopic OTA",
                 "  no   terminal capacitances, for Miller effect, poles "
                 "and bandwidth: only the intrinsic matrix without the "
                 "overlap or junction terms, so bandwidths come out "
@@ -320,22 +320,22 @@ def test_info_lists_what_stops_a_table_from_loading(tmp_path, capsys):
         (
             "minimal_nfet_path",
             [
-                "  no   body effect (gmb), for followers, cascodes and "
-                "pairs above the rail: no gmb",
+                "  no   body effect (gmb), for the source follower, the "
+                "cascode and the telescopic OTA: no gmb",
                 "  no   threshold voltage, for common-mode range limits: "
                 "no vth",
                 "  yes  saturation mask (use_valid): from V* = 2 ID/gm, "
                 "as there is neither vdsat nor vov",
                 "  no   terminal capacitances, for Miller effect, poles "
-                "and bandwidth: no cgs_tot, cgd_tot, cdb_tot, csb_tot",
+                "and bandwidth: no cgs_tot, cgd_tot, cdb_tot or csb_tot",
                 "  no   transit frequency fT: no gate capacitance",
             ],
         ),
         (
             "totals_nfet_path",
             [
-                "  yes  body effect (gmb), for followers, cascodes and "
-                "pairs above the rail",
+                "  yes  body effect (gmb), for the source follower, the "
+                "cascode and the telescopic OTA",
                 "  yes  terminal capacitances, for Miller effect, poles "
                 "and bandwidth: stored as totals",
                 "  yes  transit frequency fT: gm over the total gate "
@@ -652,3 +652,48 @@ def test_check_passes_the_real_tables(capsys):
         "bandwidth: assembled from the intrinsic matrix, the overlaps and "
         "the junctions"
     ) == 2
+
+
+def test_info_and_check_name_a_file_whose_small_member_is_damaged(
+    tmp_path, minimal_nfet_path, capsys
+):
+    import zipfile
+
+    path = tmp_path / "damaged.npz"
+    raw = bytearray(minimal_nfet_path.read_bytes())
+
+    with zipfile.ZipFile(minimal_nfet_path) as archive:
+        entry = archive.getinfo("L.npy")
+
+    raw[entry.header_offset + 30 + len(entry.filename) + len(entry.extra)
+        + 20] ^= 0xFF
+    path.write_bytes(bytes(raw))
+
+    assert main(["info", str(minimal_nfet_path), str(path)]) == 1
+    assert capsys.readouterr().err.startswith(
+        f"moslut info: {path} is not a moslut table: its member 'L' "
+        f"cannot be read ("
+    )
+
+    # check goes on to the next file rather than stopping on a traceback.
+    assert main(["check", str(path), str(minimal_nfet_path)]) == 1
+
+    out = capsys.readouterr().out
+    assert f"  - {path} is not a moslut table: its member 'L'" in out
+    assert out.count("Nothing looks wrong.") == 1
+
+
+def test_info_names_a_file_with_an_axis_that_moslut_refuses(
+    tmp_path, minimal_nfet_path, capsys
+):
+    with np.load(minimal_nfet_path) as data:
+        members = {name: data[name] for name in data.files}
+
+    members["VGS"] = members["VGS"][::-1]
+    path = tmp_path / "reversed.npz"
+    np.savez_compressed(path, **members)
+
+    assert main(["info", str(path)]) == 1
+    assert capsys.readouterr().out.endswith(
+        "Errors\n  - the VGS axis is not strictly increasing.\n"
+    )

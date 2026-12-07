@@ -471,10 +471,10 @@ def kit(synthetic_nfet_path, synthetic_pfet_path):
 
 MINIMAL_ARRAYS = ("ID", "GM", "GDS")
 
-# This is what a table imported from Spectre or from the Jespers and
-# Murmann tables looks like, which is the body effect, the threshold
-# and the positive totals, with no intrinsic matrix, charges, overlaps
-# or saturation voltages.
+# This is a table that stores the six totals, such as one exported to
+# CSV by a tool that adds the parts up itself, which has the body
+# effect, the threshold and the positive totals, with no intrinsic
+# matrix, charges, overlaps or saturation voltages.
 TOTALS_ARRAYS = (
     "ID", "GM", "GDS", "GMB", "VTH",
     "CGG_TOT", "CGD_TOT", "CGS_TOT", "CGB_TOT", "CDB_TOT", "CSB_TOT",

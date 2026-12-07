@@ -196,8 +196,6 @@ class MOSLUT:
         "gmb_gm": ("gmb", "gm"),
     }
 
-    DERIVED_QUANTITIES = set(DERIVED)
-
     # The six total capacitances, which are positive and include the
     # overlap and the junction terms. Each one is either stored in the
     # table or assembled from the parts in database.TOTALS_FROM_PARTS.
@@ -222,23 +220,14 @@ class MOSLUT:
         "vdseff": "VDSEFF",
     }
 
-    # Physical terminal capacitance = intrinsic + overlap/junction.
-    # BSIM reports the two separately and the intrinsic gate-drain term
-    # correctly collapses to zero in saturation, so without the overlap
-    # part Miller multiplication vanishes entirely.
+    # The terminal totals of two parts, the intrinsic term and its
+    # overlap or junction, taken from database.TOTALS_FROM_PARTS so the
+    # two can't drift apart. Only the tests still read it.
     TOTAL_CAPACITANCES = {
-        "cgd_tot": ("cgd", "cgdo"),
-        "cgs_tot": ("cgs", "cgso"),
-        "cdb_tot": ("cdb", "capbd"),
-        "csb_tot": ("csb", "capbs"),
+        total: parts
+        for total, parts in database.TOTALS_FROM_PARTS.items()
+        if len(parts) == 2
     }
-
-    # The total gate capacitance is the intrinsic Cgg plus BOTH
-    # overlaps, and it is the right denominator for a transit
-    # frequency. It is assembled separately because it has three
-    # parts, not two. Cgbo is omitted: at 2.8e-20 F it is five orders
-    # below the others and it scales with length rather than width.
-    GATE_TOTAL = ("cgg", "cgso", "cgdo")
 
     # Thresholds used by compute_valid().
     #
@@ -362,8 +351,9 @@ class MOSLUT:
             )
 
         # The arrays of the extended characterisation deck that this
-        # table carries. It is kept for the code that still asks for it,
-        # while has() is the general question.
+        # table carries. No package code reads it any more, only the
+        # tests of the extended deck, while has() is the general
+        # question.
         self.present_optional = {
             quantity: attribute
             for quantity, attribute in self.OPTIONAL_QUANTITIES.items()
@@ -676,6 +666,34 @@ class MOSLUT:
 
         return "vstar"
 
+    def _saturation_note(self):
+        """
+        Say which saturation voltage the validity mask used, for the
+        messages of the solver, as a refusal on a table without vdsat
+        comes from a stricter boundary than the model's own.
+        """
+
+        if self.saturation_from == "vov":
+            return (
+                ", with saturation taken from the overdrive vov as the "
+                "table has no vdsat"
+            )
+
+        if self.saturation_from == "vstar":
+            return (
+                ", with saturation taken from V* = 2 ID/gm as the table "
+                "has neither vdsat nor vov, which is stricter than vdsat "
+                "in strong inversion"
+            )
+
+        return ""
+
+    def _mask_applied(self, use_valid):
+        if not use_valid:
+            return ""
+
+        return f" (validity mask applied{self._saturation_note()})"
+
     def require(self, *quantities, purpose=None):
         """
         Raise MissingQuantity unless this table can give every one of
@@ -878,9 +896,11 @@ class MOSLUT:
         # The model's own saturation voltage is the honest boundary
         # when the deck recorded it, and vgsteff is the square-law proxy
         # for databases that did not. A table with neither (an imported
-        # one, for instance) still has V* = 2 ID/gm, which is the
-        # overdrive in strong inversion and about 2nU_T in weak
-        # inversion, so we use that as the last resort.
+        # one, for instance) still has V* = 2 ID/gm, which we use as the
+        # last resort. It is about 2nU_T in weak inversion and equals
+        # the overdrive only for a square-law device, so with velocity
+        # saturation it exceeds both the overdrive and vdsat, and the
+        # mask is then stricter than the model's own would be.
         criteria["saturation_from"] = self.saturation_from
 
         if self.saturation_from == "vdsat":
@@ -1034,8 +1054,8 @@ class MOSLUT:
             )
 
         # --------------------------------------------------------------
-        # Derived quantities: derive AFTER interpolation, from the
-        # interpolated inputs that this quantity needs and nothing else
+        # Derived quantities: we derive each one after interpolating,
+        # from the interpolated inputs it needs and nothing else
         # --------------------------------------------------------------
 
         self.require(quantity)
@@ -1232,7 +1252,7 @@ class MOSLUT:
                 f"L={self.L[l_idx] * 1e6:.4f} um, "
                 f"VSB={self.VSB[vsb_idx]:.3f} V, "
                 f"VDS={self.VDS[vds_idx]:.3f} V"
-                f"{' (validity mask applied)' if use_valid else ''}."
+                f"{self._mask_applied(use_valid)}."
             )
 
         # --------------------------------------------------------------
@@ -1283,7 +1303,8 @@ class MOSLUT:
                     f"{'over valid points only' if use_valid else 'over all grid points'} "
                     f"is approximately "
                     f"{np.min(finite_gmid):.3g} to "
-                    f"{np.max(finite_gmid):.3g} 1/V."
+                    f"{np.max(finite_gmid):.3g} 1/V"
+                    f"{self._saturation_note() if use_valid else ''}."
                 )
 
             # If numerical noise creates multiple crossings,
@@ -1409,7 +1430,7 @@ class MOSLUT:
                     f"L={self.L[l_idx] * 1e6:.4f} um, "
                     f"VSB={self.VSB[vsb_idx]:.3f} V, "
                     f"VDS={self.VDS[vds_idx]:.3f} V"
-                    f"{' (validity mask applied)' if use_valid else ''}."
+                    f"{self._mask_applied(use_valid)}."
                 )
 
             reachable = GM_ID_curve[valid]

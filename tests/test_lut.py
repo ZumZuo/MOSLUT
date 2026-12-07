@@ -464,7 +464,7 @@ def test_available_quantities_covers_base_and_derived(lut):
     available = set(lut.available_quantities)
 
     assert set(lut.BASE_QUANTITIES) <= available
-    assert lut.DERIVED_QUANTITIES <= available
+    assert set(lut.DERIVED) <= available
 
 
 def test_load_classmethod_matches_constructor(synthetic_nfet_path):
@@ -599,7 +599,7 @@ def test_text_stored_as_bytes_is_read_as_text(tmp_path, synthetic_nfet_path):
          "it is schema 3, which is newer than the schema 2 that this "
          "version of moslut reads."),
         ({"device_type": "nmos"},
-         "device_type is 'nmos'; it must be 'nfet' or 'pfet'."),
+         "device_type must be 'nfet' or 'pfet', not 'nmos'."),
         ({"GM": np.zeros((4, 3, 5, 40))},
          "GM has shape (4, 3, 5, 40), but the axes make the grid "
          "(4, 3, 5, 41)."),
@@ -1330,12 +1330,23 @@ def test_an_assembled_total_adds_its_parts_as_plain_floats(extended_lut):
                 abs(extended_lut.lookup(part, **point)) for part in parts[total]
             )
 
-    op = extended_lut.lookup_by_gmid(
-        12.0, L=0.5e-6, VDS=1.3, VSB=0.25,
-    )
+    # The plain-float sum is the reference only where L, VSB and VDS lie
+    # on the grid, as the weights there are 1.0 and the parts stay
+    # plain floats, while off the grid they are NumPy scalars and both
+    # ways of adding agree anyway. Only cgg_tot has three parts, so it
+    # and the fT made from it are what can move in the last digit.
+    lut = extended_lut
 
-    for total in ("cgg_tot", "cgd_tot", "cgs_tot", "cdb_tot", "csb_tot"):
-        assert op[total] == sum(abs(op[part]) for part in parts[total])
+    for gm_id, L, VDS, VSB in (
+        (8.0, lut.L[0], lut.VDS[1], lut.VSB[2]),
+        (12.0, lut.L[2], lut.VDS[2], lut.VSB[1]),
+        (16.0, lut.L[1], lut.VDS[3], lut.VSB[0]),
+    ):
+        op = lut.lookup_by_gmid(gm_id, L=L, VDS=VDS, VSB=VSB)
+        cgg_tot = sum(abs(op[part]) for part in parts["cgg_tot"])
+
+        assert op["cgg_tot"] == cgg_tot
+        assert op["ft"] == op["gm"] / (2 * np.pi * cgg_tot)
 
 
 def test_get_can_leave_a_derived_array_out_of_the_cache(extended_lut):
@@ -1346,3 +1357,27 @@ def test_get_can_leave_a_derived_array_out_of_the_cache(extended_lut):
     np.testing.assert_array_equal(once, extended_lut.get("ft"))
 
     assert "ft" in extended_lut._derived_cache
+
+
+def test_a_use_valid_refusal_says_which_saturation_voltage_the_mask_used(
+    minimal_lut, extended_lut
+):
+    # Without vdsat or vov the mask takes saturation from V*, which is
+    # stricter than vdsat in strong inversion, so the refusal says so.
+    point = {"L": minimal_lut.L[0], "VDS": minimal_lut.VDS[0], "VSB": 0.0}
+
+    with pytest.raises(ValueError) as caught:
+        minimal_lut.lookup_by_gmid(5.0, use_valid=True, **point)
+
+    assert "over valid points only" in str(caught.value)
+    assert str(caught.value).endswith(
+        " 1/V, with saturation taken from V* = 2 ID/gm as the table has "
+        "neither vdsat nor vov, which is stricter than vdsat in strong "
+        "inversion."
+    )
+
+    # The model's own vdsat needs no word.
+    with pytest.raises(ValueError) as caught:
+        extended_lut.lookup_by_gmid(5.0, use_valid=True, **point)
+
+    assert str(caught.value).endswith(" 1/V.")

@@ -9,6 +9,7 @@ fixtures' numbers and a broken one differs from it in one known way.
 """
 
 import datetime
+import os
 import re
 from pathlib import Path
 
@@ -324,12 +325,12 @@ def _without(mapping, *names):
 REFUSALS = [
     pytest.param(
         {"arrays": lambda arrays: _without(arrays, "GDS")},
-        "A table needs ID, GM, GDS; GDS is missing.",
+        "A table needs ID, GM and GDS, and GDS is missing.",
         id="no gds",
     ),
     pytest.param(
         {"arrays": lambda arrays: _without(arrays, "GM", "GDS")},
-        "A table needs ID, GM, GDS; GM, GDS are missing.",
+        "A table needs ID, GM and GDS, and GM and GDS are missing.",
         id="no gm or gds",
     ),
     pytest.param(
@@ -352,7 +353,7 @@ REFUSALS = [
     ),
     pytest.param(
         {"arrays": lambda arrays: {**arrays, "L_EFF": np.ones(3) * 1e-6}},
-        "L_EFF has shape (3,); it takes one value per length, so (4,).",
+        "L_EFF has shape (3,), but it takes one value per length, so (4,).",
         id="wrong length geometry",
     ),
     pytest.param(
@@ -385,12 +386,13 @@ REFUSALS = [
     ),
     pytest.param(
         {"axes": lambda axes: _without(axes, "VGS")},
-        "axes must hold exactly L, VSB, VDS, VGS; missing VGS.",
+        "axes must hold exactly L, VSB, VDS and VGS, where VGS is missing.",
         id="missing axis",
     ),
     pytest.param(
         {"axes": lambda axes: {**axes, "VBS": axes["VSB"]}},
-        "axes must hold exactly L, VSB, VDS, VGS; not an axis: VBS.",
+        "axes must hold exactly L, VSB, VDS and VGS, where VBS is not an "
+        "axis.",
         id="extra axis",
     ),
     pytest.param(
@@ -448,7 +450,7 @@ REFUSALS = [
     ),
     pytest.param(
         {"meta": lambda meta: {**meta, "device_type": "nmos"}},
-        "device_type must be 'nfet' or 'pfet', got 'nmos'.",
+        "device_type must be 'nfet' or 'pfet', not 'nmos'.",
         id="device_type nmos",
     ),
     pytest.param(
@@ -670,12 +672,13 @@ DEFECTS = [
     ),
     pytest.param(
         {"L_EFF": np.ones(3)},
-        ["L_EFF has shape (3,); it takes one value per length, so (4,)."],
+        ["L_EFF has shape (3,), but it takes one value per length, so "
+         "(4,)."],
         id="wrong length geometry",
     ),
     pytest.param(
         {"device_type": "nmos"},
-        ["device_type is 'nmos'; it must be 'nfet' or 'pfet'."],
+        ["device_type must be 'nfet' or 'pfet', not 'nmos'."],
         id="device_type nmos",
     ),
     pytest.param(
@@ -895,7 +898,8 @@ def test_format_description_of_a_table_without_a_name(tmp_path):
 
 FEATURES = (
     "sizing by gm/ID, gain, output resistance, current density",
-    "body effect (gmb), for followers, cascodes and pairs above the rail",
+    "body effect (gmb), for the source follower, the cascode and the "
+    "telescopic OTA",
     "threshold voltage, for common-mode range limits",
     "saturation mask (use_valid)",
     "terminal capacitances, for Miller effect, poles and bandwidth",
@@ -934,7 +938,7 @@ OFFERS = {
         (False, "no gmb"),
         (False, "no vth"),
         (True, "from V* = 2 ID/gm, as there is neither vdsat nor vov"),
-        (False, "no cgs_tot, cgd_tot, cdb_tot, csb_tot"),
+        (False, "no cgs_tot, cgd_tot, cdb_tot or csb_tot"),
         (False, "no gate capacitance"),
         NO_PELGROM,
         (True, "3.3 V"),
@@ -1268,23 +1272,28 @@ def test_check_reports_a_defect_as_an_error(tmp_path, synthetic_nfet_path):
     "changes, error",
     [
         ({"VGS": np.linspace(3.3, 0.0, 41)},
-         "VGS axis must be strictly increasing."),
+         "refused.npz: the VGS axis is not strictly increasing."),
         ({"VSB": np.array([0.0, np.nan, 1.0])},
-         "VSB axis must be strictly increasing."),
+         "refused.npz: the VSB axis holds NaN or infinity."),
+        ({"L": np.zeros(0)},
+         "refused.npz: the L axis is empty."),
         ({"W": 0.0},
-         "Characterisation width W must be positive, got 0.0."),
+         "refused.npz: W is 0, but a width must be positive."),
     ],
-    ids=["decreasing axis", "nan in an axis", "zero width"],
+    ids=["decreasing axis", "nan in an axis", "empty axis", "zero width"],
 )
 def test_check_reports_what_the_loader_refuses(
     tmp_path, synthetic_nfet_path, changes, error
 ):
+    # describe() finds what MOSLUT would refuse, so check() and
+    # `moslut info` name the file along with the defect.
     path = _rewrite(synthetic_nfet_path, tmp_path / "refused.npz", **changes)
 
     report = database.check(path)
 
     assert not report.ok
-    assert report.errors == [error]
+    # An empty axis also makes every grid array the wrong shape.
+    assert report.errors[0] == error
     assert report.offers == []
 
 
@@ -1569,3 +1578,191 @@ def test_check_reports_damaged_data_as_an_error(tmp_path):
 
     assert not report.ok
     assert report.errors
+
+
+# ----------------------------------------------------------------------
+# A damaged or unreadable file, and what MOSLUT would refuse
+# ----------------------------------------------------------------------
+
+def _damage_member(source, target, member):
+    """
+    Copy `source` to `target` with one byte of the compressed data of
+    `member` flipped, and return `target`.
+    """
+
+    import zipfile
+
+    with zipfile.ZipFile(source) as archive:
+        entry = archive.getinfo(member)
+
+    raw = bytearray(Path(source).read_bytes())
+    start = (
+        entry.header_offset + 30 + len(entry.filename) + len(entry.extra)
+    )
+    raw[start + min(20, entry.compress_size - 1)] ^= 0xFF
+    target.write_bytes(bytes(raw))
+
+    return target
+
+
+@pytest.mark.parametrize("member", ["L.npy", "device_type.npy", "VGS.npy"])
+def test_check_reports_a_damaged_small_member_with_the_file(
+    tmp_path, minimal_nfet_path, member
+):
+    path = _damage_member(minimal_nfet_path, tmp_path / "damaged.npz",
+                          member)
+
+    with pytest.raises(ValueError, match=re.escape(str(path))):
+        database.describe(path)
+
+    report = database.check(path)
+
+    assert not report.ok
+    (error,) = report.errors
+    assert error.startswith(f"{path} is not a moslut table: its member")
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0,
+    reason="root can read any file",
+)
+def test_check_reports_a_file_it_may_not_read_and_goes_on(
+    tmp_path, minimal_nfet_path
+):
+    path = tmp_path / "locked.npz"
+    path.write_bytes(Path(minimal_nfet_path).read_bytes())
+    path.chmod(0)
+
+    try:
+        report = database.check(path)
+    finally:
+        path.chmod(0o600)
+
+    (error,) = report.errors
+    assert error.startswith(f"{path} cannot be read: ")
+
+
+def test_describe_says_a_directory_is_not_a_table(tmp_path):
+    folder = tmp_path / "tables.npz"
+    folder.mkdir()
+
+    with pytest.raises(ValueError) as caught:
+        database.describe(folder)
+
+    assert str(caught.value) == (
+        f"{folder} is not a moslut table: it is a directory, not a table "
+        f"file."
+    )
+
+
+def test_check_refuses_a_table_without_current(tmp_path):
+    # A sweep that failed can leave zeros behind, and nothing can be
+    # sized from them, so --strict must not pass it.
+    path = _write(
+        tmp_path / "zeros.npz",
+        keep=MINIMAL_ARRAYS,
+        arrays=lambda arrays: {
+            **arrays,
+            "ID": np.zeros_like(arrays["ID"]),
+            "GM": np.zeros_like(arrays["GM"]),
+        },
+    )
+
+    report = database.check(path)
+
+    assert not report.ok
+    assert report.errors == [
+        "ID is zero or not finite at every point of the grid, so nothing "
+        "can be sized from this table."
+    ]
+
+
+def _signed_pfet(source, target):
+    """A PFET table stored with its signed VGS and VDS sweeps."""
+
+    with np.load(source) as data:
+        members = {name: data[name] for name in data.files}
+
+    changes = {
+        "device_type": np.array("pfet"),
+        "VGS": -members["VGS"][::-1],
+        "VDS": -members["VDS"][::-1],
+    }
+
+    for name, value in members.items():
+        if value.ndim == 4:
+            changes[name] = value[:, :, ::-1, ::-1]
+
+    return _rewrite(source, target, **changes)
+
+
+def test_check_says_a_signed_pfet_sweep_breaks_the_convention(
+    tmp_path, synthetic_nfet_path
+):
+    path = _signed_pfet(synthetic_nfet_path, tmp_path / "signed.npz")
+
+    report = database.check(path)
+
+    assert report.warnings[:2] == [
+        "The VGS axis runs from -3.3 V to 0 V. Voltages are stored as "
+        "magnitudes for either polarity, so a PFET's signed sweep must be "
+        "negated, and the axis and the arrays along it reversed.",
+        "The VDS axis runs from -3 V to -200 mV. Voltages are stored as "
+        "magnitudes for either polarity, so a PFET's signed sweep must be "
+        "negated, and the axis and the arrays along it reversed.",
+    ]
+    # The axes aren't in the wrong order, so we don't say they may be.
+    assert not any("may be reversed" in text for text in report.warnings)
+
+
+def test_write_refuses_a_drain_sweep_that_never_rises_above_zero(tmp_path):
+    table = _table(keep=MINIMAL_ARRAYS)
+    table["axes"]["VDS"] = -table["axes"]["VDS"][::-1]
+
+    with pytest.raises(ValueError) as caught:
+        database.write(tmp_path / "signed.npz", **table)
+
+    assert str(caught.value) == (
+        "The VDS axis runs from -3 V to -200 mV. Voltages are stored as "
+        "magnitudes for either polarity, so a PFET's signed sweep must be "
+        "negated, and the axis and the arrays along it reversed."
+    )
+
+
+# ----------------------------------------------------------------------
+# check(): a table with only some of the capacitance parts
+# ----------------------------------------------------------------------
+
+_MATRIX = ("CGG", "CGD", "CGS", "CGB", "CDG", "CDD", "CDS", "CDB",
+           "CSG", "CSD", "CSS", "CSB", "CBG", "CBD", "CBS", "CBB")
+
+
+@pytest.mark.parametrize(
+    "extra, detail",
+    [
+        (("CGDO", "CGSO"),
+         "cgs_tot and cgd_tot, while cdb and csb are intrinsic only, so "
+         "the bandwidths that use them come out optimistic"),
+        (("CAPBD", "CAPBS"),
+         "cdb_tot and csb_tot, while cgs and cgd are intrinsic only, so "
+         "the bandwidths that use them come out optimistic"),
+        (("CGD_TOT",),
+         "cgd_tot, while cgs, cdb and csb are intrinsic only, so the "
+         "bandwidths that use them come out optimistic"),
+    ],
+    ids=["overlaps only", "junctions only", "cgd_tot only"],
+)
+def test_check_names_the_capacitances_without_their_partners(
+    tmp_path, extra, detail
+):
+    # lut.capacitance_form() is the judge, so check() says what the
+    # blocks and the interface say about the same table.
+    path = _write(tmp_path / "partial.npz",
+                  keep=MINIMAL_ARRAYS + _MATRIX + extra)
+
+    offers = {feature: (available, text)
+              for feature, available, text in database.check(path).offers}
+
+    assert offers[
+        "terminal capacitances, for Miller effect, poles and bandwidth"
+    ] == (False, detail)

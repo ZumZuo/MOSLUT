@@ -25,15 +25,8 @@ sense of.
 
 import argparse
 import sys
-import zipfile
-import zlib
 
 from . import __version__, database
-
-
-# These are what reading a damaged archive raises, as opposed to a
-# mistake in moslut.
-_UNREADABLE = (OSError, EOFError, zipfile.BadZipFile, zlib.error)
 
 
 def _ui(arguments):
@@ -74,8 +67,16 @@ def _info(args):
         try:
             info = database.describe(path)
 
-        except (ValueError, *_UNREADABLE) as error:
+        except ValueError as error:
             print(f"moslut info: {error}", file=sys.stderr)
+            status = 1
+            continue
+
+        except database.UNREADABLE as error:
+            print(
+                f"moslut info: {database.unreadable(path, error)}",
+                file=sys.stderr,
+            )
             status = 1
             continue
 

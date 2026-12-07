@@ -56,14 +56,21 @@ both of them:
              values, we have the gate overlaps CGDO and CGSO and the
              junction capacitances CAPBD and CAPBS.
 
-    totals   This is what Spectre reports and what the tables of
-             Jespers and Murmann hold, which is the positive capacitance
-             between two terminals with the overlap and the junction
-             already included. These are CGG_TOT, CGD_TOT, CGS_TOT,
-             CGB_TOT, CDB_TOT and CSB_TOT.
+    totals   These are the positive capacitances between two
+             terminals with the overlap and the junction already
+             included, CGG_TOT, CGD_TOT, CGS_TOT, CGB_TOT, CDB_TOT and
+             CSB_TOT, which is the form a table may carry when it comes
+             from a CSV export or another tool that adds the parts up
+             itself. They are moslut's own sums, so CGD_TOT is
+             |CGD| + CGDO, CGS_TOT is |CGS| + CGSO, CDB_TOT is
+             |CDB| + CAPBD, CSB_TOT is |CSB| + CAPBS and CGG_TOT is
+             CGG + CGSO + CGDO.
 
 A total that is stored is used as it is, and one that isn't stored is
-assembled from the parts when they are all there.
+assembled from the parts when they are all there. A node total such as
+the drain's C_dd or the source's C_ss is not a terminal-to-terminal
+capacitance, as it also holds the gate overlap and the other junction,
+so it must not be stored as CDB_TOT or CSB_TOT.
 """
 
 from __future__ import annotations
@@ -290,6 +297,34 @@ PROVENANCE = (
 # writing micrometres where metres belong, and they are wide enough to
 # not rule out any real device.
 _LENGTH_BOUNDS = (1e-9, 1e-3)
+
+
+def _and_list(names, conjunction="and"):
+    """Join names as "a", "a and b" or "a, b and c"."""
+
+    names = list(names)
+
+    if len(names) < 2:
+        return "".join(names)
+
+    return f"{', '.join(names[:-1])} {conjunction} {names[-1]}"
+
+
+def _signed_sweep(name, axis):
+    """
+    Return the reason a VGS or VDS axis that lies wholly at or below
+    zero can't be right, or None when it doesn't.
+    """
+
+    if name not in ("VGS", "VDS") or not len(axis) or axis[-1] > 0:
+        return None
+
+    return (
+        f"The {name} axis runs from {_engineering(axis[0], 'V')} to "
+        f"{_engineering(axis[-1], 'V')}. Voltages are stored as "
+        f"magnitudes for either polarity, so a PFET's signed sweep must "
+        f"be negated, and the axis and the arrays along it reversed."
+    )
 _WIDTH_BOUNDS = (1e-9, 1e-1)
 _VOLTAGE_BOUND = 1e3
 
@@ -332,6 +367,12 @@ def _as_axis(name, values):
             f"not a bias in volts. Voltages are in SI units, so 600 mV "
             f"is 0.6."
         )
+
+    # A VGS axis may start below zero and a VSB axis may hold a forward
+    # body bias, but a drain sweep that never rises above zero can only
+    # be the signed sweep of a PFET.
+    if name == "VDS" and _signed_sweep(name, axis):
+        raise ValueError(_signed_sweep(name, axis))
 
     return axis
 
@@ -393,7 +434,7 @@ def _clean_meta(meta):
 
     if device_type not in _DEVICE_TYPES:
         raise ValueError(
-            f"device_type must be 'nfet' or 'pfet', got "
+            f"device_type must be 'nfet' or 'pfet', not "
             f"'{members['device_type']}'."
         )
 
@@ -448,7 +489,8 @@ def write(path, *, axes, arrays, meta, dtype="float32"):
         which are technology, device, model, corner, W_eff, nf, vdd and
         temperature, the mismatch constants avt, abeta, mismatch_dl and
         mismatch_dw, and the provenance fields simulator, source,
-        profile and notes.
+        profile, profile_sha256 and notes, while created and generator
+        are filled in when they are not given.
 
     dtype : {"float32", "float64"}
         The storage precision of the grid arrays. float32 halves the
@@ -488,11 +530,23 @@ def write(path, *, axes, arrays, meta, dtype="float32"):
     unknown = [name for name in given_axes if name not in AXES]
 
     if absent or unknown:
+        faults = []
+
+        if absent:
+            faults.append(
+                f"{_and_list(absent)} "
+                f"{'is' if len(absent) == 1 else 'are'} missing"
+            )
+
+        if unknown:
+            faults.append(
+                f"{_and_list(unknown)} "
+                f"{'is not an axis' if len(unknown) == 1 else 'are not axes'}"
+            )
+
         raise ValueError(
-            f"axes must hold exactly {', '.join(AXES)}"
-            + (f"; missing {', '.join(absent)}" if absent else "")
-            + (f"; not an axis: {', '.join(unknown)}" if unknown else "")
-            + "."
+            f"axes must hold exactly {_and_list(AXES)}, where "
+            f"{' and '.join(faults)}."
         )
 
     grid = {name: _as_axis(name, given_axes[name]) for name in AXES}
@@ -513,8 +567,8 @@ def write(path, *, axes, arrays, meta, dtype="float32"):
 
             if values.shape != (shape[0],):
                 raise ValueError(
-                    f"{member} has shape {values.shape}; it takes one "
-                    f"value per length, so ({shape[0]},)."
+                    f"{member} has shape {values.shape}, but it takes "
+                    f"one value per length, so ({shape[0]},)."
                 )
 
             data[member] = values
@@ -547,8 +601,8 @@ def write(path, *, axes, arrays, meta, dtype="float32"):
 
     if missing:
         raise ValueError(
-            f"A table needs {', '.join(REQUIRED)}; "
-            f"{', '.join(missing)} {'is' if len(missing) == 1 else 'are'} "
+            f"A table needs {_and_list(REQUIRED)}, and "
+            f"{_and_list(missing)} {'is' if len(missing) == 1 else 'are'} "
             f"missing."
         )
 
@@ -603,8 +657,33 @@ def _read_header(handle):
     return shape, dtype
 
 
+# These are what reading a damaged or unreadable archive raises, as
+# opposed to a mistake in moslut. describe(), check() and `moslut info`
+# all catch this one set.
+UNREADABLE = (OSError, EOFError, zipfile.BadZipFile, zlib.error)
+
+
 def _not_a_table(path, reason):
     return ValueError(f"{path} is not a moslut table: {reason}")
+
+
+def unreadable(path, error):
+    """
+    Return the ValueError that says the file at `path` can't be read,
+    naming the file, for an `error` in UNREADABLE.
+    """
+
+    # An OSError names the file itself, which we do once in front.
+    reason = (
+        getattr(error, "strerror", None)
+        or str(error).rstrip(".")
+        or type(error).__name__
+    )
+
+    if str(path) in reason:
+        return ValueError(f"{reason}.")
+
+    return ValueError(f"{path} cannot be read: {reason}.")
 
 
 def describe(path):
@@ -613,9 +692,9 @@ def describe(path):
 
     We only read the small members, which are the descriptive ones, the
     axes and the geometry, and for each grid array we only read its
-    header. This takes milliseconds even on a 550 MB file, which is why
-    it is used to find the tables in a directory and to print what
-    `moslut info` prints.
+    header. This takes milliseconds even on a 550 MB file, so MOSLUT
+    uses it to refuse a malformed file before loading any of its data,
+    and `moslut info` prints what it gives.
 
     Returns
     -------
@@ -631,12 +710,16 @@ def describe(path):
         lists the members that moslut doesn't read, and "defects" what
         is wrong with the file's structure.
 
-    A file that is not a table at all raises ValueError. A table with a
-    defect that can still be described is returned with the defect
-    listed, and MOSLUT refuses to load such a file.
+    A file that is not a table at all, or that can't be read, raises
+    ValueError naming the file. A table with a defect that can still be
+    described is returned with the defect listed, and MOSLUT refuses to
+    load such a file.
     """
 
     path = Path(path)
+
+    if path.is_dir():
+        raise _not_a_table(path, "it is a directory, not a table file.")
 
     if not path.is_file():
         raise FileNotFoundError(f"No file at {path}.")
@@ -646,6 +729,9 @@ def describe(path):
 
     except zipfile.BadZipFile as error:
         raise _not_a_table(path, "it is not an .npz archive.") from error
+
+    except UNREADABLE as error:
+        raise unreadable(path, error) from error
 
     headers = {}
     small = {}
@@ -673,7 +759,7 @@ def describe(path):
                             allow_pickle=False,
                         )
 
-            except (ValueError, OSError, zipfile.BadZipFile) as error:
+            except (ValueError, *UNREADABLE) as error:
                 raise _not_a_table(
                     path,
                     f"its member '{name}' cannot be read ({error}).",
@@ -737,8 +823,8 @@ def describe(path):
 
     if info["device_type"] not in _DEVICE_TYPES:
         defects.append(
-            f"device_type is {info['device_type']!r}; it must be 'nfet' "
-            f"or 'pfet'."
+            f"device_type must be 'nfet' or 'pfet', not "
+            f"{info['device_type']!r}."
         )
 
     # MOSLUT reads these three as numbers, so one that isn't a single
@@ -746,6 +832,9 @@ def describe(path):
     for member in ("W", "W_EFF", "NF"):
         if member in headers and info[METADATA[member][0]] is None:
             defects.append(f"{member} is not a single number.")
+
+    if info["W"] is not None and not info["W"] > 0:
+        defects.append(f"W is {info['W']:g}, but a width must be positive.")
 
     info["constants"] = {}
 
@@ -771,6 +860,16 @@ def describe(path):
         else:
             defects.append(f"the {name} axis is not 1-D.")
             axes[name] = np.zeros(0)
+            continue
+
+        # MOSLUT refuses these too, and listing them here lets check()
+        # and `moslut info` say so with the file's name.
+        if not len(axes[name]):
+            defects.append(f"the {name} axis is empty.")
+        elif not np.all(np.isfinite(axes[name])):
+            defects.append(f"the {name} axis holds NaN or infinity.")
+        elif not np.all(np.diff(axes[name]) > 0):
+            defects.append(f"the {name} axis is not strictly increasing.")
 
     info["axes"] = axes
     info["shape"] = tuple(len(axes[name]) for name in AXES)
@@ -799,7 +898,7 @@ def describe(path):
 
             if tuple(shape) != info["shape"][:1]:
                 defects.append(
-                    f"{name} has shape {tuple(shape)}; it takes one "
+                    f"{name} has shape {tuple(shape)}, but it takes one "
                     f"value per length, so {info['shape'][:1]}."
                 )
 
@@ -1120,7 +1219,15 @@ def format_description(info):
     return lines
 
 
-_TERMINAL_TOTALS = ("cgs_tot", "cgd_tot", "cdb_tot", "csb_tot")
+# The terminal capacitances that the bandwidth of a stage needs, named
+# by their intrinsic term.
+_TERMINAL_PAIRS = ("cgs", "cgd", "cdb", "csb")
+
+_SATURATION_DETAIL = {
+    "vdsat": "from the model's vdsat",
+    "vov": "from the model's overdrive vov, as there is no vdsat",
+    "vstar": "from V* = 2 ID/gm, as there is neither vdsat nor vov",
+}
 
 
 def _offers(lut):
@@ -1132,9 +1239,6 @@ def _offers(lut):
     def has(*keys):
         return all(lut.has(key) for key in keys)
 
-    def lacking(*keys):
-        return ", ".join(key for key in keys if not lut.has(key))
-
     rows = [
         (
             "sizing by gm/ID, gain, output resistance, current density",
@@ -1142,8 +1246,8 @@ def _offers(lut):
             "",
         ),
         (
-            "body effect (gmb), for followers, cascodes and pairs above "
-            "the rail",
+            "body effect (gmb), for the source follower, the cascode and "
+            "the telescopic OTA",
             has("gmb"),
             "" if has("gmb") else "no gmb",
         ),
@@ -1154,19 +1258,30 @@ def _offers(lut):
         ),
     ]
 
-    if has("vdsat"):
-        detail = "from the model's vdsat"
-    elif has("vov"):
-        detail = "from the model's overdrive vov, as there is no vdsat"
-    else:
-        detail = "from V* = 2 ID/gm, as there is neither vdsat nor vov"
-
-    rows.append(("saturation mask (use_valid)", True, detail))
+    rows.append(
+        (
+            "saturation mask (use_valid)",
+            True,
+            _SATURATION_DETAIL[lut.saturation_from],
+        )
+    )
 
     capacitance = "terminal capacitances, for Miller effect, poles and bandwidth"
 
-    if has(*_TERMINAL_TOTALS):
-        stored = [key in lut.primitives for key in _TERMINAL_TOTALS]
+    # lut.capacitance_form() is the one judge of whether a terminal
+    # capacitance includes its overlap or junction, so that check() says
+    # what the blocks and the interface say about the same table.
+    forms = {pair: lut.capacitance_form(pair) for pair in _TERMINAL_PAIRS}
+
+    physical = [
+        f"{pair}_tot" for pair, form in forms.items()
+        if form in ("stored", "assembled")
+    ]
+    intrinsic = [pair for pair, form in forms.items() if form == "intrinsic"]
+    absent = [f"{pair}_tot" for pair, form in forms.items() if form is None]
+
+    if lut.gives_physical_capacitance(*_TERMINAL_PAIRS):
+        stored = [form == "stored" for form in forms.values()]
 
         if all(stored):
             detail = "stored as totals"
@@ -1183,7 +1298,7 @@ def _offers(lut):
 
         rows.append((capacitance, True, detail))
 
-    elif has("cgs", "cgd"):
+    elif intrinsic and not physical:
         rows.append(
             (
                 capacitance,
@@ -1193,8 +1308,27 @@ def _offers(lut):
             )
         )
 
+    elif physical:
+        detail = _and_list(physical)
+
+        if intrinsic:
+            detail += (
+                f", while {_and_list(intrinsic)} "
+                f"{'is' if len(intrinsic) == 1 else 'are'} intrinsic "
+                f"only, so the bandwidths that use "
+                f"{'it' if len(intrinsic) == 1 else 'them'} come out "
+                f"optimistic"
+            )
+
+        if absent:
+            detail += f", and there is no {_and_list(absent, 'or')}"
+
+        rows.append((capacitance, False, detail))
+
     else:
-        rows.append((capacitance, False, f"no {lacking(*_TERMINAL_TOTALS)}"))
+        rows.append(
+            (capacitance, False, f"no {_and_list(absent, 'or')}")
+        )
 
     if has("ft"):
         rows.append(
@@ -1293,6 +1427,9 @@ _KT_OVER_Q_PER_KELVIN = 8.617333262e-5
 def _value_checks(lut, problems):
     """Append what looks wrong with the numbers themselves."""
 
+    def error(text):
+        problems.append(("error", text))
+
     def warn(text):
         problems.append(("warning", text))
 
@@ -1337,6 +1474,25 @@ def _value_checks(lut, problems):
         magnitude = np.abs(current)
 
         peak = float(np.max(magnitude[finite])) if np.any(finite) else 0.0
+
+        # A sweep that failed can leave zeros behind, and nothing can be
+        # sized from a table without any current.
+        if peak == 0:
+            error(
+                "ID is zero or not finite at every point of the grid, so "
+                "nothing can be sized from this table."
+            )
+
+        # A PFET's signed sweep makes ID look as if it ran the wrong way
+        # along these axes, so we say what is wrong with them instead.
+        signed = {}
+
+        for name in ("VGS", "VDS"):
+            reason = _signed_sweep(name, getattr(lut, name))
+
+            if reason:
+                signed[name] = reason
+                warn(reason)
 
         # These are the points where the device carries a current that
         # is worth judging. We make the floor relative to the largest
@@ -1418,7 +1574,7 @@ def _value_checks(lut, problems):
         ):
             share = _wrong_way(magnitude, axis, on, rising)
 
-            if share > 0.05:
+            if share > 0.05 and name not in signed:
                 warn(
                     f"ID does not {expected} at {_percent(share)} of the "
                     f"neighbouring grid points along {name}. The arrays "
@@ -1562,8 +1718,12 @@ def check(path):
     try:
         report.info = describe(path)
 
-    except (FileNotFoundError, ValueError) as error:
+    except ValueError as error:
         report.problems.append(("error", str(error)))
+        return report
+
+    except UNREADABLE as error:
+        report.problems.append(("error", str(unreadable(path, error))))
         return report
 
     for defect in report.info["defects"]:
@@ -1589,11 +1749,10 @@ def check(path):
         report.problems.append(("error", str(error)))
         return report
 
-    except (OSError, EOFError, zipfile.BadZipFile, zlib.error) as error:
+    except UNREADABLE as error:
         # The headers can read well while the data under them is
         # damaged, which only shows once the arrays are loaded.
-        reason = str(error).rstrip(".")
-        report.problems.append(("error", f"{path} cannot be read: {reason}."))
+        report.problems.append(("error", str(unreadable(path, error))))
         return report
 
     report.offers = _offers(lut)

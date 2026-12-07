@@ -56,13 +56,8 @@ import numpy as np
 from . import database
 from .ngspice_raw import iter_raw_plots, raw_format
 
-# The charge-conservation check now lives with the table format. We
-# keep both names importable from here for the code that used them.
-from .database import CAPACITANCE_ROWS, check_capacitance_rows
-
-
-# Canonical axis order for every stored array.
-AXIS_ORDER = database.AXES
+# The charge-conservation check lives with the table format.
+from .database import check_capacitance_rows
 
 # LUT array name -> ngspice vector name.
 DEVICE_VECTORS = {
@@ -319,9 +314,11 @@ def _raw_provenance(raw_file, title):
     # The first line of a deck is a comment, so we leave out the
     # asterisks it starts with. An Xschem netlist puts the schematic's
     # full path there, and as a table may be shared we keep only the
-    # file name of any path in it.
+    # file name of any path in it. A directory may have a space in its
+    # name, so we take out everything from the start of the path to the
+    # last separator.
     title = (title or "").lstrip("*").strip()
-    title = re.sub(r"(?<!\S)(?:[A-Za-z]:)?[\\/]\S*[\\/]([^\\/\s]+)", r"\1", title)
+    title = re.sub(r"(?<!\S)(?:[A-Za-z]:|~)?[\\/].*[\\/]", "", title)
 
     provenance["source"] = (
         f"{raw_file.name} (title: {title})" if title else raw_file.name
