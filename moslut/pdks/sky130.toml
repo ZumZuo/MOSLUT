@@ -1,0 +1,63 @@
+# The SkyWater SKY130 open PDK (sky130A), with its 1.8 V core devices.
+#
+# The values below come from the PDK itself, as installed by volare or
+# open_pdks under $PDK_ROOT/sky130A:
+#
+#   - The model bins of sky130_fd_pr__{n,p}fet_01v8 cover L from 0.15 um
+#     to 100 um, with edges at 0.15, 0.18, 0.25, 0.5, 1, 2, 4, 8, 20 and
+#     100 um, and both devices have a bin from W = 3 um to 5 um, so we
+#     characterise at W = 4 um, which is well inside it for every length.
+#   - sky130.lib.spice names its MOS corners tt, ff, ss, fs and sf (the
+#     other sections combine these with resistor and capacitor corners
+#     or switch on mismatch), and we use the same names.
+#   - The library sets ".option scale=1.0u", so the instance line writes
+#     lengths in micrometres and "scale" is 1e-6. Writing SI lengths
+#     there makes ngspice scale them a second time and it finds no bin.
+#   - The instance line is the one the PDK's Xschem symbol
+#     (libs.tech/xschem/sky130_fd_pr/nfet_01v8.sym) writes, with the
+#     same diffusion areas and perimeters, and the device sits inside
+#     the subcircuit as m<model>, so ngspice reports its operating point
+#     as m.xm1.msky130_fd_pr__nfet_01v8 for the NFET. "{model}" in the
+#     device path stands for the model name of each device.
+#
+# We don't give the Pelgrom constants. The mismatch files
+# (sky130_fd_pr__nfet_01v8__mismatch.corner.spice) vary vth0, voff,
+# nfactor, toxe and others together, each with its own slope, so the
+# threshold mismatch of one device is a mix of several of them, and we
+# would need a Monte Carlo run to give avt and abeta reliably.
+
+[pdk]
+name = "sky130"
+description = "SkyWater SKY130 (sky130A), 1.8 V core devices"
+
+[defaults]
+temperature = 27.0
+corners = ["tt", "ff", "ss", "fs", "sf"]
+
+[devices.nfet_01v8]
+type = "nfet"
+vdd = 1.8
+W = 4e-6
+nf = 1
+L = { start = 0.15e-6, stop = 10e-6, points = 40, spacing = "geometric" }
+VGS = { start = 0.0, stop = 1.8, step = 0.01 }
+VDS = { start = 0.05, stop = 1.8, step = 0.05 }
+VSB = { start = 0.0, stop = 0.6, step = 0.1 }
+
+[devices.pfet_01v8]
+type = "pfet"
+vdd = 1.8
+W = 4e-6
+nf = 1
+L = { start = 0.15e-6, stop = 10e-6, points = 40, spacing = "geometric" }
+VGS = { start = 0.0, stop = 1.8, step = 0.01 }
+VDS = { start = 0.05, stop = 1.8, step = 0.05 }
+VSB = { start = 0.0, stop = 0.6, step = 0.1 }
+
+[ngspice]
+library = '.lib "{pdk_root}/sky130A/libs.tech/ngspice/sky130.lib.spice" {section}'
+corners = { tt = "tt", ff = "ff", ss = "ss", fs = "fs", sf = "sf" }
+instance = "XM1 d g s b {model} L={L} W={W} nf={nf} ad='int((nf+1)/2) * W/nf * 0.29' as='int((nf+2)/2) * W/nf * 0.29' pd='2*int((nf+1)/2) * (W/nf + 0.29)' ps='2*int((nf+2)/2) * (W/nf + 0.29)' nrd='0.29 / W' nrs='0.29 / W' sa=0 sb=0 sd=0 mult=1 m=1"
+device = "m.xm1.m{model}"
+scale = 1e-6
+models = { nfet_01v8 = "sky130_fd_pr__nfet_01v8", pfet_01v8 = "sky130_fd_pr__pfet_01v8" }

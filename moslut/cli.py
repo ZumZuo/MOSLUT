@@ -6,6 +6,7 @@ package under one name:
     moslut check FILE...         what a table offers and what looks wrong
     moslut ui ...                the browser interface
     moslut characterise ...      tables built with ngspice from a PDK profile
+    moslut pdk ...               list, show, probe and start PDK profiles
 
 For `moslut info` we read only the small members of a table and the
 headers of its grid arrays, so it takes milliseconds even on a 550 MB
@@ -106,6 +107,12 @@ def _check(args):
     return status
 
 
+def _add_pdk(commands):
+    from .pdk_tools import add_parser
+
+    add_parser(commands)
+
+
 def _parser():
     parser = argparse.ArgumentParser(
         prog="moslut",
@@ -151,6 +158,8 @@ def _parser():
         help="exit with status 1 on warnings too",
     )
     check.set_defaults(run=_check)
+
+    _add_pdk(commands)
 
     # main() hands these on before parsing, so they are here only to be
     # listed by --help.
