@@ -179,7 +179,78 @@ def _parser():
             run=lambda args, run=run: run(args.arguments)
         )
 
+    imports = commands.add_parser(
+        "import",
+        help="build a table from another tool's results",
+        description="Build a table from another tool's results.",
+    )
+    formats = imports.add_subparsers(
+        dest="format",
+        metavar="format",
+        required=True,
+    )
+
+    from_csv = formats.add_parser(
+        "csv",
+        help="a CSV file with one row per bias point",
+        description=(
+            "Build a table from a CSV file with one row per bias point, "
+            "where the axes L, VSB, VDS and VGS and the quantities are "
+            "columns. It prints which columns were read as what, which "
+            "were ignored and what was changed, and then the check of the "
+            "table. The format is described in docs/importing.md."
+        ),
+    )
+    from_csv.add_argument("file", metavar="FILE", help="the CSV file")
+    from_csv.add_argument(
+        "-o",
+        "--output",
+        required=True,
+        metavar="OUT.npz",
+        help="the table to write",
+    )
+    from_csv.add_argument(
+        "--type",
+        choices=("nfet", "pfet"),
+        help="the device type (or device_type in the map's [meta])",
+    )
+    from_csv.add_argument(
+        "--W",
+        metavar="WIDTH",
+        help="the drawn width, such as 2.8u or 2.8e-6 (or W in [meta])",
+    )
+    from_csv.add_argument(
+        "--map",
+        metavar="MAP.toml",
+        help="a TOML file with a [columns] table and an optional [meta] table",
+    )
+    from_csv.add_argument(
+        "--delimiter",
+        metavar="D",
+        help="comma, semicolon, tab or whitespace (found from the file "
+        "when not given)",
+    )
+    from_csv.add_argument(
+        "--set",
+        action="append",
+        metavar="KEY=VALUE",
+        help="a description field such as technology=gf180mcu or "
+        "vdd=3.3, or a single L, VSB or VDS (repeatable)",
+    )
+    from_csv.add_argument(
+        "--float64",
+        action="store_true",
+        help="store the arrays as float64 rather than float32",
+    )
+    from_csv.set_defaults(run=_import_csv)
+
     return parser
+
+
+def _import_csv(args):
+    from .csv_import import command
+
+    return command(args)
 
 
 def main(argv=None):
