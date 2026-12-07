@@ -10,12 +10,14 @@ the files are about 550 MB each and are not tracked. Build them with
 Every expected value below was measured from the real databases.
 """
 
+import time
+
 import numpy as np
 import pytest
 
 from conftest import REAL_LUTS, real_luts_available
 
-from moslut import MOSLUT
+from moslut import MOSLUT, database
 from moslut.blocks import ota_5t
 from moslut.compare import complementary_width_ratio
 from moslut.design import DesignKit, diode_bias
@@ -101,6 +103,46 @@ def test_axes_match_the_characterisation_deck(device):
     ratios = lut.L[1:] / lut.L[:-1]
 
     assert np.allclose(ratios, 1.05)
+
+
+# ----------------------------------------------------------------------
+# The table format
+# ----------------------------------------------------------------------
+
+@pytest.mark.parametrize("device", ["nfet", "pfet"])
+def test_check_finds_nothing_wrong_with_the_real_tables(device):
+    """
+    The thresholds in database.check() were set against these two
+    tables, so any warning on them is a false alarm.
+    """
+
+    report = database.check(REAL_LUTS[device])
+
+    assert report.errors == []
+    assert report.warnings == []
+
+
+@pytest.mark.parametrize("device", ["nfet", "pfet"])
+def test_describe_reads_a_real_table_without_loading_it(device):
+    """
+    describe() reads only the headers and the small members, which is
+    what lets a directory of 550 MB tables be listed at once. It takes
+    a few milliseconds, so a second means that it has started to read
+    the grid arrays.
+    """
+
+    start = time.perf_counter()
+    info = database.describe(REAL_LUTS[device])
+    elapsed = time.perf_counter() - start
+
+    assert elapsed < 1.0
+
+    assert info["defects"] == []
+    assert info["device_type"] == device
+    assert info["shape"] == (74, 7, 33, 331)
+    assert info["dtype"] == "float32"
+    assert len(info["arrays"]) == 34
+    assert set(info["per_length"]) == {"L_EFF", "CGBO"}
 
 
 # ----------------------------------------------------------------------
@@ -303,3 +345,27 @@ def test_ota_is_sizeable_for_both_input_polarities(real_kit):
         assert ota["Av"] > 1.0
         assert ota["GBW"] > 0.0
         assert 0.0 < ota["V_out_min"] < ota["V_out_max"] < real_kit.VDD
+
+
+# ----------------------------------------------------------------------
+# What a full table offers
+# ----------------------------------------------------------------------
+
+# We computed this with the code at 68983a4, before the table format
+# changed. The real tables carry everything they carried then, so they
+# must offer exactly the same, in the same order.
+AVAILABLE_AT_68983A4 = (
+    "id", "gm", "gds", "gmb", "vth", "vov",
+    "cgg", "cgd", "cgs", "cgb", "cdg", "cdd", "cds", "cdb",
+    "csg", "csd", "css", "csb", "cbg", "cbd", "cbs", "cbb",
+    "qg", "qd", "qs", "qb",
+    "cgdo", "cgso", "capbd", "capbs", "qinv", "isub", "vdsat", "vdseff",
+    "cgg_w", "ft_est", "gds_id", "gds_w", "gm_gds", "gm_id", "gm_w",
+    "gmb_gm", "id_w", "ro", "vstar",
+    "cdb_tot", "cgd_tot", "cgg_tot", "cgs_tot", "csb_tot", "ft",
+)
+
+
+def test_real_tables_offer_what_they_always_offered(real_kit):
+    for lut in (real_kit.nmos, real_kit.pmos):
+        assert lut.available_quantities == AVAILABLE_AT_68983A4

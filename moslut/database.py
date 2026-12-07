@@ -728,8 +728,11 @@ def describe(path):
             f"or 'pfet'."
         )
 
-    if info["W"] is None:
-        defects.append("W is not a single number.")
+    # MOSLUT reads these three as numbers, so one that isn't a single
+    # number is a defect rather than something we leave out.
+    for member in ("W", "W_EFF", "NF"):
+        if member in headers and info[METADATA[member][0]] is None:
+            defects.append(f"{member} is not a single number.")
 
     info["constants"] = {}
 
@@ -774,6 +777,9 @@ def describe(path):
                     f"{name} has shape {tuple(shape)}, but the axes make "
                     f"the grid {info['shape']}."
                 )
+
+            if dtype.kind not in "fiu":
+                defects.append(f"{name} holds {dtype}, not real numbers.")
 
         elif name in PER_LENGTH:
             per_length.append(name)
@@ -1317,8 +1323,16 @@ def _value_checks(lut, problems):
         # current so that it holds whatever the width is.
         on = finite & (magnitude > 1e-6 * peak) & (peak > 0)
 
+        # The share is of the points that carry current, as the warning
+        # says, and not of the whole grid.
+        carrying = np.count_nonzero(on)
+
         for values, label in ((gm, "gm"), (gds, "gds")):
-            below = _fraction(on & (values <= 0))
+            below = (
+                np.count_nonzero(on & (values <= 0)) / carrying
+                if carrying
+                else 0.0
+            )
 
             if below > 0.02:
                 warn(
