@@ -44,12 +44,28 @@ L (um),vsb,vds,vgs,/I0/M0:id,/I0/M0:gm,/I0/M0:gds
 0.5,0,0.1,0.1,1.541543e-13,4.586602e-12,2.427626e-14
 ```
 
-The first line that is not blank and not a comment (a line starting
-with `#` or `*`) is the header, or the comment just above it when that
-line holds only numbers, as `numpy.savetxt()` writes the header as a
-comment. The delimiter is found from the header and the first row,
-among a comma, a semicolon, a tab and whitespace, and it can also be
-given with `--delimiter`.
+Blank lines and comments (lines starting with `#` or `*`) are skipped.
+The header is the first line that has names where the line after it has
+numbers in the same number of columns, so the lines that some tools
+write above the header (the preamble of Spectre's MDL with
+`Analysis Type : dc` and the like, or the `sep=;` line of Excel) are
+skipped, and the importer says which lines it skipped. A line further
+down that repeats the header, as a tool that writes one block per
+length might, is skipped as well. When the first line holds only
+numbers, the header is the comment just above it, as `numpy.savetxt()`
+writes the header as a comment. The delimiter is found from the header
+and the first row, among a comma, a semicolon, a tab and whitespace,
+and it can also be given with `--delimiter`. In a file separated by
+whitespace, as `ocnPrint` and `wrdata` write them, a unit in brackets
+after a name (`gm (S)`) and an expression with spaces in it
+(`OP("/M0" "gm")`) are each kept as one header.
+
+The file can be in UTF-8, with or without a byte-order mark, in UTF-16
+with a byte-order mark (which is how Excel saves "Unicode text") or in
+Latin-1, with either Windows or Unix line endings. It is read in chunks
+and turned into numbers as it goes, so a file of a million rows and a
+dozen columns was imported in about 4 s with about 400 MB of memory on
+the machine we used.
 
 The four axes `L`, `VSB`, `VDS` and `VGS` are columns. `VSB` may be left
 out, in which case the table has a single body bias of 0 V, and `L` and
@@ -72,13 +88,16 @@ lists it.
 
 A column is recognised from its header when the header names a moslut
 quantity. To find the name, we remove an instance prefix up to the last
-`:` or `/` (`M0:gm`, `/I0/M1:gm`, `XM1.M0:gm`) and a unit or an instance
-in brackets at the end (`gm (S)`, `id [A]`, `Id(M1)`), and we take the
+`:` (`M0:gm`, `/I0/M1:gm`, `XM1.M0:gm`) and a unit or an instance in
+brackets at the end (`gm (S)`, `id [A]`, `Id(M1)`), and we take the
 name inside the brackets of an ngspice vector (`@m.xm1.m0[gm]`) or the
-last quoted string of an expression (`OP("/I0/M0" "gm")`). What is left
-is compared with the moslut names without regard to case, so `gm`,
-`GDS`, `vdsat` and `cgs_tot` are recognised as they are, along with
-these aliases:
+last quoted string of an expression once its keyword arguments are left
+out (`OP("/I0/M0" "gm")`, `getData("/M0:gm" ?result "dcOpInfo")`). A
+slash is taken as the end of a path only when the header starts with
+one (`/vgs`, as ADE names a net), so a ratio such as `gm/id` is not
+read as `id` and is ignored. What is left is compared with the moslut
+names without regard to case, so `gm`, `GDS`, `vdsat` and `cgs_tot` are
+recognised as they are, along with these aliases:
 
 | Header | Read as | Why |
 |---|---|---|
@@ -110,12 +129,16 @@ how the Spectre columns are given as totals.
 
 A cell is a plain number (`0.0012`, `1.2e-3`) or a number with a scale
 factor as SPICE writes it, which is one of `t`, `g`, `meg`, `k`, `m`,
-`mil`, `u` (or `µ`), `n`, `p` and `f`, without regard to case. As in
-SPICE, `M` is therefore milli and `MEG` is mega (Spectre and the suffix
-notation of OCEAN use `M` for mega, but no quantity in a table comes
-near 10⁶, so this doesn't arise in practice). Letters after the scale
-factor are a unit and are ignored, so `12.3mS` is 12.3 × 10⁻³ and
-`1.2uA` is 1.2 × 10⁻⁶. When the delimiter is not a comma, a comma in a
+`mil`, `u` (or `µ`), `n`, `p`, `f` and `a`, without regard to case
+apart from `a`. As in SPICE, `M` is therefore milli and `MEG` is mega
+(Spectre and the suffix notation of OCEAN use `M` for mega, but no
+quantity in a table comes near 10⁶, so this doesn't arise in practice).
+Letters after the scale factor are a unit and are ignored, so `12.3mS`
+is 12.3 × 10⁻³ and `1.2uA` is 1.2 × 10⁻⁶. The atto is read only in
+lower case, as Spectre and OCEAN write it, so `15.7a` and `15.7aA` are
+15.7 × 10⁻¹⁸ (which a leakage current or a small capacitance often is),
+while a capital `A` after a number is the unit of a current, so `0.4A`
+is 0.4. When the delimiter is not a comma, a comma in a
 number without a point is taken as the decimal point, as some locales
 write it (`1,5e-3`). A cell that is not a number is refused with its
 line and its column, such as
