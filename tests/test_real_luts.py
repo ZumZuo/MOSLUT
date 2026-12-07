@@ -312,6 +312,52 @@ def test_reference_ota_matches_its_measured_operating_point(real_kit):
     )
 
 
+def test_reference_ota_offset_with_the_gf180_coefficients(real_kit):
+    """
+    The first-generation tables carry no Pelgrom coefficients, so the
+    OTA leaves its offset out until they are given, and with the GF180
+    ones given it has the offset it always had.
+    """
+
+    from test_design_layer import GF180_PELGROM
+
+    assert real_kit.nmos.constants == {}
+    assert real_kit.avt_n is None and real_kit.abeta_p is None
+
+    common = dict(
+        input_device="n",
+        ID_tail=20e-6,
+        CL=2e-12,
+        gm_id_in=15.0,
+        L_in=1.0e-6,
+        gm_id_load=10.0,
+        L_load=1.0e-6,
+        gm_id_tail=10.0,
+        L_tail=2.0e-6,
+        V_tail=0.30,
+    )
+
+    bare = ota_5t(real_kit, **common)
+
+    kit = DesignKit(
+        nmos=real_kit.nmos,
+        pmos=real_kit.pmos,
+        VDD=3.3,
+        **GF180_PELGROM,
+    )
+
+    full = ota_5t(kit, **common)
+
+    # Measured with the code at 113833c, when the kit held the GF180
+    # coefficients as its defaults.
+    assert full["sigma_offset"] == pytest.approx(2.27235e-3, rel=1e-5)
+
+    assert set(full) - set(bare) == {"sigma_offset"}
+
+    for key in ("Av", "GBW", "PM_est", "W_in", "W_load"):
+        assert bare[key] == full[key], key
+
+
 def test_ota_is_sizeable_for_both_input_polarities(real_kit):
     common = dict(
         ID_tail=20e-6,
