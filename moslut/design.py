@@ -7,7 +7,8 @@ topologies. It provides:
     DesignKit          the two LUTs, the supply, and the process
                        constants the LUTs do not contain
     scale_to_width     convert a size() primitive to the sized width
-    cap                a positive lumped capacitance from the matrix
+    cap                a positive lumped capacitance, from a total or
+                       from the matrix and its overlap terms
     diode_bias         self-consistent VGS of a diode-connected device
     sigma_*            Pelgrom mismatch
     thermal_noise_*    input-referred thermal noise
@@ -68,7 +69,8 @@ ABETA_PFET_03V3 = _PAIR_TO_SINGLE * _PAR_K_PFET_03V3 * 1e-6
 MISMATCH_DL = 1.5e-7   # m, subtracted from L
 MISMATCH_DW = -1.0e-7  # m, subtracted from W (so effectively added)
 
-from .lut import MOSLUT
+from . import database
+from .lut import MOSLUT, MissingQuantity, _spoken_list
 
 # size() has already scaled these to the sized width. One source of
 # truth: a key added to the LUT's list must be refused here too, or
@@ -109,12 +111,14 @@ class DesignKit:
     no noise data, so thermal noise assumes a bias- and
     length-independent excess factor and models no flicker noise.
 
-    cgdo_* default to zero, and that matters: the characterised LUT
-    contains only intrinsic charge-based capacitances. Measured on the
-    GF180 3.3 V data, cgd in saturation is about -1.6e-19 F, i.e.
-    numerically zero. Overlap and junction capacitance are absent, so
-    Miller multiplication vanishes and every bandwidth number is
-    optimistic unless cgdo_* (F/m) are supplied.
+    cgdo_* (F/m) default to zero. They stand in for the gate-drain
+    overlap capacitance, and the blocks use them only for a table that
+    can't give cgd_tot, either stored or assembled from cgd and cgdo.
+    On a table with only the intrinsic matrix, the gate-drain term
+    falls to about zero in saturation (about -1.6e-19 F on the GF180
+    3.3 V data), so without them the Miller multiplication vanishes and
+    every bandwidth is optimistic. On a table that gives cgd_tot, the
+    kit value is ignored so that the overlap is not counted twice.
     """
 
     def __init__(
@@ -242,13 +246,16 @@ class DesignKit:
         }
 
     def __repr__(self):
-        label = self.name or self.nmos.technology
+        # A table in the newer format may name neither its technology
+        # nor its model, and then we fall back on its label.
+        label = self.name or self.nmos.technology or self.nmos.label
 
         corner = f", corner={self.corner}" if self.corner else ""
 
         return (
             f"DesignKit({label}{corner}, VDD={self.VDD:g} V, "
-            f"n={self.nmos.model}, p={self.pmos.model})"
+            f"n={self.nmos.model or self.nmos.label}, "
+            f"p={self.pmos.model or self.pmos.label})"
         )
 
 
@@ -262,10 +269,14 @@ def scale_to_width(device, quantity):
     width of a size() result.
 
     size() scales only ID, gm, gds and ro. Everything else it returns
-    -- the capacitance matrix, the terminal charges, gmb, and the
-    lower-case "id" -- is still expressed at W_char, so reading those
-    directly off a size() dict understates them by W/W_char, routinely
-    a factor of 50 or more.
+    (the capacitance matrix, the total capacitances such as cgd_tot,
+    the terminal charges, gmb, the noise densities sth and sfl, and the
+    lower-case "id") is still expressed at W_char, so reading those
+    directly off a size() dict understates them by W/W_char, which is
+    routinely a factor of 50 or more. All of them are proportional to
+    the width at a fixed bias, the noise densities included, as a
+    wider device behaves as narrower ones in parallel whose noise
+    currents are uncorrelated and so add in power.
 
     Parameters
     ----------
@@ -274,12 +285,20 @@ def scale_to_width(device, quantity):
         "W_char".
 
     quantity : str
-        Primitive key to rescale, e.g. "cgg", "cgs", "gmb", "qg".
+        Primitive key to rescale, e.g. "cgg", "cgs", "cgd_tot", "gmb",
+        "qg", "sth".
 
     Returns
     -------
     float
         The quantity at the sized width, in its own SI unit.
+
+    Raises
+    ------
+    MissingQuantity
+        When the quantity is one a table can carry but this device's
+        table doesn't, which is a ValueError naming the array and the
+        table.
     """
 
     if "W_char" not in device or "W" not in device:
@@ -305,6 +324,17 @@ def scale_to_width(device, quantity):
         )
 
     if quantity not in device:
+        # A quantity that a table can carry is missing because this
+        # table doesn't carry it, so we say which array and which
+        # table, as the operating point itself would.
+        table = getattr(device, "table", None)
+
+        if table is not None and table.knows(quantity):
+            table.require(quantity)
+
+        elif table is None and _known_quantity(quantity):
+            raise MissingQuantity(quantity)
+
         raise ValueError(
             f"'{quantity}' is not present in this device result."
         )
@@ -327,26 +357,102 @@ _CAPACITANCE_PARTNER = {
     "csb": "capbs",
 }
 
+# The terminal capacitances cap() knows a physical total for, with the
+# name its messages give each one.
+_TERMINAL_NAMES = {
+    "cgg": "the gate capacitance",
+    "cgd": "the gate-drain capacitance",
+    "cgs": "the gate-source capacitance",
+    "cgb": "the gate-bulk capacitance",
+    "cdb": "the drain-bulk capacitance",
+    "csb": "the source-bulk capacitance",
+}
+
+
+def _known_quantity(quantity):
+    """True when some table could carry or derive `quantity`."""
+
+    quantity = str(quantity).lower()
+
+    return (
+        quantity in database.BY_KEY
+        or quantity in MOSLUT.DERIVED
+        or quantity in MOSLUT.TOTALS
+        or quantity == "ft"
+    )
+
+
+def _stored(device, quantity):
+    """True when the device's table stores `quantity` as an array."""
+
+    table = getattr(device, "table", None)
+
+    return table is not None and quantity in table.primitives
+
+
+def _missing_capacitance(device, terminal_pair):
+    """
+    The MissingQuantity for a terminal capacitance that the device's
+    table gives neither as a total nor as an intrinsic term.
+    """
+
+    total = f"{terminal_pair}_tot"
+    parts = database.TOTALS_FROM_PARTS.get(total)
+
+    if parts:
+        missing = tuple(part for part in parts if part not in device)
+        hint = (
+            f"A table can store {total.upper()} itself, or the parts "
+            f"{_spoken_list(parts)} that make it up."
+        )
+
+    else:
+        missing = (total,)
+        hint = (
+            f"A table can store {total.upper()} itself, or the "
+            f"intrinsic {terminal_pair}."
+        )
+
+    table = getattr(device, "table", None)
+
+    return MissingQuantity(
+        total,
+        missing=missing or (total,),
+        table=table.label if table is not None else None,
+        purpose=_TERMINAL_NAMES[terminal_pair],
+        hint=hint,
+    )
+
 
 def cap(device, terminal_pair, *, intrinsic_only=False):
     """
     Physical lumped capacitance for a sized device, in F.
 
-    Two corrections are applied.
+    A table can give a terminal capacitance in two ways, and we take
+    whichever it has.
 
-    First, the LUT preserves the true signs of the capacitance-matrix
-    off-diagonals -- measured cgs is about -4.16e-15 F at the
-    characterisation width -- while every circuit formula wants the
-    positive value.
+    The first is a total such as cgd_tot, which is positive and already
+    includes the overlap and junction terms. A table imported from
+    another simulator often carries only these, and we take a stored
+    total as it is.
 
-    Second, and more importantly, BSIM splits each terminal
-    capacitance into an intrinsic charge-model part and an overlap or
-    junction part, and the LUT stores them separately. The intrinsic
-    gate-drain term correctly falls to numerical zero in saturation,
-    so using it alone makes Miller multiplication disappear: on a
-    gain-300 stage that understates the input capacitance by more than
-    twenty times. When the database carries the partner term it is
-    added here.
+    The second is the intrinsic term from the charge-model matrix plus
+    its overlap or junction partner (cgd plus cgdo, cgs plus cgso, cdb
+    plus capbd, csb plus capbs), which is how BSIM reports them. The
+    matrix keeps the true signs of its off-diagonal terms (measured cgs
+    is about -4.16e-15 F at the characterisation width), so we add the
+    magnitudes. The intrinsic gate-drain term falls to about zero in
+    saturation, so using it alone makes the Miller multiplication
+    disappear, and on a gain-300 stage that understates the input
+    capacitance by more than twenty times. A table without the partner
+    gives the intrinsic term alone, as it always has, and the blocks
+    then warn that their bandwidths are optimistic.
+
+    "cgg" is the physical gate capacitance, which is cgg_tot when the
+    table can give it and the intrinsic cgg otherwise. "cgb" is cgb_tot
+    when the table stores it and the intrinsic cgb otherwise, as there
+    is no separate gate-bulk overlap in the table (cgbo scales with the
+    length and is about five orders of magnitude below the others).
 
     Parameters
     ----------
@@ -365,19 +471,44 @@ def cap(device, terminal_pair, *, intrinsic_only=False):
     -------
     float
         Capacitance in F, non-negative.
+
+    Raises
+    ------
+    MissingQuantity
+        When the table gives neither the total nor the intrinsic term,
+        or, with intrinsic_only=True, when it doesn't carry the
+        intrinsic term.
     """
 
-    total = abs(scale_to_width(device, terminal_pair))
-
     if intrinsic_only:
-        return total
+        return abs(scale_to_width(device, terminal_pair))
 
+    total = f"{terminal_pair}_tot"
     partner = _CAPACITANCE_PARTNER.get(terminal_pair)
 
-    if partner is not None and partner in device:
-        total += abs(scale_to_width(device, partner))
+    # On a table with the parts and no stored total, we add the parts
+    # here rather than scale the total that lookup_by_gmid() assembled
+    # from them, which is the same capacitance but rounds differently,
+    # so that such a table gives exactly the numbers it always gave.
+    assembled = (
+        partner is not None
+        and terminal_pair in device
+        and partner in device
+        and not _stored(device, total)
+    )
 
-    return total
+    if total in device and not assembled:
+        return abs(scale_to_width(device, total))
+
+    if terminal_pair in device or terminal_pair not in _TERMINAL_NAMES:
+        value = abs(scale_to_width(device, terminal_pair))
+
+        if partner is not None and partner in device:
+            value += abs(scale_to_width(device, partner))
+
+        return value
+
+    raise _missing_capacitance(device, terminal_pair)
 
 
 # ----------------------------------------------------------------------
@@ -435,6 +566,10 @@ def diode_bias(
     try:
         residual_lo = residual(lo)
         residual_hi = residual(hi)
+
+    except MissingQuantity:
+        # A missing array is not a bias that can't be reached.
+        raise
 
     except ValueError as error:
         raise ValueError(
@@ -682,6 +817,10 @@ def choose_length_for_matching(
                 VSB=VSB,
                 use_valid=use_valid,
             )
+
+        except MissingQuantity:
+            # No other length would do any better without the array.
+            raise
 
         except ValueError:
             continue
