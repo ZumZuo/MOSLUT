@@ -39,7 +39,7 @@ import numpy as np
 from . import blocks as blocks_module
 from . import calculator
 from . import plotting
-from .corners import CornerSet, worst_case
+from .corners import CornerSet, discover, worst_case
 from .design import (
     _CAPACITANCE_PARTNER,
     DesignKit,
@@ -101,6 +101,30 @@ def _choice(name, label, options, default=None):
     }
 
 
+def _volts(name, label, fraction, hint=None):
+    """
+    A voltage whose default is a fraction of the supply, which
+    block_forms() fills in for the tables loaded.
+    """
+
+    field = _number(name, label, None, "V", hint=hint)
+    field["fraction"] = fraction
+
+    return field
+
+
+def _length(name, label, multiple):
+    """
+    A length whose default is a multiple of the shortest length the
+    tables hold, which block_forms() fills in.
+    """
+
+    field = _number(name, label, None, "um")
+    field["multiple"] = multiple
+
+    return field
+
+
 DEVICE_FIELD = _choice("device", "Device", ["nfet", "pfet"])
 
 BLOCK_FORMS = {
@@ -108,86 +132,133 @@ BLOCK_FORMS = {
         DEVICE_FIELD,
         _number("ID_in", "Input current", 20.0, "uA"),
         _inversion("gm_id", "Inversion", 10.0),
-        _number("L", "Length", 1.0, "um"),
+        _length("L", "Length", 3.5),
         _number("ratio", "Mirror ratio", 2.0),
-        _number("VDS_out", "Output VDS", 1.2, "V",
-                hint="blank uses the diode drop"),
-        _number("VSB", "Body bias", 0.0, "V"),
+        _volts("VDS_out", "Output VDS", 0.36,
+               hint="blank uses the diode drop"),
+        _volts("VSB", "Body bias", 0.0),
     ],
     "diode_load": [
         _choice("device", "Device", ["pfet", "nfet"]),
         _number("ID", "Current", 50.0, "uA"),
         _inversion("gm_id", "Inversion", 10.0),
-        _number("L", "Length", 1.0, "um"),
+        _length("L", "Length", 3.5),
     ],
     "common_source": [
         DEVICE_FIELD,
         _choice("load", "Load", ["current_source", "resistive", "diode"]),
         _number("ID", "Current", 50.0, "uA"),
         _inversion("gm_id", "Inversion", 12.0),
-        _number("L", "Length", 1.0, "um"),
+        _length("L", "Length", 3.5),
         _number("CL", "Load capacitance", 1.0, "pF"),
-        _number("V_out_dc", "Output DC", 1.65, "V"),
+        _volts("V_out_dc", "Output DC", 0.5),
         _inversion("gm_id_load", "Load inversion", 10.0),
-        _number("L_load", "Load length", 2.0, "um"),
-        _number("VSB", "Body bias", 0.0, "V"),
+        _length("L_load", "Load length", 7.0),
+        _volts("VSB", "Body bias", 0.0),
     ],
     "source_follower": [
         DEVICE_FIELD,
         _number("ID", "Current", 50.0, "uA"),
         _inversion("gm_id", "Inversion", 12.0),
-        _number("L", "Length", 1.0, "um"),
-        _number("VDS", "VDS", 1.5, "V"),
+        _length("L", "Length", 3.5),
+        _volts("VDS", "VDS", 0.45),
         _number("CL", "Load capacitance", 1.0, "pF"),
-        _number("VSB", "Body bias", 0.4, "V"),
+        _volts("VSB", "Body bias", 0.12),
         _choice("bulk_to_source", "Bulk tied to source", ["no", "yes"]),
     ],
     "differential_pair": [
         DEVICE_FIELD,
         _number("ID_tail", "Tail current", 40.0, "uA"),
         _inversion("gm_id", "Inversion", 15.0),
-        _number("L", "Length", 1.0, "um"),
-        _number("VDS", "VDS", 1.2, "V"),
+        _length("L", "Length", 3.5),
+        _volts("VDS", "VDS", 0.36),
     ],
     "cascode_stage": [
         DEVICE_FIELD,
         _number("ID", "Current", 20.0, "uA"),
         _inversion("gm_id_in", "Input inversion", 12.0),
-        _number("L_in", "Input length", 1.0, "um"),
+        _length("L_in", "Input length", 3.5),
         _inversion("gm_id_cas", "Cascode inversion", 12.0),
-        _number("L_cas", "Cascode length", 1.0, "um"),
-        _number("VDS_in", "Input VDS", 0.4, "V"),
-        _number("VDS_cas", "Cascode VDS", 1.0, "V"),
+        _length("L_cas", "Cascode length", 3.5),
+        _volts("VDS_in", "Input VDS", 0.12),
+        _volts("VDS_cas", "Cascode VDS", 0.3),
     ],
     "ota_5t": [
         _choice("input_device", "Input pair", ["nfet", "pfet"]),
         _number("ID_tail", "Tail current", 20.0, "uA"),
         _number("CL", "Load capacitance", 2.0, "pF"),
         _inversion("gm_id_in", "Input inversion", 15.0),
-        _number("L_in", "Input length", 1.0, "um"),
+        _length("L_in", "Input length", 3.5),
         _inversion("gm_id_load", "Load inversion", 10.0),
-        _number("L_load", "Load length", 1.0, "um"),
+        _length("L_load", "Load length", 3.5),
         _inversion("gm_id_tail", "Tail inversion", 10.0),
-        _number("L_tail", "Tail length", 2.0, "um"),
-        _number("V_tail", "Tail node", 0.30, "V"),
+        _length("L_tail", "Tail length", 7.0),
+        _volts("V_tail", "Tail node", 0.09),
     ],
     "telescopic_ota": [
         _choice("input_device", "Input pair", ["nfet", "pfet"]),
         _number("ID_tail", "Tail current", 20.0, "uA"),
         _number("CL", "Load capacitance", 2.0, "pF"),
         _inversion("gm_id_in", "Input inversion", 15.0),
-        _number("L_in", "Input length", 1.0, "um"),
+        _length("L_in", "Input length", 3.5),
         _inversion("gm_id_cas", "Cascode inversion", 12.0),
-        _number("L_cas", "Cascode length", 1.0, "um"),
+        _length("L_cas", "Cascode length", 3.5),
         _inversion("gm_id_load", "Load inversion", 10.0),
-        _number("L_load", "Load length", 1.0, "um"),
+        _length("L_load", "Load length", 3.5),
         _inversion("gm_id_load_cas", "Load cascode inversion", 10.0),
-        _number("L_load_cas", "Load cascode length", 1.0, "um"),
+        _length("L_load_cas", "Load cascode length", 3.5),
         _inversion("gm_id_tail", "Tail inversion", 10.0),
-        _number("L_tail", "Tail length", 2.0, "um"),
-        _number("V_tail", "Tail node", 0.30, "V"),
+        _length("L_tail", "Tail length", 7.0),
+        _volts("V_tail", "Tail node", 0.09),
     ],
 }
+
+# The voltage defaults are rounded to this, in V.
+VOLT_STEP = 0.05
+
+
+def _length_default(length, low, high):
+    # One significant figure in um, kept inside the tables' range.
+    um = float(f"{length * 1e6:.1g}")
+
+    return float(f"{min(max(um, low * 1e6), high * 1e6):.4g}")
+
+
+def block_forms(VDD, L):
+    """
+    The block forms with their defaults filled in for a supply VDD in
+    V and the lengths L in m that the tables hold.
+
+    The voltages are fractions of VDD rounded to VOLT_STEP, and the
+    lengths multiples of the shortest one rounded to one significant
+    figure. We chose them so that the defaults are the ones the
+    interface had before it read them from the tables (such as the
+    output at VDD/2).
+    """
+
+    low, high = float(np.min(L)), float(np.max(L))
+
+    forms = {}
+
+    for name, fields in BLOCK_FORMS.items():
+        forms[name] = []
+
+        for field in fields:
+            field = dict(field)
+
+            if "fraction" in field:
+                steps = round(field["fraction"] * VDD / VOLT_STEP)
+                field["default"] = round(steps * VOLT_STEP, 2)
+
+            elif "multiple" in field:
+                field["default"] = _length_default(
+                    field["multiple"] * low, low, high,
+                )
+
+            forms[name].append(field)
+
+    return forms
+
 
 # Fields that arrive in engineering units and must be converted to SI.
 UNIT_SCALE = {
@@ -227,58 +298,119 @@ class Session:
     """
     Holds the loaded databases. Loading is deferred and cached because
     a float32 pair is still well over 400 MB.
+
+    We find the tables in data_dir by what they record (see
+    moslut.corners.discover), and `technology` chooses between several
+    technologies in one folder. VDD is taken from the tables unless it
+    is given.
     """
 
-    def __init__(self, data_dir, VDD=3.3):
+    def __init__(self, data_dir, VDD=None, *, technology=None, demo=False):
         self.data_dir = Path(data_dir)
-        self.VDD = float(VDD)
+        self.given_VDD = None if VDD is None else float(VDD)
+        self.technology = technology
+        self.demo = demo
 
         self._lock = threading.Lock()
         self._corner_set = None
+        self._found = None
+        self._vdd_from = None
 
     # ------------------------------------------------------------------
 
-    def available_corners(self):
-        found = {}
+    def tables(self):
+        """
+        The chosen technology, its {corner: {"nfet": info, "pfet":
+        info}} and the notes, all from describe(), so nothing is loaded.
+        """
 
-        for path in sorted(self.data_dir.glob("gf180_*_3v3_*.npz")):
-            stem = path.stem.split("_")
+        if self._found is None:
+            found = discover(self.data_dir)
 
-            if len(stem) < 4:
-                continue
+            try:
+                technology, pairs = found.choose(self.technology)
 
-            device = stem[1]
-            corner = "_".join(stem[3:])
+            except ValueError as error:
+                if found.tables:
+                    raise
 
-            found.setdefault(corner, set()).add(device)
+                raise ValueError(
+                    f"No database pairs found in {self.data_dir}. A pair "
+                    f"is an nfet and a pfet table of the same technology "
+                    f"and corner. Build them with moslut characterise "
+                    f"(see docs/ngspice.md), start moslut-ui with --data "
+                    f"pointing at the directory that holds them, or try "
+                    f"moslut ui --demo."
+                    + (f" {' '.join(found.notes)}" if found.notes else "")
+                ) from error
 
-        return sorted(
-            corner
-            for corner, devices in found.items()
-            if {"nfet", "pfet"} <= devices
+            notes = list(found.notes)
+            VDD = self._supply(pairs, notes)
+
+            self._found = (technology, pairs, notes, VDD)
+
+        return self._found
+
+    def _supply(self, pairs, notes):
+        if self.given_VDD is not None:
+            self._vdd_from = "given"
+            return self.given_VDD
+
+        recorded = {
+            info["vdd"]
+            for devices in pairs.values()
+            for info in devices.values()
+            if info["vdd"] is not None
+        }
+
+        if len(recorded) > 1:
+            raise ValueError(
+                f"The tables give different supplies ("
+                f"{', '.join(f'{v:g} V' for v in sorted(recorded))}), so "
+                f"choose one with --vdd."
+            )
+
+        if recorded:
+            self._vdd_from = "tables"
+            return recorded.pop()
+
+        # Nothing records it, so we take the largest VDS both devices
+        # were swept to, which is the supply the tables were built for.
+        VDD = min(
+            float(info["axes"]["VDS"][-1])
+            for devices in pairs.values()
+            for info in devices.values()
         )
+
+        self._vdd_from = "VDS"
+
+        notes.append(
+            f"The tables don't record their supply, so VDD is taken as "
+            f"{VDD:g} V, the largest VDS they were swept to. Give "
+            f"another with --vdd."
+        )
+
+        return VDD
+
+    @property
+    def VDD(self):
+        return self.tables()[3]
+
+    @property
+    def notes(self):
+        return list(self.tables()[2])
+
+    def available_corners(self):
+        _, pairs, _, _ = self.tables()
+
+        return sorted(pairs)
 
     def corners(self):
         with self._lock:
             if self._corner_set is None:
-                names = self.available_corners()
+                _, pairs, _, VDD = self.tables()
 
-                if not names:
-                    raise ValueError(
-                        f"No database pairs found in {self.data_dir}. "
-                        f"Expected files named "
-                        f"gf180_nfet_3v3_<corner>.npz and the matching "
-                        f"pfet. Build them with scripts/run_corners.sh "
-                        f"(see Characterisation in the README), or "
-                        f"start moslut-ui with --data pointing at the "
-                        f"directory that holds them."
-                    )
-
-                self._corner_set = CornerSet.load(
-                    self.data_dir,
-                    VDD=self.VDD,
-                    corners=names,
-                )
+                self._corner_set = CornerSet.from_tables(pairs, VDD=VDD)
 
             return self._corner_set
 
@@ -322,9 +454,26 @@ class Session:
                     if q != "id" and q not in offered
                 ]
 
-            panels[name] = {
+            # What the table says about itself, leaving out what it
+            # doesn't give so the page never shows a null.
+            described = {
                 "model": lut.model,
+                "device": lut.device,
                 "technology": lut.technology,
+                "corner": (
+                    None if lut.corner == "unspecified" else lut.corner
+                ),
+                "vdd": lut.vdd,
+                "temperature": lut.temperature,
+                "notes": lut.provenance.get("notes"),
+            }
+
+            panels[name] = {
+                **{
+                    key: value for key, value in described.items()
+                    if value is not None
+                },
+                "label": lut.label,
                 "dtype": str(lut.dtype),
                 "W": lut.W,
                 "W_eff": lut.W_eff,
@@ -358,25 +507,40 @@ class Session:
                 "ranges": _quantity_ranges(lut),
             }
 
-        return {
+        technology, _, notes, VDD = self.tables()
+
+        # Both devices' lengths, so a default suits either.
+        lengths = [
+            max(kit.nmos.L[0], kit.pmos.L[0]),
+            min(kit.nmos.L[-1], kit.pmos.L[-1]),
+        ]
+
+        state = {
             "data_dir": str(self.data_dir),
-            "VDD": self.VDD,
+            "technology": technology,
+            "VDD": VDD,
+            "VDD_from": self._vdd_from,
             "corners": list(corners),
             "nominal": corners.nominal,
             "devices": panels,
             "blocks": BLOCK_ORDER,
-            "block_forms": BLOCK_FORMS,
+            "block_forms": block_forms(VDD, lengths),
             "plot_kinds": PLOT_KINDS,
             "slot_variables": list(SLOT_VARIABLES),
+            # The kit takes these from its tables, which may not carry
+            # them, and the page then says there is no mismatch data.
             "constants": {
-                "avt_n": kit.avt_n,
-                "avt_p": kit.avt_p,
-                "abeta_n": kit.abeta_n,
-                "abeta_p": kit.abeta_p,
-                "mismatch_dl": kit.mismatch_dl,
-                "mismatch_dw": kit.mismatch_dw,
+                key: getattr(kit, key, None)
+                for key in (
+                    "avt_n", "avt_p", "abeta_n", "abeta_p",
+                    "mismatch_dl", "mismatch_dw",
+                )
             },
+            "notes": notes,
+            "demo": self.demo,
         }
+
+        return state
 
 
 # ----------------------------------------------------------------------
@@ -2173,9 +2337,11 @@ def _plan_chart(kit, slots, device):
         )
 
     if on_axis is None and not ranges:
+        VDS = kit.device(device).VDS
+
         raise ValueError(
-            "Nothing is swept. Write one row as a range, such as "
-            "0.1:3.3 for VDS or 5:25 for gm/ID."
+            f"Nothing is swept. Write one row as a range, such as "
+            f"{VDS[0]:g}:{VDS[-1]:g} for VDS or 5:25 for gm/ID."
         )
 
     gate_pinned = gate is not None or density is not None or bool(swept_size)
@@ -3757,13 +3923,37 @@ class PortInUse(OSError):
     """The port the interface was asked to listen on is taken."""
 
 
-def serve(data_dir=None, port=8765, VDD=3.3, open_browser=True):
-    """Start the interface and block until interrupted."""
+def serve(
+    data_dir=None,
+    port=8765,
+    VDD=None,
+    open_browser=True,
+    *,
+    technology=None,
+    demo=False,
+):
+    """
+    Start the interface and block until interrupted.
 
-    if data_dir is None:
+    With demo set we write a synthetic nfet and pfet pair to a
+    temporary folder and serve those, so the interface can be tried
+    before any table is built.
+    """
+
+    if demo:
+        import tempfile
+
+        from .synthetic import write_demo
+
+        scratch = tempfile.TemporaryDirectory(prefix="moslut-demo-")
+        data_dir = Path(scratch.name)
+        write_demo(data_dir)
+        technology = None
+
+    elif data_dir is None:
         data_dir = default_data_dir()
 
-    session = Session(data_dir, VDD=VDD)
+    session = Session(data_dir, VDD=VDD, technology=technology, demo=demo)
 
     try:
         server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
@@ -3786,21 +3976,20 @@ def serve(data_dir=None, port=8765, VDD=3.3, open_browser=True):
     print(f"moslut interface on {url}")
     print(f"  databases: {Path(data_dir).resolve()}")
 
+    if demo:
+        print("  synthetic demonstration devices, not a real process")
+
     try:
-        found = session.available_corners()
+        technology, pairs, notes, VDD = session.tables()
 
-        print(
-            "  corners:   "
-            + (
-                ", ".join(found)
-                if found
-                else "none found -- build them with scripts/run_corners.sh, "
-                "or give their directory with --data"
-            )
-        )
+        print(f"  technology: {technology}, VDD {VDD:g} V")
+        print(f"  corners:   {', '.join(sorted(pairs))}")
 
-    except Exception:  # noqa: BLE001
-        pass
+        for note in notes:
+            print(f"  note:      {note}")
+
+    except ValueError as error:
+        print(f"  corners:   none found. {error}")
 
     # Flushed: output that is not going to a terminal is buffered, and
     # `moslut-ui > log &` would otherwise show no address until it stops.
@@ -3829,12 +4018,30 @@ def main(argv=None, *, prog=None):
         "--data",
         default=None,
         help=(
-            "directory holding the gf180_*_3v3_<corner>.npz databases "
+            "directory holding the tables, an nfet and a pfet per corner "
             "(default: data/ beside the package)"
         ),
     )
     parser.add_argument("--port", type=int, default=8765)
-    parser.add_argument("--vdd", type=float, default=3.3)
+    parser.add_argument(
+        "--vdd",
+        type=float,
+        default=None,
+        help="the supply in V (default: the one the tables record)",
+    )
+    parser.add_argument(
+        "--technology",
+        default=None,
+        help="which technology to use when the directory holds several",
+    )
+    parser.add_argument(
+        "--demo",
+        action="store_true",
+        help=(
+            "serve a synthetic demonstration device, which needs no "
+            "tables"
+        ),
+    )
     parser.add_argument(
         "--no-browser",
         action="store_true",
@@ -3849,6 +4056,8 @@ def main(argv=None, *, prog=None):
             port=args.port,
             VDD=args.vdd,
             open_browser=not args.no_browser,
+            technology=args.technology,
+            demo=args.demo,
         )
 
     except PortInUse as error:

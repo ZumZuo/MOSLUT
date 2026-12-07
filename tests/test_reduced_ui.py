@@ -1273,9 +1273,8 @@ def test_a_device_offers_what_any_corner_carries(tmp_path):
 
 def _block_values(api, name):
     lut = api.session.lut("nfet")
-    values = {
-        field["name"]: field["default"] for field in ui.BLOCK_FORMS[name]
-    }
+    forms = api.session.describe()["block_forms"]
+    values = {field["name"]: field["default"] for field in forms[name]}
 
     # The synthetic axes are narrower than the real ones.
     for key in list(values):
@@ -1403,7 +1402,9 @@ def test_the_page_escapes_what_comes_from_a_file():
 
     # The corners, the models and the failures name files and tables.
     assert "${r.corners.map(escapeHtml)" in PAGE
-    assert "${escapeHtml(n.model)} / ${escapeHtml(p.model)}" in PAGE
+    assert "names.map(escapeHtml)" in PAGE
+    assert "${escapeHtml(STATE.technology)}" in PAGE
+    assert "STATE.notes.map(escapeHtml)" in PAGE
     assert "${escapeHtml(c)}</b>: ${escapeHtml(m)}" in PAGE
     assert 'value="${escapeHtml(o)}"' in PAGE
     assert "html + messages(r)" in PAGE

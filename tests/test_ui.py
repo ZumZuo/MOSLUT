@@ -239,7 +239,7 @@ def test_every_block_runs_from_its_own_defaults(api, name):
 
     values = {}
 
-    for field in BLOCK_FORMS[name]:
+    for field in api.session.describe()["block_forms"][name]:
         values[field["name"]] = field["default"]
 
     # The synthetic axes are narrower than the real ones.
@@ -593,8 +593,15 @@ def test_corners_reports_an_envelope(api):
 def test_missing_databases_give_a_useful_message(tmp_path):
     session = Session(tmp_path, VDD=3.3)
 
-    with pytest.raises(ValueError, match="No database pairs found"):
+    with pytest.raises(ValueError, match="No database pairs found") as caught:
         session.corners()
+
+    message = str(caught.value)
+
+    assert "moslut characterise" in message
+    assert "docs/ngspice.md" in message
+    assert "--demo" in message
+    assert "gf180" not in message and "run_corners" not in message
 
 
 # ----------------------------------------------------------------------
@@ -916,7 +923,10 @@ def test_address_is_printed_at_once_when_the_output_is_piped(tmp_path):
 
     # An empty directory: the terminal says so and what to do about it.
     assert "none found" in printed
-    assert "scripts/run_corners.sh" in printed
+    assert "moslut characterise" in printed
+    assert "docs/ngspice.md" in printed
+    assert "run_corners" not in printed
+    assert "gf180" not in printed
 
 
 def test_page_escapes_the_error_text_it_shows():
@@ -1092,7 +1102,8 @@ def test_no_block_quantity_falls_into_the_catch_all(api, name):
 
     lut = api.session.lut("nfet")
 
-    values = {f["name"]: f["default"] for f in BLOCK_FORMS[name]}
+    forms = api.session.describe()["block_forms"]
+    values = {f["name"]: f["default"] for f in forms[name]}
 
     for key in list(values):
         if key.startswith("L") and isinstance(values[key], (int, float)):
@@ -1172,7 +1183,8 @@ def test_blocks_name_their_matched_pairs(api):
 def test_every_sized_device_has_a_role(api, name):
     lut = api.session.lut("nfet")
 
-    values = {f["name"]: f["default"] for f in BLOCK_FORMS[name]}
+    forms = api.session.describe()["block_forms"]
+    values = {f["name"]: f["default"] for f in forms[name]}
 
     for key in list(values):
         if key.startswith("L") and isinstance(values[key], (int, float)):

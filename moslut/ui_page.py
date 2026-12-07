@@ -632,7 +632,7 @@ PAGE = r"""<!doctype html>
 
 <header>
   <h1>MOS LUT</h1>
-  <p>gm/ID design for GF180MCU, without writing any code</p>
+  <p id="subtitle">gm/ID design without writing any code</p>
   <div class="status" id="status">loading databases&hellip;</div>
 </header>
 
@@ -2230,7 +2230,7 @@ async function runCorners() {
     if (r.corners.length < 2) {
       html += `<div class="note">Only one corner database is present, so
         every spread below is zero by construction. Build the others with
-        <b>scripts/run_corners.sh</b> to get a real envelope.</div>`;
+        <b>moslut characterise</b> (see docs/ngspice.md) to get a real envelope.</div>`;
     }
 
     html += `<div class="note">Spread is
@@ -2273,6 +2273,22 @@ async function runCorners() {
 
 /* ---------------------------------------------------------------- */
 
+function mismatchText(c) {
+  // A table may not carry the Pelgrom constants, and then we say so
+  // rather than print 0.00.
+  const avt = v => (typeof v === "number" && isFinite(v))
+    ? `${(v * 1e9).toFixed(2)}` : null;
+  const nText = avt(c.avt_n);
+  const pText = avt(c.avt_p);
+
+  if (nText === null && pText === null) {
+    return "Mismatch: no mismatch data in these tables. ";
+  }
+
+  return `Mismatch A_VT ${nText === null ? "no mismatch data" : nText + " mV&middot;um"} (N) / ` +
+    `${pText === null ? "no mismatch data" : pText} (P). `;
+}
+
 async function boot() {
   el("nav").innerHTML = TABS.map(([id, label]) =>
     `<button id="nav-${id}" class="${id === 'op' ? 'active' : ''}"
@@ -2289,20 +2305,38 @@ async function boot() {
   const n = STATE.devices.nfet;
   const p = STATE.devices.pfet;
 
+  // The header says what the tables say about themselves, and a field
+  // a table doesn't give is left out.
+  const names = [n, p].map(d => d.device || d.model).filter(Boolean);
+  const where = [STATE.technology, n.corner].filter(Boolean);
+
+  document.title = ["MOS LUT", ...where].join(" \u00b7 ");
+
+  el("subtitle").innerHTML = STATE.demo
+    ? "Synthetic demonstration device, not a real process. " +
+      "Build tables of your own with <b>moslut characterise</b>."
+    : `gm/ID design for ${escapeHtml(STATE.technology)}, without writing any code`;
+
+  const vddFrom = {
+    given: "", tables: "", VDS: " (the largest VDS, as the tables don't give it)",
+  }[STATE.VDD_from] || "";
+
   el("status").innerHTML =
-    `<b>${escapeHtml(n.technology)}</b> at ${STATE.VDD} V &middot; ` +
-    `${escapeHtml(n.model)} / ${escapeHtml(p.model)} &middot; ` +
+    `<b>${escapeHtml(STATE.technology)}</b> at ${STATE.VDD} V${vddFrom} &middot; ` +
+    (names.length ? `${names.map(escapeHtml).join(" / ")} &middot; ` : "") +
+    (n.temperature !== undefined ? `${n.temperature} &deg;C &middot; ` : "") +
     `L ${(n.axes.L.min * 1e6).toFixed(3)}&ndash;${(n.axes.L.max * 1e6).toFixed(3)} um ` +
     `(${n.axes.L.count}) &middot; VDS ${n.axes.VDS.min.toFixed(2)}&ndash;${n.axes.VDS.max.toFixed(2)} V &middot; ` +
     `corners: <b>${STATE.corners.map(escapeHtml).join(", ")}</b> &middot; ${n.dtype}` +
-    (n.extended ? " &middot; <b>overlap and junction capacitance included</b>" : "");
+    (n.extended ? " &middot; <b>overlap and junction capacitance included</b>" : "") +
+    (STATE.notes.length
+      ? `<br>${STATE.notes.map(escapeHtml).join("<br>")}` : "");
 
   el("footer").innerHTML =
     `W drawn ${(n.W * 1e6).toFixed(3)} um, effective ` +
     `${(n.W_eff * 1e6).toFixed(3)} um (NFET) and ` +
     `${(p.W_eff * 1e6).toFixed(3)} um (PFET). ` +
-    `Mismatch A_VT ${(STATE.constants.avt_n * 1e9).toFixed(2)} mV&middot;um (N) / ` +
-    `${(STATE.constants.avt_p * 1e9).toFixed(2)} (P), from the PDK. ` +
+    mismatchText(STATE.constants) +
     `Databases in ${escapeHtml(STATE.data_dir)}.`;
 
   buildForms();
