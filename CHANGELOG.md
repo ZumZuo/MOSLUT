@@ -10,6 +10,9 @@ move a number or stop a script of 0.1.0 from running are the Pelgrom
 coefficients that `DesignKit` no longer assumes, the corrected circuit
 blocks and the -ise spelling of the identifiers.
 
+moslut now runs on Python 3.9 and 3.10 as well as on 3.11 and later,
+since an older Cadence server may have no newer Python.
+
 ### The table format and tables with fewer arrays
 
 The table format is now set down in moslut/database.py and described in

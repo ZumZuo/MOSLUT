@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.11", "3.12", "3.13", "3.14"]
+        python: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -47,7 +47,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.11"
+          python-version: "3.9"
       # The lower bounds given in pyproject.toml; change both together.
       - name: Install moslut on the oldest supported dependencies
         run: python -m pip install ".[dev]" numpy==1.24.0 scipy==1.10.0 matplotlib==3.7.0

@@ -72,9 +72,9 @@ ota["Av"], ota["GBW"], ota["PM_est"]
 
 ### Installation
 
-moslut needs Python 3.11 or later, and it depends on NumPy (1.24 or
-later), SciPy (1.10 or later) and Matplotlib (3.7 or later) only. We
-install it from a clone of the repository,
+moslut needs Python 3.9 or later, and it depends only on NumPy (1.24
+or later), SciPy (1.10 or later), Matplotlib (3.7 or later) and, before
+Python 3.11, tomli. We install it from a clone of the repository,
 
 ```bash
 git clone https://github.com/ZumZuo/moslut.git
@@ -172,7 +172,7 @@ and corner, which everything else in moslut reads in the same way.
    a run that stopped, while `moslut spectre read` writes the table into
    the deck's folder as `mypdk_nch_typical.npz` (or to the file given
    with `-o`) and prints the report of `moslut check` on it. When moslut
-   is installed on the Cadence machine itself (which needs Python 3.11
+   is installed on the Cadence machine itself (which needs Python 3.9
    or later there as well), one command does all of this:
 
    ```bash
