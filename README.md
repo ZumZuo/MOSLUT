@@ -49,6 +49,7 @@ ota["Av"], ota["GBW"], ota["PM_est"]
 - [Overview](#overview)
 - [Installation](#installation)
 - [Characterisation](#characterisation)
+- [Writing a table](#writing-a-table)
 - [The browser interface](#the-browser-interface)
 - [Library](#library)
 - [Accuracy and scope](#accuracy-and-scope)
@@ -109,6 +110,21 @@ The install is editable (`-e`) so that the interface finds the
 databases in the repository's `data/` directory. With a regular
 install, tell it where they are: `moslut-ui --data path/to/data`.
 
+The install also gives us the `moslut` command, which gathers the
+command-line tools under one name (and `python -m moslut` runs the same
+command):
+
+```
+moslut info FILE...        describe a table without loading its data
+moslut check FILE...       say what a table offers and what looks wrong with it
+moslut ui                  open the browser interface
+moslut characterise ...    build a table from an ngspice RAW sweep
+```
+
+`moslut ui` and `moslut characterise` take the same options as
+`moslut-ui` and `moslut-characterise`, which can still be run on their
+own.
+
 ---
 
 ## Characterisation
@@ -159,6 +175,69 @@ count or body biases disagree with them.
 
 ---
 
+## Writing a table
+
+A table does not have to come from the decks in this repository, as
+everything in moslut reads it through one file format, which needs only
+the device type, the four axes, the width the device was simulated at
+and the drain current, the transconductance and the output conductance
+on the grid. The capacitances, the body effect, the threshold, the
+saturation voltage and the rest are optional, and a feature that needs
+an array the table does not carry either works without it or says which
+array and which table it lacks. Therefore, a table can come from any
+simulator, and [docs/table-format.md](docs/table-format.md) describes
+the format, its conventions (SI units, positive magnitudes for both
+polarities and whole-device values) and what each feature needs.
+
+We write such a table from NumPy arrays with `moslut.database.write()`,
+which refuses a table whose structure is wrong (an array of the wrong
+shape, say, or lengths given in micrometres), and Section 7 of the
+format page has a complete example:
+
+```python
+from moslut import database
+
+database.write(
+    "my_nfet.npz",
+    axes={"L": L, "VSB": VSB, "VDS": VDS, "VGS": VGS},
+    arrays={"ID": ID, "GM": GM, "GDS": GDS, "VTH": vth},
+    meta={"device_type": "nfet", "W": 10e-6, "device": "my_nfet",
+          "corner": "typical", "vdd": 1.8},
+)
+```
+
+`moslut info` then describes the table from its headers, which is quick
+even on a 550 MB table, and `moslut check` loads it and reports what it
+offers and what looks wrong with its numbers:
+
+```
+$ moslut check my_nfet.npz
+...
+What it offers
+  yes  sizing by gm/ID, gain, output resistance, current density
+  no   body effect (gmb), for followers, cascodes and pairs above the rail: no gmb
+  yes  threshold voltage, for common-mode range limits
+  yes  saturation mask (use_valid): from V* = 2 ID/gm, as there is neither vdsat nor vov
+  no   terminal capacitances, for Miller effect, poles and bandwidth: no cgs_tot, cgd_tot, cdb_tot, csb_tot
+  no   transit frequency fT: no gate capacitance
+  no   mismatch (Pelgrom coefficients): none recorded, but they can be given to DesignKit
+  yes  supply voltage: 1.8 V
+
+Nothing looks wrong.
+```
+
+A table written this way loads with `MOSLUT.load()` like any other. The
+browser interface still finds its tables by their file names, so for
+`moslut ui` such a pair of tables has to be named
+`gf180_nfet_3v3_<corner>.npz` and `gf180_pfet_3v3_<corner>.npz` in the
+directory given with `--data`, with `--vdd` set to their supply. Its
+mismatch figures, such as those of the Matching panel, use the GF180MCU
+coefficients whatever the tables record, so they only hold for that
+process. An importer for CSV files, a Spectre deck with a reader for its
+results and finding tables by what they hold are planned.
+
+---
+
 ## The browser interface
 
 ```bash
@@ -195,6 +274,7 @@ another site can use it.
 
 | module | role |
 |---|---|
+| `moslut.database` | the table format: `write()`, `describe()` and `check()` |
 | `moslut.lut` | `MOSLUT`: the characterised device, queried by bias or by g<sub>m</sub>/I<sub>D</sub> |
 | `moslut.design` | `DesignKit`; width scaling; diode-connected bias; mismatch and noise |
 | `moslut.calculator` | the operating point from whatever facts are known |
@@ -295,9 +375,12 @@ it. The principal ones:
 intrinsic charge-model part and an overlap or junction part. The
 intrinsic gate–drain term falls to ~10⁻¹⁹ F in saturation, so a table
 holding only the intrinsic matrix cannot represent Miller
-multiplication at all. Both parts are stored and combined; a
-first-generation database without the overlap terms still loads, and
-blocks built on it report their bandwidth figures as optimistic.
+multiplication at all. Both parts are stored and combined; an
+older database without the overlap terms still loads, and
+blocks built on it report their bandwidth figures as optimistic. A table
+may instead hold the total capacitances, which are closer to what other
+simulators give, and on a table with no capacitance at all the blocks
+leave their bandwidth figures out and say so.
 
 **Effective width.** Current density and every per-width quantity are
 normalised by the effective width, which in this PDK is 20 nm narrower
@@ -312,6 +395,10 @@ handled by corners.
 
 **Body effect.** A differential pair's source sits at the tail voltage
 above a grounded bulk, and the blocks apply that body bias by default.
+On a table without g<sub>mb</sub> the pair still has its body bias,
+which comes from the V<sub>SB</sub> axis, while the followers, cascodes
+and diode loads leave the body effect out and say which results it
+moves, and in which direction.
 
 **Not modelled.** Flicker noise, gate resistance, a bias-dependent noise
 factor, temperature, and an AC-derived f<sub>T</sub>. Interpolation
@@ -330,6 +417,7 @@ decks/          ngspice characterisation decks, as templates
 scripts/        simulate and convert; convert only
 examples/       runnable design examples
 tests/          the test suite
+docs/           the table format
 DESIGN.md       the technical reference
 environment/    optional: installing the open-source tools and PDKs
 data/, raw/     databases and RAW sweeps, built locally and not tracked
@@ -344,6 +432,13 @@ characterisation procedure, the numerical methods, the conventions the
 data obeys, the equations of every circuit block, the rationale for the
 search and corner strategies, the testing approach, and every assumption
 in one place.
+
+[**docs/table-format.md**](docs/table-format.md) describes the table
+format for anyone who brings their own data, which covers the members a
+table must have, its conventions, every quantity it can carry, the two
+forms of capacitance, how to write a table with
+`moslut.database.write()`, how to check it with `moslut info` and
+`moslut check`, and what each feature needs.
 
 [**environment/**](environment/README.md) is a separate, optional
 guide: how the surrounding open-source flow — ngspice, Xschem, Magic,

@@ -224,19 +224,43 @@ since a residual of 10⁻²¹ F is round-off rather than corruption.
 
 ### 3.3 Storage layout
 
-The database is a NumPy `.npz` archive containing:
+The converter writes the database through `moslut.database.write()`,
+which is also how a table from any other source is written, as the file
+format is the contract between a simulator and the rest of the package
+([docs/table-format.md](docs/table-format.md) describes it in full). The
+database is a NumPy `.npz` archive in which only a few members are
+required, which are `device_type`, the axes `L`, `VSB`, `VDS` and `VGS`,
+the drawn width `W` and the three grid arrays `ID`, `GM` and `GDS`.
+Everything else is optional, and from what the deck saves the converter
+writes
 
-- metadata: `device_type`, `technology`, `model`, `corner`;
-- axes `L`, `VSB`, `VDS`, `VGS`, always float64;
-- 34 quantities on the (L, V<sub>SB</sub>, V<sub>DS</sub>, V<sub>GS</sub>) grid;
-- geometry: `W`, `W_EFF`, `NF` as scalars, `L_EFF` and `CGBO` as 1-D
-  arrays along the length axis.
+- the description, with `device_type`, `technology`, `model` and
+  `corner`, the `simulator` taken from the `Command:` line of the RAW
+  header and the `source`, which is the RAW file's name and the title of
+  its first plot,
+- the axes `L`, `VSB`, `VDS` and `VGS`, always float64,
+- 34 quantities on the (L, V<sub>SB</sub>, V<sub>DS</sub>,
+  V<sub>GS</sub>) grid,
+- the geometry, with `W`, `W_EFF` and `NF` as scalars and `L_EFF` and
+  `CGBO` as 1-D arrays along the length axis.
 
-Geometry is stored at its true dimensionality. `weff` and `nf` are
-constant; `leff` and `cgbo` vary with length only. Broadcasting them to
-four dimensions would cost about 90 MB to encode 150 distinct values.
-Geometry remains float64 whatever the storage precision, so that a
-stored length compares equal to the axis it came from.
+`write()` adds `schema`, which is 2 for the current format, along with
+`created` and `generator`. A file without `schema` is a first-generation
+table, such as the GF180MCU databases built before `write()` existed,
+and it is read in the same way. Before it writes anything, `write()`
+checks the structure (the names, the shapes, the strictly increasing
+axes and the plausibility of the units), and a table that fails is not
+written. It writes under a temporary name and renames the file once it
+is complete, so an interrupted conversion doesn't leave half a database
+behind, while whether the numbers themselves look right is left to
+`moslut check`.
+
+We store the geometry at its true dimensionality, as `W_EFF` and `NF`
+are constant and `L_EFF` and `CGBO` vary with the length only, so
+broadcasting them to four dimensions would cost about 90 MB to encode
+150 distinct values. The geometry stays float64 whatever the storage
+precision, so that a stored length compares equal to the axis it came
+from.
 
 ### 3.4 Precision
 
@@ -253,31 +277,62 @@ both devices at five corners are 7.6 GB resident rather than 15 GB.
 
 ## 4. Conventions
 
-**Axis order.** Every stored array, every interpolator and every index
-uses (L, V<sub>SB</sub>, V<sub>DS</sub>, V<sub>GS</sub>). Nothing in the library
-reorders it.
+These are the conventions of the table format, so they hold for a table
+from any simulator and not only for the ones the decks in `decks/`
+produce.
 
-**Units.** SI throughout. Conversion to engineering units occurs only at
-the presentation boundary: `plotting.py` for axis labels and `ui.py` for
-tables.
+### 4.1 Axis order
 
-**Sign.** Both devices store positive magnitudes. I<sub>D</sub>, g<sub>m</sub>,
-g<sub>ds</sub>, g<sub>mb</sub>, V<sub>TH</sub> and V<sub>ov</sub> are non-negative
-for both, which is what allows one code path to size either. Polarity
-re-enters at exactly one point, `DesignKit.rail()`:
+Every stored array, every interpolator and every index uses (L,
+V<sub>SB</sub>, V<sub>DS</sub>, V<sub>GS</sub>), and nothing in the
+library reorders it.
+
+### 4.2 Units
+
+We use SI units throughout, so lengths are in metres, voltages in volts,
+currents in amperes, conductances in siemens, capacitances in farads,
+charges in coulombs and noise densities in A²/Hz. Currents,
+conductances, capacitances, charges and noise densities are those of the
+whole device at the width it was simulated at, and not per unit width
+(§5 describes how they are scaled). Conversion to engineering units
+happens only at the presentation boundary, which is `plotting.py` for
+axis labels, `ui.py` for tables and `database.py` for what
+`moslut info` prints. `write()` refuses a length or a width that is not
+plausible in metres and a voltage that is not plausible in volts, which
+catches micrometres given in place of metres.
+
+### 4.3 Sign
+
+Both polarities are stored as positive magnitudes on source-referenced
+axes. For a PFET, V<sub>GS</sub>, V<sub>DS</sub> and V<sub>SB</sub> mean
+V<sub>SG</sub>, V<sub>SD</sub> and V<sub>BS</sub>, and I<sub>D</sub>,
+g<sub>m</sub>, g<sub>ds</sub>, g<sub>mb</sub>, V<sub>TH</sub> and
+V<sub>dsat</sub> are positive exactly as they are for an NFET, which is
+what allows one code path to size either device. Polarity comes back in
+at exactly one point, `DesignKit.rail()`:
 
 ```python
 rail("n") -> (VSS, +1.0)
 rail("p") -> (VDD, -1.0)
 ```
 
-Every node voltage in `blocks.py` is V<sub>ref</sub> + sign × magnitude.
-Every block therefore accepts `device="p"` with no separate branch.
+Every node voltage in `blocks.py` is V<sub>ref</sub> + sign × magnitude,
+so every block accepts `device="p"` with no separate branch.
+`moslut check` warns when the drain current is negative at more than
+1 % of the grid (and says that it looks like the signed current of a
+PFET when that is most of the grid), and when g<sub>m</sub> or
+g<sub>ds</sub> is not positive, or g<sub>mb</sub> or V<sub>TH</sub> is
+negative, where the device carries current.
 
-**Capacitance sign.** Off-diagonal entries of the intrinsic matrix retain
-the sign the model reports, because the rows must sum to zero. Circuit
-formulas require magnitudes, and `design.cap()` performs that conversion;
-the stored arrays are not rectified.
+### 4.4 Capacitance sign
+
+The intrinsic matrix keeps the signs the model reports, where the
+diagonal entries are positive and the other entries of the gate row
+negative over most of the bias range, and every row sums to zero, as
+charge is conserved, so the stored arrays are not rectified. The overlap
+and junction capacitances, and the total capacitances of §6.1, are
+stored as positive values. Circuit formulas need magnitudes, and
+`design.cap()` does that conversion.
 
 ---
 
@@ -348,7 +403,16 @@ g<sub>m</sub>/I<sub>D</sub> = 15 V⁻¹, L = 1 µm, V<sub>DS</sub> = 1.2 V it is
 2700. The physical gate–drain capacitance in saturation is almost
 entirely overlap.
 
-The database stores both components and offers the sums:
+A table can hold the capacitances in two forms, and it may carry either
+of them or both ([docs/table-format.md §5](docs/table-format.md#5-capacitance-parts-or-totals)).
+The parts are what BSIM reports in ngspice and what the decks save,
+which is the intrinsic matrix with the overlap and junction terms stored
+separately. The totals (`CGG_TOT`, `CGD_TOT`, `CGS_TOT`, `CGB_TOT`,
+`CDB_TOT` and `CSB_TOT`) are positive capacitances between two terminals
+with the overlap and, for the drain-bulk and source-bulk totals, the
+junction already included, which are closer to what other simulators and
+other tables give. A total that is stored is used as it is, and one that
+is not stored is assembled from the parts when they are all there:
 
 ```
 C_gd,total = |C_gd| + C_gd,ovl        C_db,total = |C_db| + C_db,junc
@@ -356,8 +420,18 @@ C_gs,total = |C_gs| + C_gs,ovl        C_sb,total = |C_sb| + C_sb,junc
 C_gg,total = |C_gg| + C_gs,ovl + C_gd,ovl
 ```
 
-`design.cap()` returns the total by default and the intrinsic component
-on request.
+C<sub>gb,total</sub> has no such rule, as the table has no gate-bulk
+overlap on the grid to add to C<sub>gb</sub>, so it is offered only when
+it is stored. `MOSLUT.available_totals` gives the form each total comes
+in, as None for a stored total or as the parts it is assembled from.
+
+`design.cap()` returns the physical capacitance by default, which is the
+stored total when there is one and otherwise the magnitude of the
+intrinsic component plus its overlap or junction partner, so a table
+with the parts gives exactly the numbers it always gave. With
+`intrinsic_only=True` it returns the intrinsic component alone, which a
+table that carries only totals cannot give, so there it raises
+`MissingQuantity`, as it does when a table gives neither form.
 
 ### 6.2 Consequence for circuit analysis
 
@@ -375,14 +449,33 @@ current-source load at 10 V⁻¹, the output at mid-supply:
 The transit frequency is affected in the same direction: with
 C<sub>gg,total</sub> in the denominator, f<sub>T</sub> at the reference
 bias is 627 MHz against 728 MHz from the intrinsic C<sub>gg</sub>. Both are
-reported, as `ft` and `ft_est` respectively.
+reported, as `ft` and `ft_est` respectively, where `ft` is offered when
+the table can give C<sub>gg,total</sub>, stored or assembled, and
+`ft_est` when it carries the intrinsic C<sub>gg</sub>.
 
 Where an explicit load capacitance dominates a node the correction is
 small — the 5T OTA with a 2 pF load moves by about 1.4 % — but for a
 self-loaded node, a mirror pole, or a cascaded stage it is decisive.
 
-A database without the extrinsic terms still loads; blocks built on it
-mark their capacitance-dependent results as optimistic.
+The blocks read every capacitance through `design.cap()`, and what they
+report depends on what each table can give. When every table gives the
+totals, stored or assembled, the Miller effect and the junction loading
+are modelled, which the assumptions of the result say. A table with only
+the intrinsic matrix still loads, and the blocks built on it warn that
+their capacitance-dependent results are optimistic, unless `kit.cgdo_n`
+or `kit.cgdo_p` stands in for the gate-drain overlap in a block that
+uses it. The kit value is added only for a table that cannot give
+C<sub>gd,total</sub>, and on a table that can, it is ignored with a
+warning rather than counted twice. A table with no capacitance at all
+also loads, and then the blocks leave out C<sub>in</sub>,
+C<sub>out</sub>, f<sub>3dB</sub>, GBW, the slew rate, the phase margin
+and the other metrics that need a capacitance, with one warning that
+names the missing arrays and the tables, while their DC, gain, noise and
+swing results are unchanged. The input device's transit frequency
+`ft_in` is `ft_est` when the table carries the intrinsic
+C<sub>gg</sub>, so that a full table gives the number it always gave,
+and `ft` otherwise, and it is left out with a warning when the table can
+give neither.
 
 ### 6.3 Layout dependence
 
@@ -400,15 +493,38 @@ layout-independent as the intrinsic matrix.
 
 ### 7.1 Quantity classes
 
-- **Primitives** are read directly from the simulator and interpolated
-  as stored: 26 in every database, 34 in an extended one.
-- **Derived quantities** are ratios and normalisations: g<sub>m</sub>/I<sub>D</sub>,
-  g<sub>m</sub>/g<sub>ds</sub>, g<sub>ds</sub>/I<sub>D</sub>, I<sub>D</sub>/W,
-  g<sub>m</sub>/W, g<sub>ds</sub>/W, r<sub>o</sub>, V*, C<sub>gg</sub>/W,
-  f<sub>T,est</sub>, g<sub>mb</sub>/g<sub>m</sub>.
-- **Totals** are the physical capacitances of §6.1 and the transit
-  frequency f<sub>T</sub> built on them, offered when both components are
-  present.
+A quantity belongs to one of three classes, and a table offers only the
+ones it can give.
+
+- Primitives are the arrays a table carries, read as the simulator gave
+  them and interpolated as stored. Only I<sub>D</sub>, g<sub>m</sub> and
+  g<sub>ds</sub> are required, and `MOSLUT.primitives` holds the ones
+  that are present, which are 34 in a GF180MCU database built from the
+  decks and 3 in the smallest table that loads.
+- Derived quantities are ratios and normalisations, which are
+  g<sub>m</sub>/I<sub>D</sub>, g<sub>m</sub>/g<sub>ds</sub>,
+  g<sub>ds</sub>/I<sub>D</sub>, I<sub>D</sub>/W, g<sub>m</sub>/W,
+  g<sub>ds</sub>/W, r<sub>o</sub>, V*, C<sub>gg</sub>/W,
+  f<sub>T,est</sub> and g<sub>mb</sub>/g<sub>m</sub>. Each one is offered
+  only when the table carries every input it is computed from, so a
+  table without g<sub>mb</sub> has no g<sub>mb</sub>/g<sub>m</sub>, and
+  one without the intrinsic C<sub>gg</sub> has neither C<sub>gg</sub>/W
+  nor f<sub>T,est</sub> = g<sub>m</sub>/2πC<sub>gg</sub>.
+- Totals are the physical capacitances of §6.1, each either stored or
+  assembled from its parts, and the transit frequency
+  f<sub>T</sub> = g<sub>m</sub>/2πC<sub>gg,total</sub> built on them,
+  which is offered whenever C<sub>gg,total</sub> is.
+
+`MOSLUT.has()` says whether a table can give a quantity,
+`missing_for()` gives the arrays it lacks for one, and `require()`
+raises `MissingQuantity` when it cannot give it. `MissingQuantity` is
+both a ValueError and a KeyError, and its message names the arrays and
+the table, such as "The my_nfet (typical) table does not carry gmb" for
+the example table in [docs/table-format.md](docs/table-format.md).
+`available_quantities` lists exactly what `has()` allows, and an
+operating point from `lookup_by_gmid()` or `size()` holds only those,
+where asking it for a quantity the table cannot give raises the same
+error rather than a bare KeyError.
 
 ### 7.2 Derivation after interpolation
 
@@ -511,15 +627,30 @@ marks the points on which a design should rest:
 
 ```
 I_D/W > 1 nA/µm
-and V_DS > max(V_dsat, 0.05 V) + margin
+and V_DS > max(V_sat, 0.05 V) + margin,    V_sat = V_dsat, else V_ov, else V*
 and g_m finite and positive
 ```
 
-V<sub>dsat</sub> is the model's own saturation voltage. In a database
-that did not record it, V<sub>ov</sub> is used as the square-law proxy; it
-excludes more of moderate inversion, since V<sub>ov</sub> exceeds
-V<sub>dsat</sub> there. With V<sub>dsat</sub>, 60 % of the NFET grid and
-56 % of the PFET grid satisfy the default criteria.
+V<sub>dsat</sub> is the model's own saturation voltage, and it is used
+whenever the table carries it. In a table that did not record it,
+V<sub>ov</sub> is used as the square-law proxy, which excludes more of
+moderate inversion, since V<sub>ov</sub> exceeds V<sub>dsat</sub> there.
+A table with neither (one written from another simulator's output, for
+instance) still has V* = 2 I<sub>D</sub>/g<sub>m</sub>, which is the
+overdrive in strong inversion and about 2nU<sub>T</sub> in weak
+inversion, so it is used as the last resort, and the mask therefore
+works on any table. Once the mask has been built,
+`MOSLUT.valid_criteria["saturation_from"]` records which of the three
+was used.
+
+With V<sub>dsat</sub>, 60 % of the NFET grid and 55 % of the PFET grid
+satisfy the default criteria. On the same grids V<sub>ov</sub> would
+leave 55 % and 51 %, and V* 46 % and 47 %, so V* is the most
+conservative of the three, as it lies above both V<sub>dsat</sub> and
+V<sub>ov</sub> at every point of both grids that meets the current floor
+(on the NFET at L = 1 µm and V<sub>DS</sub> = 1.2 V it is 0.40 V against
+a V<sub>dsat</sub> of 0.32 V at g<sub>m</sub>/I<sub>D</sub> = 5 V⁻¹, and
+0.11 V against 0.08 V at 18 V⁻¹).
 
 The mask is opt-in. Every function that can honour it accepts
 `use_valid=False`, and the default behaviour is unchanged. At L = 1 µm,
@@ -603,8 +734,8 @@ Thermal noise only:
 with γ a constant from the kit. The limitations are worth stating
 plainly:
 
-- the table carries no noise data, so γ cannot vary with bias or length
-  as it does in the model;
+- the GF180MCU tables carry no noise data, so γ cannot vary with bias or
+  length as it does in the model;
 - flicker noise requires the model's KF and AF, which are not stored;
   at low frequency flicker noise usually dominates, so any
   input-referred figure from this library is the thermal asymptote, not
@@ -614,6 +745,11 @@ plainly:
 
 `kit.T` scales 4kT and nothing else. The databases are characterised at
 one temperature.
+
+A table may carry the thermal and flicker noise densities of the drain
+current, `STH` and `SFL`, which the interface shows and can plot, but the
+blocks do not use them, so their noise figures come from γ whatever the
+table holds.
 
 ---
 
@@ -865,6 +1001,33 @@ Each block records the assumptions that applied in `result["assumptions"]`.
     over a geometric axis (§7.3).
 13. Mismatch coefficients are read from the model but not validated
     against Monte Carlo.
+
+**Tables with fewer arrays**
+
+14. On a table without g<sub>mb</sub>, the blocks take g<sub>mb</sub> = 0
+    and say so in a warning that names the table and the metrics that
+    move, with the direction they move in (a follower's gain and output
+    resistance come out high, a cascode's output resistance and gain
+    boost low), and they leave out the metrics that report
+    g<sub>mb</sub> itself.
+15. On a table with only the intrinsic capacitance matrix, the
+    capacitance-dependent metrics are optimistic unless `kit.cgdo_*` or
+    `C_*_extra` supply what is missing, and on a table with no
+    capacitance they are left out (§6.2).
+16. On a table without V<sub>TH</sub>, `ota_5t` gives only the
+    common-mode limit set by its tail, and leaves out the other limit and
+    the ICMR.
+17. `ft_in` divides g<sub>m</sub> by the intrinsic C<sub>gg</sub> when
+    the table carries it, and by C<sub>gg,total</sub> otherwise (§6.2).
+18. On a table without V<sub>dsat</sub>, the validity mask takes
+    V<sub>ov</sub> as the saturation voltage, and on one without either
+    it takes V*, which is the most conservative of the three (§9).
+19. A total capacitance assembled from its parts leaves out the
+    gate-bulk overlap, and C<sub>gb,total</sub> is used only when it is
+    stored (§6.1).
+20. The Pelgrom constants and the supply that a table records are not
+    used by `DesignKit`, which takes them as arguments of its own, with
+    the GF180MCU coefficients as the defaults (§10).
 
 ---
 
