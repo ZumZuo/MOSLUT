@@ -1,8 +1,8 @@
 """
 Device-level design primitives shared by every circuit block.
 
-This module knows about devices and technology, never about
-topologies. It provides:
+This module deals with devices and technology and never with
+topologies, and it provides:
 
     DesignKit          the two LUTs, the supply, and the process
                        constants, from the tables or given
@@ -26,13 +26,14 @@ BOLTZMANN = 1.380649e-23  # J/K
 from . import database
 from .lut import MOSLUT, MissingQuantity, _spoken_list
 
-# size() has already scaled these to the sized width. One source of
-# truth: a key added to the LUT's list must be refused here too, or
-# scale_to_width() would silently apply the width ratio twice to it.
+# size() has already scaled these to the sized width. The LUT's list is
+# the one source of truth, so a key added to it must be refused here
+# too, otherwise scale_to_width() would silently apply the width ratio
+# twice to it.
 _ALREADY_SCALED = MOSLUT.SCALED_BY_SIZE
 
 # cgbo = CGBO * L_eff, so it is proportional to length and not to
-# width. Scaling it by a width ratio would be silently wrong.
+# width, so scaling it by a width ratio would be silently wrong.
 _LENGTH_SCALED = frozenset({"cgbo"})
 
 _N_ALIASES = frozenset({"n", "nmos", "nfet"})
@@ -57,8 +58,8 @@ class DesignKit:
     process constants that the LUTs do not carry.
 
     Every block takes a kit as its first positional argument, because
-    almost every block-level metric -- output swing, ICMR, DC node
-    voltages, power -- needs the supply rail, and because centralising
+    almost every block-level metric (output swing, ICMR, DC node
+    voltages, power) needs the supply rail, and because centralising
     polarity in rail() is what lets each block support device="p" for
     free.
 
@@ -79,7 +80,7 @@ class DesignKit:
     VDD may be left out when both tables record the same supply, and is
     required otherwise.
 
-    gamma_* is still a constant-valued approximation: the LUT carries
+    gamma_* is still a constant-valued approximation, as the LUT carries
     no noise data, so thermal noise assumes a bias- and
     length-independent excess factor and models no flicker noise.
 
@@ -409,10 +410,10 @@ def scale_to_width(device, quantity):
             f"'{quantity}' is not present in this device result."
         )
 
-    # Scale by the EFFECTIVE widths. The drawn width differs from the
-    # effective one by a fixed process offset, and it is the effective
-    # width that the device physics -- and therefore every stored
-    # per-width quantity -- is proportional to.
+    # We scale by the effective widths, as the drawn width differs from
+    # the effective one by a fixed process offset, and it is the
+    # effective width that the device physics (and therefore every
+    # stored per-width quantity) is proportional to.
     reference = device.get("W_char_eff", device["W_char"])
     actual = device.get("W_eff", device["W"])
 
@@ -535,8 +536,8 @@ def cap(device, terminal_pair, *, intrinsic_only=False):
 
     intrinsic_only : bool
         Return the bare charge-model term, without its overlap or
-        junction partner. For comparing against the intrinsic matrix,
-        not for circuit analysis.
+        junction partner, which is for comparing against the intrinsic
+        matrix and not for circuit analysis.
 
     Returns
     -------
@@ -598,9 +599,9 @@ def diode_bias(
     """
     Gate voltage of a diode-connected device at a target gm/ID.
 
-    A diode connection ties drain to gate, so VDS is not a free input:
-    it must equal the VGS that the LUT itself reports at that bias.
-    This solves for that fixed point,
+    A diode connection ties drain to gate, so VDS is not a free input,
+    as it must equal the VGS that the LUT itself reports at that bias,
+    and this solves for that fixed point,
 
         lookup_by_gmid(gm_id, L=L, VDS=v)["VGS"] == v
 
@@ -702,7 +703,7 @@ def mismatch_area(kit, *, W, L, m=1, device=None):
     """
     Effective gate area for mismatch, in m^2.
 
-    A PDK may not use the drawn area. Some subtract mismatch_dl from
+    A PDK may not use the drawn area, as some subtract mismatch_dl from
     the length and mismatch_dw from the width (a negative mismatch_dw
     makes the width grow):
 
@@ -744,7 +745,7 @@ def sigma_vth(kit, *, device, W, L, m=1):
 
         sigma_VT = A_VT / sqrt(mismatch_area)
 
-    A_VT is the kit's SINGLE-device coefficient for that device, from
+    A_VT is the kit's single-device coefficient for that device, from
     its table or as given to DesignKit, and MissingQuantity is raised
     when it has none. A matched pair is sqrt(2) worse, and the blocks
     that compare two devices apply that factor themselves.
@@ -780,7 +781,7 @@ def sigma_id_rel(kit, *, device, gm_id, W, L, m=1):
         sigma(ID)/ID = sqrt((gm/ID * sigma_VT)^2 + sigma_beta_rel^2)
 
     The gm/ID factor on the threshold term is why weak inversion is
-    poor for current mirrors: the same threshold spread converts into
+    poor for current mirrors, as the same threshold spread converts into
     proportionally more current error the higher gm/ID goes.
     """
 
@@ -817,11 +818,11 @@ def min_area_for_matching(
     """
     Smallest gate area meeting a relative current-mismatch target.
 
-    The area returned is the device's MISMATCH area, (L - mismatch_dl)
-    * (W - mismatch_dw), not the drawn area. Converting it into a device
-    means picking one dimension and solving the other through
-    mismatch_area(); "drawn_WL_square" does that for the square case as
-    a convenience.
+    The area returned is the device's mismatch area, (L - mismatch_dl)
+    * (W - mismatch_dw), and not the drawn area. Converting it into a
+    device means picking one dimension and solving the other through
+    mismatch_area(), where "drawn_WL_square" does that for the square
+    case as a convenience.
 
     Returns
     -------
@@ -842,7 +843,7 @@ def min_area_for_matching(
         device, "avt", "abeta", purpose="the area for matching"
     )
 
-    # sigma_id^2 = ((gm_id*avt)^2 + abeta^2) / area; both terms ~ 1/area.
+    # sigma_id^2 = ((gm_id*avt)^2 + abeta^2) / area, where both terms ~ 1/area.
     numerator = (gm_id * avt) ** 2 + abeta ** 2
 
     area = numerator / sigma_id_rel_target ** 2
@@ -882,7 +883,8 @@ def choose_length_for_matching(
 
     Sizing at a fixed ID and gm/ID makes W fall out of the LUT, so gate
     area is a function of L alone. Longer devices match better and cost
-    area; this reports the whole trade, not just the winner.
+    more area, so this reports the whole trade and not only the length
+    that is chosen.
 
     Returns
     -------
@@ -971,7 +973,7 @@ def choose_length_for_matching(
 def thermal_noise_density(kit, *, device, gm):
     """
     Input-referred thermal noise of one device, 4kT*gamma/gm, in
-    V^2/Hz. Flicker noise is not modelled: the LUT does not carry
+    V^2/Hz. Flicker noise is not modelled, as the LUT does not carry
     KF/AF.
     """
 
@@ -1033,10 +1035,10 @@ def check_saturation(result, device, VDS_actual, name):
     """
     Warn when a device lacks the headroom for its gds to be trusted.
 
-    V* = 2/(gm/ID) is used as the headroom metric rather than vov.
+    V* = 2/(gm/ID) is used as the headroom metric rather than vov, as
     V* is the gm/ID-native estimate and stays meaningful into weak
-    inversion, where the model's vgsteff collapses -- measured, vov is
-    0.027 V at gm/ID = 20 while V* is 0.100 V.
+    inversion, where the model's vgsteff collapses (measured, vov is
+    0.027 V at gm/ID = 20 while V* is 0.100 V).
     """
 
     vstar = device["vstar"]

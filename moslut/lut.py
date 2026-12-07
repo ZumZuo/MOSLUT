@@ -245,7 +245,7 @@ class MOSLUT:
     }
 
     # Keys that size() has already rescaled from the characterisation
-    # width to the sized width. Rescaling them again would be wrong.
+    # width to the sized width, so they must not be rescaled again.
     SCALED_BY_SIZE = frozenset(
         {
             "gm",
@@ -301,12 +301,13 @@ class MOSLUT:
             self.VDS = np.asarray(data["VDS"], dtype=float)
             self.VGS = np.asarray(data["VGS"], dtype=float)
 
-            # Axes stay float64 so grid comparisons are exact, but
+            # The axes stay float64 so grid comparisons are exact, but
             # the bulk arrays keep whatever precision they were stored
-            # at. A float32 database is half the size on disk AND in
-            # memory, which is what makes a five-corner set practical;
-            # float32 still carries about seven significant digits,
-            # far beyond the compact model's own accuracy.
+            # at. A float32 database is half the size both on disk and
+            # in memory, which is what makes a five-corner set
+            # practical, and float32 still carries about seven
+            # significant digits, which is far beyond the compact
+            # model's own accuracy.
             loaded = set()
 
             for attribute in description["arrays"]:
@@ -317,11 +318,11 @@ class MOSLUT:
 
             # Geometry the model reports back, when the deck saved it.
             #
-            # W_eff is the width the device physics actually uses; it
-            # differs from the drawn width by 2*WINT per device (20 nm
-            # here, and 2*nf*WINT for a folded device). Normalising a
-            # current density by the drawn width instead is a
-            # systematic error of about 0.7% on this technology.
+            # W_eff is the width the device physics actually uses, and
+            # it differs from the drawn width by 2*WINT per device
+            # (20 nm here, and 2*nf*WINT for a folded device), so
+            # normalising a current density by the drawn width instead
+            # gives a systematic error of about 0.7% on this technology.
             self.W_eff = (
                 float(data["W_EFF"])
                 if "W_EFF" in data.files
@@ -332,9 +333,9 @@ class MOSLUT:
                 float(data["NF"]) if "NF" in data.files else 1.0
             )
 
-            # Width lost to the drawn-to-effective offset. Additive and
-            # bias-independent, so a sized device's drawn width is its
-            # effective width plus this.
+            # The width lost to the drawn-to-effective offset, which is
+            # additive and bias-independent, so a sized device's drawn
+            # width is its effective width plus this.
             self.dW = self.W - self.W_eff
 
             self.L_eff = (
@@ -343,8 +344,8 @@ class MOSLUT:
                 else None
             )
 
-            # cgbo = CGBO * L_eff: it scales with LENGTH, not width,
-            # which is why it must never be width-scaled.
+            # cgbo = CGBO * L_eff, which scales with the length rather
+            # than the width, which is why it must never be width-scaled.
             self.CGBO_L = (
                 np.asarray(data["CGBO"], dtype=float)
                 if "CGBO" in data.files
@@ -867,15 +868,15 @@ class MOSLUT:
         Build a boolean mask of physically trustworthy grid points.
 
         A point is kept when the device carries a current density worth
-        believing AND is far enough into saturation that gds is
+        believing and is also far enough into saturation that gds is
         meaningful.
 
         The raw LUT reaches down to |ID| ~ 1e-20 A, which is numerical
-        noise rather than device behaviour. Roughly 56% of the GF180
+        noise rather than device behaviour, and roughly 56% of the GF180
         3.3 V grid survives the default criteria.
 
-        The mask is never applied automatically. Pass use_valid=True to
-        lookup_by_gmid()/size() to opt in.
+        The mask is never applied automatically, so to opt in we pass
+        use_valid=True to lookup_by_gmid()/size().
         """
 
         criteria = dict(self.valid_criteria)
@@ -1026,9 +1027,9 @@ class MOSLUT:
         """
         Interpolate a MOS quantity at one operating point.
 
-        Primitive quantities are interpolated directly.
-        Derived quantities are calculated from the interpolated
-        primitive quantities to preserve mathematical consistency.
+        Primitive quantities are interpolated directly, while derived
+        quantities are calculated from the interpolated primitive
+        quantities to preserve mathematical consistency.
         """
 
         quantity = quantity.lower()
@@ -1183,12 +1184,12 @@ class MOSLUT:
         """
         Solve gm/ID = target along VGS at one exact LUT corner.
 
-        No interpolation in L, VSB or VDS occurs here.
-        Only 1-D interpolation along VGS is used.
+        No interpolation in L, VSB or VDS occurs here, as only 1-D
+        interpolation along VGS is used.
 
-        All primitive LUT quantities are then evaluated at the
-        solved VGS so that capacitances and charges follow the
-        same constant-gm/ID operating point.
+        All of the primitive LUT quantities are then evaluated at the
+        solved VGS, so that capacitances and charges follow the same
+        constant-gm/ID operating point.
 
         With use_valid=True the search is restricted to grid points
         passing self.valid, which narrows the reachable gm/ID range.
@@ -1215,7 +1216,7 @@ class MOSLUT:
             use_valid,
         )
 
-        # Bound the cache; design sweeps can request many targets.
+        # We bound the cache, as design sweeps can request many targets.
         if len(self._corner_cache) > 100_000:
             self._corner_cache.clear()
 
@@ -1334,7 +1335,7 @@ class MOSLUT:
             )
 
         # --------------------------------------------------------------
-        # Evaluate ALL primitive LUT quantities at this VGS
+        # Evaluate all of the primitive LUT quantities at this VGS
         # --------------------------------------------------------------
 
         corner = {
@@ -1453,16 +1454,16 @@ class MOSLUT:
         """
         Find an operating point at a target gm/ID.
 
-        The target gm/ID is solved independently at each
-        surrounding (L, VSB, VDS) LUT corner. Those operating
-        points are then interpolated across L, VSB and VDS.
+        The target gm/ID is solved independently at each surrounding
+        (L, VSB, VDS) LUT corner, and those operating points are then
+        interpolated across L, VSB and VDS.
 
         This treats gm/ID as the design coordinate rather than
         interpolating voltage-domain curves first.
 
         With use_valid=True the solve is restricted to grid points
-        passing self.valid. See gmid_range() for the reachable
-        interval at a given design point.
+        passing self.valid, and the reachable interval at a given
+        design point is given by gmid_range().
         """
 
         if gm_id <= 0:
@@ -1511,9 +1512,9 @@ class MOSLUT:
 
             except ValueError as error:
                 # A single unreachable corner makes the whole
-                # interpolation unreachable. Dropping it and
+                # interpolation unreachable, as dropping it and
                 # renormalising would silently return a neighbouring
-                # corner's answer, so report instead.
+                # corner's answer, so we report it instead.
                 low, high = self.gmid_range(
                     L=L,
                     VDS=VDS,
@@ -1592,8 +1593,8 @@ class MOSLUT:
             # And the physical terminal capacitances, either stored or
             # assembled from the overlap and junction halves.
             # Everything that advertises itself in available_quantities
-            # must be present here, or a plot that reads op[quantity]
-            # falls over.
+            # must be present here, otherwise a plot that reads
+            # op[quantity] falls over.
             for name, parts in self.available_totals.items():
                 if parts is not None:
                     result[name] = float(
@@ -1627,22 +1628,22 @@ class MOSLUT:
         Width scaling warning
         ---------------------
         Only ID, gm, gds and ro in the returned dict are scaled to the
-        sized width. Every other entry inherited from
-        lookup_by_gmid() -- the capacitance matrix, the charges, gmb,
-        and the lower-case "id" -- is still expressed at the
-        characterisation width, which is reported as "W_char".
+        sized width. Every other entry inherited from lookup_by_gmid()
+        (the capacitance matrix, the charges, gmb and the lower-case
+        "id") is still expressed at the characterisation width, which
+        is reported as "W_char".
 
-        Two widths are returned. "W_eff" is the effective width the
-        device physics uses and is what the current density solved
-        for; "W" is the drawn width to lay out, which is W_eff plus
+        Two widths are returned, where "W_eff" is the effective width
+        the device physics uses and is what the current density solved
+        for, and "W" is the drawn width to lay out, which is W_eff plus
         the process offset (20 nm on this technology, and 2*nf*WINT in
-        general). Scale primitives by the EFFECTIVE ratio, which is
-        what scale_to_width() does.
+        general). The primitives should be scaled by the effective
+        ratio, which is what scale_to_width() does.
 
-        Use moslut.design.scale_to_width() (or cap()) to convert them
-        rather than reading them directly. Mixing the two silently
-        produces answers wrong by the width ratio, which is routinely
-        a factor of 50 or more.
+        We use moslut.design.scale_to_width() (or cap()) to convert
+        them rather than reading them directly, as mixing the two
+        silently gives answers that are wrong by the width ratio, which
+        is routinely a factor of 50 or more.
         """
 
         if ID == 0:
@@ -1660,9 +1661,9 @@ class MOSLUT:
 
         ID_abs = abs(ID)
 
-        # id_w is current per EFFECTIVE width, so this solves for the
-        # effective width; the drawn width to lay out is that plus the
-        # process offset.
+        # id_w is the current per effective width, so this solves for
+        # the effective width, and the drawn width to lay out is that
+        # plus the process offset.
         W_eff = ID_abs / op["id_w"]
         W = W_eff + self.dW
 
