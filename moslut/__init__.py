@@ -1,5 +1,5 @@
 """
-gm/ID lookup-table toolkit for analog IC design.
+gm/ID lookup-table toolkit for analogue IC design.
 
 Layers, lowest first:
 

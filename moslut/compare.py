@@ -1,11 +1,11 @@
 """
 NFET versus PFET comparison.
 
-Complementary devices are almost never interchangeable: at the same
+Complementary devices are almost never interchangeable, as at the same
 current and the same inversion level they have the same gm by
 construction, and differ in width, capacitance, speed and intrinsic
-gain. These helpers put both devices on one axis so the trade is
-visible rather than inferred.
+gain. These helpers put both devices on one axis, so that the trade can
+be seen rather than inferred.
 """
 
 import numpy as np
@@ -428,14 +428,15 @@ def matched_current(
     """
     Size both devices for the same current and the same gm/ID.
 
-    Note that gm is then the SAME for the two devices, because
-    gm = (gm/ID) * ID and both inputs are fixed. That is the whole
-    insight: at matched current and matched inversion level the
-    complementary devices differ only in width, capacitance, speed and
-    intrinsic gain -- never in transconductance.
+    Note that gm is then the same for the two devices, because
+    gm = (gm/ID) * ID and both inputs are fixed, which is the main
+    point of this comparison, as at matched current and matched
+    inversion level the complementary devices differ only in width,
+    capacitance, speed and intrinsic gain and never in
+    transconductance.
 
     The equality holds to the accuracy of the gm/ID root-find rather
-    than bit-for-bit; the measured relative difference is around
+    than bit-for-bit, where the measured relative difference is around
     1e-13, and it is reported as "gm_mismatch_rel".
 
     Returns
@@ -479,7 +480,7 @@ def matched_current(
         "ID": float(abs(ID)),
         "gm_id": float(gm_id),
         "L": float(L),
-        # The same for both by construction; see the docstring.
+        # The same for both by construction, as the docstring says.
         "gm": float(n["gm"]),
         "gm_mismatch_rel": float(
             abs(n["gm"] - p["gm"]) / n["gm"]

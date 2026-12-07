@@ -74,8 +74,8 @@ OPTIONAL_DEVICE_VECTORS = {
     "VDSEFF": "v(@m.xm1.m0[vdseff])",
 }
 
-# Overlap and junction capacitance. These are NOT part of the
-# intrinsic charge matrix: BSIM reports the intrinsic cgd/cgs/cdb/csb
+# Overlap and junction capacitance, which are not part of the
+# intrinsic charge matrix, as BSIM reports the intrinsic cgd/cgs/cdb/csb
 # separately, and the intrinsic cgd correctly falls to zero in
 # saturation. The physical terminal capacitance is the sum of the two,
 # which is what makes Miller multiplication real.
@@ -85,10 +85,10 @@ OPTIONAL_DEVICE_VECTORS = {
 #   weff, nf   constant everywhere            -> scalar
 #   leff, cgbo vary with the length only      -> 1-D along the L axis
 #
-# weff matters: it is the width the device physics actually uses, and
-# it differs from the drawn width by 2*WINT (20 nm here). Normalising
-# current density by the drawn width instead is a systematic error of
-# about 0.7%.
+# weff matters, as it is the width the device physics actually uses,
+# and it differs from the drawn width by 2*WINT (20 nm here), so
+# normalising current density by the drawn width instead gives a
+# systematic error of about 0.7%.
 GEOMETRY_VECTORS = {
     "W_EFF": "v(@m.xm1.m0[weff])",
     "NF": "v(@m.xm1.m0[nf])",
@@ -203,8 +203,8 @@ def validate_plot_grid(
     drain_label = "VSD" if device_type == "pfet" else "VDS"
     body_label = "VBS" if device_type == "pfet" else "VSB"
 
-    # The NFET deck drives the body negative for positive VSB; the
-    # PFET deck drives it positive for positive VBS.
+    # The NFET deck drives the body negative for positive VSB, while
+    # the PFET deck drives it positive for positive VBS.
     expected_vb = -sign * VSB
     actual_vb = vectors["v(b)"]
 

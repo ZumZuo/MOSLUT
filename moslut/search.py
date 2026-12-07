@@ -1,35 +1,36 @@
 """
 Design-space search over any evaluation function.
 
-This module is deliberately topology-agnostic: it takes a callable
-that maps a point to a result dict and knows nothing about MOSFETs.
-That means the same machinery drives a block from moslut.blocks, a
+This module is deliberately topology-agnostic, as it takes a callable
+that maps a point to a result dict and knows nothing about MOSFETs,
+which means the same machinery drives a block from moslut.blocks, a
 user's own lambda, or MOSLUT.size directly.
 
 Why exhaustive grids rather than a gradient optimiser
 -----------------------------------------------------
-1. The objective is continuous but not smooth. lookup_by_gmid() is a
-   root-find on piecewise-linear interpolants blended across grid
+1. The objective is continuous but not smooth, as lookup_by_gmid() is
+   a root-find on piecewise-linear interpolants blended across grid
    corners, so every L/VDS/VSB grid plane is a gradient discontinuity.
-   Finite-difference gradients jump across those planes and stall.
-   That is a property of the data structure, not a tuning problem.
+   Finite-difference gradients jump across those planes and stall,
+   which is a property of the data structure rather than a tuning
+   problem.
 
-2. The feasible region has hard walls. lookup_by_gmid() raises outside
-   the reachable gm/ID range; there is no smooth penalty to
+2. The feasible region has hard walls, as lookup_by_gmid() raises
+   outside the reachable gm/ID range and there is no smooth penalty to
    extrapolate against. A grid handles that with try/except, while a
    gradient method needs a barrier function that distorts the answer.
 
-3. L is genuinely discrete. There are only as many characterised
+3. L is genuinely discrete, as there are only as many characterised
    lengths as were simulated, and interpolating between them is a
    modelling convenience rather than a manufacturable choice.
 
-4. The table is the product. A designer wants the Pareto front and the
-   contour map, not one point. An optimiser returns a single point and
-   discards the rest.
+4. The table itself is what we want, as a designer wants the Pareto
+   front and the contour map and not one point, while an optimiser
+   returns a single point and discards the rest.
 
-The one place a solver is right is one-dimensional constraint
-satisfaction along a monotone coordinate, which is what solve_for()
-does with brentq.
+The one place where a solver is the right choice is one-dimensional
+constraint satisfaction along a monotone coordinate, which is what
+solve_for() does with brentq.
 """
 
 import re
@@ -47,8 +48,9 @@ from .lut import MissingQuantity
 
 class DesignTable:
     """
-    The outcome of a sweep: the grid that was swept, the point at each
-    row, and the result there (or None if evaluation failed).
+    The outcome of a sweep, which holds the grid that was swept, the
+    point at each row, and the result there (or None if evaluation
+    failed).
 
     Rows stay in grid order and failed rows are kept, so the table
     remains rectangular and grid() can reshape it for a contour plot.
@@ -322,7 +324,7 @@ class DesignTable:
         return report
 
     def pareto(self, objectives):
-        """Non-dominated rows; see pareto_front()."""
+        """Non-dominated rows, as given by pareto_front()."""
 
         return pareto_front(self, objectives)
 
@@ -763,9 +765,9 @@ def solve_for(
     """
     Find the variable value that puts one result key exactly on target.
 
-    This is the one place a solver beats a grid: a single monotone
-    coordinate with a scalar target, e.g. "what gm/ID gives exactly
-    GBW = 10.00 MHz at this length".
+    This is the one place where a solver does better than a grid, as it
+    is a single monotone coordinate with a scalar target, e.g. "what
+    gm/ID gives exactly GBW = 10.00 MHz at this length".
 
     Returns
     -------

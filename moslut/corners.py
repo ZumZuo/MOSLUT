@@ -1,20 +1,22 @@
 """
 Evaluate a design across process corners.
 
-Corners are deliberately NOT a fifth interpolation axis. A corner is a
-discrete alternative extraction of the whole model -- the GF180MCU
-sections are typical, ff, ss, fs and sf -- and every section defines
+Corners are deliberately not a fifth interpolation axis, as a corner
+is a discrete alternative extraction of the whole model (the GF180MCU
+sections are typical, ff, ss, fs and sf), and every section defines
 the same subckt name, so ngspice can only hold one at a time. More
-importantly, "thirty percent of the way to ss" is not a thing a
-designer wants: the question is always "does this still meet spec at
-every corner", which is an envelope, not an interpolation.
+importantly, "thirty percent of the way to ss" is not something a
+designer wants, as the question is always "does this still meet spec
+at every corner", which is an envelope rather than an interpolation.
 
-So each corner gets its own database and its own DesignKit, and
-worst_case() runs a block across all of them and reports the spread.
+Therefore, each corner gets its own database and its own DesignKit,
+and worst_case() runs a block across all of them and reports the
+spread.
 
-Corner variation is systematic: it shifts the whole die together. That
-is a different mechanism from the random device-to-device mismatch in
-moslut.design, and the two must be combined rather than confused.
+Corner variation is systematic, as it shifts the whole die together,
+which is a different mechanism from the random device-to-device
+mismatch in moslut.design, and the two must be combined rather than
+confused.
 """
 
 import re
@@ -363,8 +365,8 @@ class CornerSet:
     # ------------------------------------------------------------------
 
     def _resolve(self, corner):
-        # A corner loaded under the alias itself -- files named
-        # *_tt.npz -- must win over the alias, or it becomes
+        # A corner loaded under the alias itself (files named
+        # *_tt.npz) must win over the alias, otherwise it becomes
         # unreachable by its own name.
         key = str(corner)
 
@@ -425,8 +427,8 @@ def worst_case(evaluate, corner_set, *, keys=None, on_error="record"):
 
     on_error : {"record", "raise"}
         "record" keeps a corner that fails to size in "failures"
-        rather than aborting, which is itself a result: a design that
-        cannot be biased at ss has a headroom problem. A table that
+        rather than aborting, which is itself a result, as a design
+        that cannot be biased at ss has a headroom problem. A table that
         lacks an array is not such a failure, as no bias would do any
         better, so MissingQuantity is raised either way.
 

@@ -213,8 +213,8 @@ def _read_ascii_block(handle, info, plot_index):
 
     for point in range(n_points):
         # A point is its index and first value on one line, then one
-        # value per line, then -- as ngspice writes it -- an empty
-        # line before the next point.
+        # value per line, then (as ngspice writes it) an empty line
+        # before the next point.
         raw_line = handle.readline()
 
         while raw_line and not raw_line.strip():
@@ -347,8 +347,8 @@ def read_ascii_raw(path):
     """
     Backwards-compatible alias for read_raw().
 
-    Kept because the original parser was ASCII-only; the reader now
-    detects the format itself.
+    This is kept as the original parser was ASCII-only, while the reader
+    now detects the format itself.
     """
 
     return read_raw(path)
