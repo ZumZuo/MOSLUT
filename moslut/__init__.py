@@ -3,6 +3,8 @@ gm/ID lookup-table toolkit for analog IC design.
 
 Layers, lowest first:
 
+    database     the table format: what a table holds, write(),
+                 describe() and check()
     lut          MOSLUT: the characterised device, queried by bias or
                  by gm/ID
     design       DesignKit and the device-level primitives every block
@@ -26,13 +28,15 @@ from .design import (
     diode_bias,
     print_design,
 )
-from .lut import MOSLUT
+from .lut import MOSLUT, MissingQuantity, OperatingPoint
 
 __version__ = "0.1.0"
 
 __all__ = [
     "__version__",
     "MOSLUT",
+    "MissingQuantity",
+    "OperatingPoint",
     "DesignKit",
     "diode_bias",
     "print_design",

@@ -4,6 +4,119 @@ from scipy.interpolate import RegularGridInterpolator
 from scipy.optimize import brentq
 from itertools import product
 
+from . import database
+
+
+class MissingQuantity(ValueError, KeyError):
+    """
+    A quantity was asked for that the table doesn't carry.
+
+    It is a ValueError, so the interface shows its message like any
+    other "this can't be done", and it is also a KeyError, so code that
+    reads an operating point with op[name] and catches KeyError still
+    works. Handlers that turn a ValueError into "this point can't be
+    solved" must let this one through, as no other point would do any
+    better.
+
+    quantity  what was asked for, such as "gmb_gm" or "cgd_tot"
+    missing   the arrays the table lacks for it, such as ("gmb",)
+    table     the table's name, as MOSLUT.label gives it
+    purpose   what it was needed for, such as "the gain", when known
+    """
+
+    def __init__(self, quantity, *, missing=None, table=None, purpose=None,
+                 hint=None):
+        self.quantity = quantity
+        self.missing = tuple(missing) if missing else (quantity,)
+        self.table = table
+        self.purpose = purpose
+        self.hint = hint
+
+        super().__init__(self._message())
+
+    def _message(self):
+        table = f"the {self.table} table" if self.table else "this table"
+        missing = _spoken_list(self.missing)
+
+        if self.purpose:
+            subject = self.purpose[0].upper() + self.purpose[1:]
+            text = f"{subject} needs {missing}, which {table} does not carry."
+
+        elif self.missing == (self.quantity,):
+            text = f"{table[0].upper()}{table[1:]} does not carry {missing}."
+
+        else:
+            text = (
+                f"{self.quantity} needs {missing}, which {table} does not "
+                f"carry."
+            )
+
+        if self.hint:
+            text += f" {self.hint}"
+
+        return text
+
+    def __str__(self):
+        # KeyError would put the message in quotes.
+        return self.args[0] if self.args else ""
+
+    def __reduce__(self):
+        return (
+            _rebuild_missing_quantity,
+            (self.quantity, self.missing, self.table, self.purpose,
+             self.hint),
+        )
+
+
+def _spoken_list(names):
+    """("a", "b", "c") -> "a, b and c"."""
+
+    names = list(names)
+
+    if len(names) <= 1:
+        return "".join(names)
+
+    return ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def _rebuild_missing_quantity(quantity, missing, table, purpose, hint):
+    return MissingQuantity(
+        quantity,
+        missing=missing,
+        table=table,
+        purpose=purpose,
+        hint=hint,
+    )
+
+
+class OperatingPoint(dict):
+    """
+    The dict that lookup_by_gmid() and size() return.
+
+    It behaves as a plain dict, except that asking for a quantity the
+    table doesn't carry raises MissingQuantity naming the table, rather
+    than a bare KeyError. "in" and get() work as they always do, so code
+    can still test for a quantity before reading it.
+    """
+
+    def __init__(self, values=(), *, table=None):
+        super().__init__(values)
+        self.table = table
+
+    def __missing__(self, key):
+        lut = self.table
+
+        if lut is not None and isinstance(key, str) and lut.knows(key):
+            lut.require(key)
+
+        raise KeyError(key)
+
+    def copy(self):
+        return OperatingPoint(self, table=self.table)
+
+    def __reduce__(self):
+        return (OperatingPoint, (dict(self),))
+
 
 class MOSLUT:
     """
@@ -18,10 +131,19 @@ class MOSLUT:
         ID              : A
         GM,GDS,GMB      : S
         Capacitance     : F
+
+    The table only has to carry ID, GM and GDS on the grid, and the
+    format is described in moslut/database.py. Everything else is
+    loaded when it is there, has() says whether a quantity can be given
+    and require() raises MissingQuantity when it can't.
     """
 
     AXIS_NAMES = ("L", "VSB", "VDS", "VGS")
 
+    # These are the quantities a first-generation table always carried,
+    # in the order that the package has listed them since. None of them
+    # is required any more apart from id, gm and gds, and the order is
+    # kept so that the lists the interface shows don't change.
     BASE_QUANTITIES = {
         "id": "ID",
         "gm": "GM",
@@ -56,19 +178,31 @@ class MOSLUT:
         "qb": "QB",
     }
 
-    DERIVED_QUANTITIES = {
-        "gm_id",
-        "gm_gds",
-        "gds_id",
-        "id_w",
-        "gm_w",
-        "gds_w",
-        "ro",
-        "vstar",
-        "cgg_w",
-        "ft_est",
-        "gmb_gm",
+    # Each derived quantity with the quantities it is computed from. A
+    # derived quantity is offered only when the table carries all of
+    # them, so a table without gmb has no gmb_gm and one without the
+    # intrinsic cgg has no cgg_w or ft_est.
+    DERIVED = {
+        "gm_id": ("gm", "id"),
+        "gm_gds": ("gm", "gds"),
+        "gds_id": ("gds", "id"),
+        "id_w": ("id",),
+        "gm_w": ("gm",),
+        "gds_w": ("gds",),
+        "ro": ("gds",),
+        "vstar": ("id", "gm"),
+        "cgg_w": ("cgg",),
+        "ft_est": ("gm", "cgg"),
+        "gmb_gm": ("gmb", "gm"),
     }
+
+    DERIVED_QUANTITIES = set(DERIVED)
+
+    # The six total capacitances, which are positive and include the
+    # overlap and the junction terms. Each one is either stored in the
+    # table or assembled from the parts in database.TOTALS_FROM_PARTS.
+    TOTALS = ("cgg_tot", "cgd_tot", "cgs_tot", "cgb_tot", "cdb_tot",
+              "csb_tot")
 
     # Recorded only by the extended characterisation deck. A v0
     # database lacks them, so they are loaded when present and the
@@ -141,17 +275,33 @@ class MOSLUT:
                 "Characterisation in the README)."
             )
 
-        with np.load(self.path) as data:
-            self.device_type = str(data["device_type"].item())
-            self.technology = str(data["technology"].item())
-            self.model = str(data["model"].item())
+        # We let the format module judge the structure first, as it
+        # reads only the headers and the small members, so a file that
+        # isn't a table or is malformed is refused before we load any
+        # of its data.
+        description = database.describe(self.path)
 
-            self.corner = (
-                str(data["corner"].item())
-                if "corner" in data.files
-                else "unspecified"
+        if description["defects"]:
+            raise ValueError(
+                f"{self.path.name} cannot be loaded: "
+                + " ".join(description["defects"])
             )
 
+        self.schema = description["schema"]
+
+        self.device_type = description["device_type"]
+        self.technology = description["technology"]
+        self.model = description["model"]
+        self.device = description["device"] or description["model"]
+        self.corner = description["corner"] or "unspecified"
+
+        self.vdd = description["vdd"]
+        self.temperature = description["temperature"]
+
+        self.constants = dict(description["constants"])
+        self.provenance = dict(description["provenance"])
+
+        with np.load(self.path) as data:
             self.L = np.asarray(data["L"], dtype=float)
             self.VSB = np.asarray(data["VSB"], dtype=float)
             self.VDS = np.asarray(data["VDS"], dtype=float)
@@ -163,14 +313,11 @@ class MOSLUT:
             # memory, which is what makes a five-corner set practical;
             # float32 still carries about seven significant digits,
             # far beyond the compact model's own accuracy.
-            for quantity, attribute in self.BASE_QUANTITIES.items():
-                if attribute not in data.files:
-                    raise ValueError(
-                        f"{self.path.name} is missing the required "
-                        f"array '{attribute}' ({quantity})."
-                    )
+            loaded = set()
 
+            for attribute in description["arrays"]:
                 setattr(self, attribute, np.asarray(data[attribute]))
+                loaded.add(attribute)
 
             self.W = float(data["W"])
 
@@ -210,26 +357,30 @@ class MOSLUT:
                 else None
             )
 
-            # Optional quantities, present only in extended databases.
-            self.present_optional = {}
+        # The arrays of the extended characterisation deck that this
+        # table carries. It is kept for the code that still asks for it,
+        # while has() is the general question.
+        self.present_optional = {
+            quantity: attribute
+            for quantity, attribute in self.OPTIONAL_QUANTITIES.items()
+            if attribute in loaded
+        }
 
-            for quantity, attribute in self.OPTIONAL_QUANTITIES.items():
-                if attribute in data.files:
-                    setattr(
-                        self,
-                        attribute,
-                        np.asarray(data[attribute]),
-                    )
+        # Every primitive this database actually carries, which is
+        # what the blocks and the gm/ID solver iterate. The order is
+        # that of the first-generation tables, then the extended deck,
+        # then everything else the format knows.
+        order = list(self.BASE_QUANTITIES) + list(self.OPTIONAL_QUANTITIES)
+        order += [
+            quantity.key
+            for quantity in database.QUANTITIES
+            if quantity.key not in order
+        ]
 
-                    self.present_optional[quantity] = attribute
-
-        # Every primitive this database actually carries. Blocks and
-        # the gm/ID solver iterate this rather than BASE_QUANTITIES, so
-        # an extended database exposes its extra quantities everywhere
-        # a base one exposes its own.
         self.primitives = {
-            **self.BASE_QUANTITIES,
-            **self.present_optional,
+            key: database.BY_KEY[key].array
+            for key in order
+            if database.BY_KEY[key].array in loaded
         }
 
         self.dtype = self.ID.dtype
@@ -249,6 +400,23 @@ class MOSLUT:
     @classmethod
     def load(cls, path):
         return cls(path)
+
+    @property
+    def label(self):
+        """The table's name as messages give it, with its corner."""
+
+        name = self.device or self.model or self.path.stem
+
+        if self.corner and self.corner != "unspecified":
+            return f"{name} ({self.corner})"
+
+        return name
+
+    def __repr__(self):
+        return (
+            f"MOSLUT({self.device_type} {self.label}, "
+            f"{len(self.primitives)} quantities, {self.path.name})"
+        )
 
     # ------------------------------------------------------------------
     # Validation
@@ -321,36 +489,239 @@ class MOSLUT:
 
     @property
     def available_quantities(self):
-        extras = sorted(self.available_totals)
+        derived = [
+            quantity
+            for quantity in sorted(self.DERIVED)
+            if self.has(quantity)
+        ]
 
-        if "cgg_tot" in self.available_totals:
+        # A total that is stored is already among the primitives.
+        extras = sorted(
+            name for name in self.available_totals
+            if name not in self.primitives
+        )
+
+        if self.has("ft"):
             extras.append("ft")
 
-        return tuple(
-            list(self.primitives)
-            + sorted(self.DERIVED_QUANTITIES)
-            + extras
-        )
+        return tuple(list(self.primitives) + derived + extras)
 
     @property
     def available_totals(self):
         """
-        Total-capacitance keys this database can offer.
+        The total capacitances this database can offer, as name ->
+        the parts it is assembled from, or None when it is stored.
 
-        Each needs both its intrinsic term and its overlap or junction
-        partner, so a v0 database offers none of them.
+        A stored total is used as it is. Otherwise a total needs its
+        intrinsic term and its overlap or junction partner, so a v0
+        database offers none of them.
         """
 
-        totals = {
-            name: parts
-            for name, parts in self.TOTAL_CAPACITANCES.items()
-            if all(part in self.primitives for part in parts)
-        }
+        totals = {}
 
-        if all(part in self.primitives for part in self.GATE_TOTAL):
-            totals["cgg_tot"] = self.GATE_TOTAL
+        for name in self.TOTALS:
+            if name in self.primitives:
+                totals[name] = None
+                continue
+
+            parts = database.TOTALS_FROM_PARTS.get(name)
+
+            if parts and all(part in self.primitives for part in parts):
+                totals[name] = parts
 
         return totals
+
+    # ------------------------------------------------------------------
+    # What the table can give
+    # ------------------------------------------------------------------
+
+    def knows(self, quantity):
+        """
+        True when `quantity` is something a table can carry or derive,
+        whether or not this one does.
+        """
+
+        quantity = str(quantity).lower()
+
+        return (
+            quantity in database.BY_KEY
+            or quantity in self.DERIVED
+            or quantity in self.TOTALS
+            or quantity == "ft"
+        )
+
+    def has(self, quantity):
+        """
+        True when this table can give `quantity`, either because it
+        carries the array or because it carries everything the
+        quantity is computed from.
+        """
+
+        quantity = str(quantity).lower()
+
+        if quantity in self.primitives:
+            return True
+
+        if quantity in self.DERIVED:
+            return all(self.has(part) for part in self.DERIVED[quantity])
+
+        if quantity in self.TOTALS:
+            return quantity in self.available_totals
+
+        if quantity == "ft":
+            return self.has("gm") and self.has("cgg_tot")
+
+        return False
+
+    def missing_for(self, quantity):
+        """
+        The arrays this table lacks for `quantity`, which is an empty
+        tuple when it has() it.
+        """
+
+        quantity = str(quantity).lower()
+
+        if self.has(quantity):
+            return ()
+
+        if quantity in self.DERIVED:
+            missing = []
+
+            for part in self.DERIVED[quantity]:
+                for name in self.missing_for(part):
+                    if name not in missing:
+                        missing.append(name)
+
+            return tuple(missing)
+
+        if quantity in self.TOTALS:
+            parts = database.TOTALS_FROM_PARTS.get(quantity)
+
+            if parts:
+                return tuple(
+                    part for part in parts if part not in self.primitives
+                )
+
+            return (quantity,)
+
+        if quantity == "ft":
+            return self.missing_for("gm") + self.missing_for("cgg_tot")
+
+        return (quantity,)
+
+    def require(self, *quantities, purpose=None):
+        """
+        Raise MissingQuantity unless this table can give every one of
+        `quantities`. `purpose` says what they are needed for, such as
+        "the Miller capacitance", and goes into the message.
+
+        A name that no table could carry raises a plain ValueError, as
+        that is a mistake in the request rather than something this
+        table lacks.
+        """
+
+        for quantity in quantities:
+            if not self.knows(quantity):
+                raise ValueError(
+                    f"Unknown quantity '{quantity}'. "
+                    f"Available: {', '.join(self.available_quantities)}"
+                )
+
+            if self.has(quantity):
+                continue
+
+            name = str(quantity).lower()
+            hint = None
+
+            # A total can come in two ways, so we say both.
+            total = "cgg_tot" if name == "ft" else name
+
+            if total in self.TOTALS and total not in self.available_totals:
+                parts = database.TOTALS_FROM_PARTS.get(total)
+
+                hint = (
+                    f"A table can store {total.upper()} itself"
+                    + (
+                        f", or the parts {_spoken_list(parts)} that make "
+                        f"it up."
+                        if parts else "."
+                    )
+                )
+
+            raise MissingQuantity(
+                name,
+                missing=self.missing_for(name),
+                table=self.label,
+                purpose=purpose,
+                hint=hint,
+            )
+
+    def _derive(self, quantity, value):
+        """
+        Compute a derived quantity or an assembled total from `value`,
+        which returns the inputs by name, either as arrays on the grid
+        or as numbers at one point. The caller has already checked that
+        the table has() the quantity.
+        """
+
+        if quantity in self.TOTALS:
+            # The intrinsic off-diagonal terms are negative by
+            # convention, so the physical capacitance is the sum of
+            # the magnitudes.
+            return sum(
+                np.abs(value(part))
+                for part in self.available_totals[quantity]
+            )
+
+        if quantity == "ft":
+            total = value("cgg_tot")
+
+            return np.where(
+                total > 0,
+                value("gm") / (2.0 * np.pi * total),
+                np.nan,
+            )
+
+        if quantity == "gm_id":
+            return value("gm") / np.abs(value("id"))
+
+        if quantity == "gm_gds":
+            return value("gm") / value("gds")
+
+        if quantity == "gds_id":
+            return value("gds") / np.abs(value("id"))
+
+        if quantity == "id_w":
+            return np.abs(value("id")) / self.W_eff
+
+        if quantity == "gm_w":
+            return value("gm") / self.W_eff
+
+        if quantity == "gds_w":
+            return value("gds") / self.W_eff
+
+        if quantity == "ro":
+            return 1.0 / value("gds")
+
+        if quantity == "vstar":
+            return 2.0 * np.abs(value("id")) / value("gm")
+
+        if quantity == "cgg_w":
+            return value("cgg") / self.W_eff
+
+        if quantity == "ft_est":
+            cgg = value("cgg")
+
+            return np.where(
+                cgg > 0,
+                value("gm") / (2.0 * np.pi * cgg),
+                np.nan,
+            )
+
+        if quantity == "gmb_gm":
+            return value("gmb") / value("gm")
+
+        raise ValueError(f"Unknown quantity '{quantity}'.")
 
     def get(self, quantity):
         quantity = quantity.lower()
@@ -364,73 +735,13 @@ class MOSLUT:
         if quantity in self._derived_cache:
             return self._derived_cache[quantity]
 
+        self.require(quantity)
+
         with np.errstate(
             divide="ignore",
             invalid="ignore",
         ):
-            if quantity in self.available_totals:
-                # Off-diagonal intrinsic terms carry a negative sign by
-                # convention; the physical capacitance is the sum of
-                # the magnitudes.
-                values = sum(
-                    np.abs(self.get(part))
-                    for part in self.available_totals[quantity]
-                )
-
-            elif quantity == "ft" and "cgg_tot" in self.available_totals:
-                total = self.get("cgg_tot")
-
-                values = np.where(
-                    total > 0,
-                    self.GM / (2.0 * np.pi * total),
-                    np.nan,
-                )
-
-            elif quantity == "gm_id":
-                values = self.GM / np.abs(self.ID)
-
-            elif quantity == "gm_gds":
-                values = self.GM / self.GDS
-
-            elif quantity == "gds_id":
-                values = self.GDS / np.abs(self.ID)
-
-            elif quantity == "id_w":
-                values = np.abs(self.ID) / self.W_eff
-
-            elif quantity == "gm_w":
-                values = self.GM / self.W_eff
-
-            elif quantity == "gds_w":
-                values = self.GDS / self.W_eff
-
-            elif quantity == "ro":
-                values = 1.0 / self.GDS
-
-            elif quantity == "vstar":
-                values = 2.0 * np.abs(self.ID) / self.GM
-
-            elif quantity == "cgg_w":
-                values = self.CGG / self.W_eff
-
-            elif quantity == "ft_est":
-                values = np.where(
-                    self.CGG > 0,
-                    self.GM / (2.0 * np.pi * self.CGG),
-                    np.nan,
-                )
-
-            elif quantity == "gmb_gm":
-                values = self.GMB / self.GM
-
-            else:
-                available = ", ".join(
-                    self.available_quantities
-                )
-                raise ValueError(
-                    f"Unknown quantity '{quantity}'. "
-                    f"Available: {available}"
-                )
+            values = self._derive(quantity, self.get)
 
         self._derived_cache[quantity] = values
         return values
@@ -478,14 +789,22 @@ class MOSLUT:
         vds = self.VDS[None, None, :, None]
 
         # The model's own saturation voltage is the honest boundary
-        # when the deck recorded it; vgsteff is the square-law proxy
-        # for databases that did not.
+        # when the deck recorded it, and vgsteff is the square-law proxy
+        # for databases that did not. A table with neither (an imported
+        # one, for instance) still has V* = 2 ID/gm, which is the
+        # overdrive in strong inversion and about 2nU_T in weak
+        # inversion, so we use that as the last resort.
         if "vdsat" in self.primitives:
             boundary = self.VDSAT
             criteria["saturation_from"] = "vdsat"
-        else:
+        elif "vov" in self.primitives:
             boundary = self.VOV
             criteria["saturation_from"] = "vov"
+        else:
+            with np.errstate(divide="ignore", invalid="ignore"):
+                boundary = self.get("vstar")
+
+            criteria["saturation_from"] = "vstar"
 
         vds_required = (
             np.maximum(
@@ -630,100 +949,19 @@ class MOSLUT:
             )
 
         # --------------------------------------------------------------
-        # Derived quantities: derive AFTER interpolation
+        # Derived quantities: derive AFTER interpolation, from the
+        # interpolated inputs that this quantity needs and nothing else
         # --------------------------------------------------------------
 
-        ID = self.lookup(
-            "id",
-            L=L,
-            VSB=VSB,
-            VDS=VDS,
-            VGS=VGS,
-        )
+        self.require(quantity)
 
-        GM = self.lookup(
-            "gm",
-            L=L,
-            VSB=VSB,
-            VDS=VDS,
-            VGS=VGS,
-        )
-
-        GDS = self.lookup(
-            "gds",
-            L=L,
-            VSB=VSB,
-            VDS=VDS,
-            VGS=VGS,
-        )
-
-        GMB = self.lookup(
-            "gmb",
-            L=L,
-            VSB=VSB,
-            VDS=VDS,
-            VGS=VGS,
-        )
-
-        CGG = self.lookup(
-            "cgg",
-            L=L,
-            VSB=VSB,
-            VDS=VDS,
-            VGS=VGS,
-        )
-
-        if quantity in self.available_totals:
-            return sum(
-                abs(self.lookup(part, L=L, VSB=VSB, VDS=VDS, VGS=VGS))
-                for part in self.available_totals[quantity]
+        def value(name):
+            return np.float64(
+                self.lookup(name, L=L, VSB=VSB, VDS=VDS, VGS=VGS)
             )
 
-        if quantity == "ft" and "cgg_tot" in self.available_totals:
-            total = self.lookup("cgg_tot", L=L, VSB=VSB, VDS=VDS, VGS=VGS)
-
-            return GM / (2.0 * np.pi * total) if total > 0 else np.nan
-
-        if quantity == "id_w":
-            return abs(ID) / self.W_eff
-
-        elif quantity == "gm_id":
-            return GM / abs(ID)
-
-        elif quantity == "gm_gds":
-            return GM / GDS
-
-        elif quantity == "gds_id":
-            return GDS / abs(ID)
-
-        elif quantity == "ro":
-            return 1.0 / GDS
-
-        elif quantity == "vstar":
-            return 2.0 * abs(ID) / GM
-
-        elif quantity == "gm_w":
-            return GM / self.W_eff
-
-        elif quantity == "gds_w":
-            return GDS / self.W_eff
-
-        elif quantity == "cgg_w":
-            return CGG / self.W_eff
-
-        elif quantity == "ft_est":
-            if CGG <= 0:
-                return np.nan
-
-            return GM / (2.0 * np.pi * CGG)
-
-        elif quantity == "gmb_gm":
-            return GMB / GM
-
-        raise ValueError(
-            f"Unknown quantity '{quantity}'. "
-            f"Available: {', '.join(self.available_quantities)}"
-        )
+        with np.errstate(divide="ignore", invalid="ignore"):
+            return float(self._derive(quantity, value))
 
     def _axis_weights(self, axis, value, name):
         """
@@ -1197,77 +1435,60 @@ class MOSLUT:
 
         VGS = accumulated["VGS"]
 
-        ID = accumulated["id"]
-        GM = accumulated["gm"]
-        GDS = accumulated["gds"]
-        GMB = accumulated["gmb"]
+        result = OperatingPoint(
+            {
+                "L": float(L),
+                "VSB": float(VSB),
+                "VDS": float(VDS),
+                "VGS": float(VGS),
+            },
+            table=self,
+        )
 
-        CGG = accumulated["cgg"]
+        def value(name):
+            return np.float64(accumulated[name])
 
-        actual_gm_id = GM / ID
+        # The design ratios come first and then the capacitance and
+        # speed quantities, in the order the package has always given
+        # them, and each one only when the table carries its inputs.
+        with np.errstate(divide="ignore", invalid="ignore"):
+            for quantity in (
+                "gm_id", "id_w", "gm_gds", "gds_id", "ro", "vstar",
+                "gm_w", "gds_w", "gmb_gm",
+            ):
+                if self.has(quantity):
+                    result[quantity] = float(self._derive(quantity, value))
 
-        result = {
-            "L": float(L),
-            "VSB": float(VSB),
-            "VDS": float(VDS),
-            "VGS": float(VGS),
+            if "cgg" in self.primitives:
+                result["cgg"] = float(accumulated["cgg"])
 
-            # Core design quantities
-            "gm_id": float(actual_gm_id),
+            for quantity in ("cgg_w", "ft_est"):
+                if self.has(quantity):
+                    result[quantity] = float(self._derive(quantity, value))
 
-            "id_w": float(ID / self.W_eff),
+            # Also expose every primitive quantity directly.
+            #
+            # This gives:
+            #   op["cgd"], op["cgs"], op["vth"], op["vov"], ...
+            #   op["qg"], op["qd"], ...
+            for quantity in self.primitives:
+                result[quantity] = float(
+                    accumulated[quantity]
+                )
 
-            "gm_gds": float(GM / GDS),
+            # And the physical terminal capacitances, either stored or
+            # assembled from the overlap and junction halves.
+            # Everything that advertises itself in available_quantities
+            # must be present here, or a plot that reads op[quantity]
+            # falls over.
+            for name, parts in self.available_totals.items():
+                if parts is not None:
+                    result[name] = float(self._derive(name, value))
 
-            "gds_id": float(GDS / ID),
-
-            "ro": float(1.0 / GDS),
-
-            "vstar": float(2.0 * ID / GM),
-
-            "gm_w": float(GM / self.W_eff),
-
-            "gds_w": float(GDS / self.W_eff),
-
-            "gmb_gm": float(GMB / GM),
-
-            # Capacitance / speed quantities
-            "cgg": float(CGG),
-
-            "cgg_w": float(CGG / self.W_eff),
-
-            "ft_est": float(GM / (2.0 * np.pi * CGG))
-            if CGG > 0
-            else np.nan,
-        }
-
-        # Also expose every primitive quantity directly.
-        #
-        # This gives:
-        #   op["cgd"], op["cgs"], op["vth"], op["vov"], ...
-        #   op["qg"], op["qd"], ...
-        for quantity in self.primitives:
-            result[quantity] = float(
-                accumulated[quantity]
-            )
-
-        # And the physical terminal capacitances, when the database
-        # carries the overlap and junction halves. Everything that
-        # advertises itself in available_quantities must be present
-        # here, or a plot that reads op[quantity] falls over.
-        for name, parts in self.available_totals.items():
-            result[name] = float(
-                sum(abs(accumulated[part]) for part in parts)
-            )
-
-        if "cgg_tot" in self.available_totals:
-            cgg_total = result["cgg_tot"]
-
-            result["ft"] = (
-                float(GM / (2.0 * np.pi * cgg_total))
-                if cgg_total > 0
-                else np.nan
-            )
+            if self.has("ft"):
+                result["ft"] = float(
+                    self._derive("ft", lambda name: np.float64(result[name]))
+                )
 
         return result
 
@@ -1335,15 +1556,18 @@ class MOSLUT:
         gds = gm / op["gm_gds"]
         ro = 1.0 / gds
 
-        return {
-            **op,
-            "ID": ID_abs,
-            "W": W,
-            "W_eff": W_eff,
-            "W_char": float(self.W),
-            "W_char_eff": float(self.W_eff),
-            "nf": float(self.nf),
-            "gm": gm,
-            "gds": gds,
-            "ro": ro,
-        }
+        return OperatingPoint(
+            {
+                **op,
+                "ID": ID_abs,
+                "W": W,
+                "W_eff": W_eff,
+                "W_char": float(self.W),
+                "W_char_eff": float(self.W_eff),
+                "nf": float(self.nf),
+                "gm": gm,
+                "gds": gds,
+                "ro": ro,
+            },
+            table=self,
+        )

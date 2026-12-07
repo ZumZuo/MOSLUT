@@ -460,6 +460,182 @@ def kit(synthetic_nfet_path, synthetic_pfet_path):
 
 
 # ----------------------------------------------------------------------
+# Reduced tables, written in the schema-2 format
+# ----------------------------------------------------------------------
+
+# A table has to carry only ID, GM and GDS, and a table imported from
+# another tool often has positive total capacitances in place of the
+# intrinsic matrix. These two kinds are what the tests use to check
+# that each feature either works without the arrays it doesn't need or
+# says which one it is missing.
+
+MINIMAL_ARRAYS = ("ID", "GM", "GDS")
+
+# This is what a table imported from Spectre or from the Jespers and
+# Murmann tables looks like, which is the body effect, the threshold
+# and the positive totals, with no intrinsic matrix, charges, overlaps
+# or saturation voltages.
+TOTALS_ARRAYS = (
+    "ID", "GM", "GDS", "GMB", "VTH",
+    "CGG_TOT", "CGD_TOT", "CGS_TOT", "CGB_TOT", "CDB_TOT", "CSB_TOT",
+)
+
+
+def reduced_arrays(*, L, VSB, VDS, VGS, W=W_CHAR):
+    """
+    The extended fixture's arrays plus the six totals assembled from
+    its parts, so that a totals-only table gives the same numbers as
+    the full one.
+    """
+
+    arrays = build_arrays(L=L, VSB=VSB, VDS=VDS, VGS=VGS, W=W, extended=True)
+
+    arrays["CGG_TOT"] = arrays["CGG"] + arrays["CGSO"] + arrays["CGDO"]
+    arrays["CGD_TOT"] = np.abs(arrays["CGD"]) + arrays["CGDO"]
+    arrays["CGS_TOT"] = np.abs(arrays["CGS"]) + arrays["CGSO"]
+    arrays["CGB_TOT"] = np.abs(arrays["CGB"])
+    arrays["CDB_TOT"] = np.abs(arrays["CDB"]) + arrays["CAPBD"]
+    arrays["CSB_TOT"] = np.abs(arrays["CSB"]) + arrays["CAPBS"]
+
+    return arrays
+
+
+def write_reduced_lut(
+    path,
+    *,
+    keep,
+    device_type="nfet",
+    W=W_CHAR,
+    n_l=4,
+    n_vsb=3,
+    n_vds=5,
+    n_vgs=41,
+    corner="typical",
+    meta=None,
+):
+    """
+    Write a schema-2 table through database.write() that carries only
+    the arrays named in `keep`, on the same grid as write_lut(), and
+    return its path.
+    """
+
+    from moslut import database
+
+    L = 0.3e-6 * 1.8 ** np.arange(n_l)
+    VSB = np.linspace(0.0, 1.0, n_vsb)
+    VDS = np.linspace(0.2, 3.0, n_vds)
+    VGS = np.linspace(0.0, 3.3, n_vgs)
+
+    arrays = reduced_arrays(L=L, VSB=VSB, VDS=VDS, VGS=VGS, W=W)
+
+    wint = WINT_PFET if device_type == "pfet" else WINT_NFET
+
+    return database.write(
+        path,
+        axes={"L": L, "VSB": VSB, "VDS": VDS, "VGS": VGS},
+        arrays={name: arrays[name] for name in keep},
+        meta={
+            "device_type": device_type,
+            "technology": "synthetic",
+            "model": f"synthetic_{device_type}",
+            "corner": corner,
+            "W": W,
+            "W_eff": W - 2.0 * wint,
+            "nf": 1.0,
+            "vdd": 3.3,
+            **(meta or {}),
+        },
+        dtype="float64",
+    )
+
+
+@pytest.fixture(scope="session")
+def minimal_nfet_path(tmp_path_factory):
+    """A schema-2 NFET table with only ID, GM and GDS."""
+
+    directory = tmp_path_factory.mktemp("minimal")
+
+    return write_reduced_lut(
+        directory / "minimal_nfet.npz",
+        keep=MINIMAL_ARRAYS,
+    )
+
+
+@pytest.fixture(scope="session")
+def minimal_pfet_path(tmp_path_factory):
+    directory = tmp_path_factory.mktemp("minimal")
+
+    return write_reduced_lut(
+        directory / "minimal_pfet.npz",
+        keep=MINIMAL_ARRAYS,
+        device_type="pfet",
+    )
+
+
+@pytest.fixture
+def minimal_lut(minimal_nfet_path):
+    from moslut.lut import MOSLUT
+
+    return MOSLUT.load(minimal_nfet_path)
+
+
+@pytest.fixture
+def minimal_kit(minimal_nfet_path, minimal_pfet_path):
+    from moslut.design import DesignKit
+    from moslut.lut import MOSLUT
+
+    return DesignKit(
+        nmos=MOSLUT.load(minimal_nfet_path),
+        pmos=MOSLUT.load(minimal_pfet_path),
+        VDD=3.3,
+        name="synthetic minimal",
+    )
+
+
+@pytest.fixture(scope="session")
+def totals_nfet_path(tmp_path_factory):
+    """A schema-2 NFET table with gmb, vth and the six totals."""
+
+    directory = tmp_path_factory.mktemp("totals")
+
+    return write_reduced_lut(
+        directory / "totals_nfet.npz",
+        keep=TOTALS_ARRAYS,
+    )
+
+
+@pytest.fixture(scope="session")
+def totals_pfet_path(tmp_path_factory):
+    directory = tmp_path_factory.mktemp("totals")
+
+    return write_reduced_lut(
+        directory / "totals_pfet.npz",
+        keep=TOTALS_ARRAYS,
+        device_type="pfet",
+    )
+
+
+@pytest.fixture
+def totals_lut(totals_nfet_path):
+    from moslut.lut import MOSLUT
+
+    return MOSLUT.load(totals_nfet_path)
+
+
+@pytest.fixture
+def totals_kit(totals_nfet_path, totals_pfet_path):
+    from moslut.design import DesignKit
+    from moslut.lut import MOSLUT
+
+    return DesignKit(
+        nmos=MOSLUT.load(totals_nfet_path),
+        pmos=MOSLUT.load(totals_pfet_path),
+        VDD=3.3,
+        name="synthetic totals",
+    )
+
+
+# ----------------------------------------------------------------------
 # Real-LUT access, for tests marked slow
 # ----------------------------------------------------------------------
 
