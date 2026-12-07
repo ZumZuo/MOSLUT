@@ -1013,9 +1013,9 @@ def _probe(args):
 
     if problems:
         print(
-            f"The profile needs changing for "
-            f"{', '.join(result.device for result in problems)}. "
-            f"See docs/ngspice.md, section 7."
+            f"The probe found a problem with "
+            f"{', '.join(result.device for result in problems)}, and "
+            f"docs/ngspice.md, section 7, says what to do about each."
         )
 
         return 1

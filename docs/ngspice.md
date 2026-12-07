@@ -142,17 +142,19 @@ moslut characterise PROFILE [--device NAME ...] [--corner NAME ...]
 where `PROFILE` is the name of a shipped profile or the path of a TOML
 file. Without `--device` or `--corner`, every device of the profile is
 characterised at every one of its corners, and each pair gives one
-table, which is written to the folder given by `--out` under the name
+table, which is written to the folder given by `--out` (the current
+folder by default) under the name
 `<profile>_<device>_<corner>.npz`, for example
 `sky130_nfet_01v8_tt.npz`. Each table records the profile it came
 from (its name and the SHA-256 of the file), the device, the model, the
 corner, the width, the supply and the temperature, along with the
 version of ngspice and the source of the data, and `moslut check` is
 run on each table as it is written, so a table that comes out wrong is
-reported straight away. `--keep-raw` keeps the RAW file that ngspice
-wrote, which is otherwise deleted once the table is built, and
-`--jobs N` runs N simulations at the same time, which is worth doing on
-a machine with several cores as each ngspice run uses a single thread.
+reported straight away. `--keep-raw` keeps the RAW files that ngspice
+wrote next to the tables, which are otherwise deleted once the table is
+built, and `--jobs N` shares each sweep between N ngspice processes,
+which is worth doing on a machine with several cores as each ngspice
+process runs on a single thread.
 
 The time it takes depends mostly on the size of the grid and on how
 long the PDK takes to load:
@@ -161,7 +163,8 @@ long the PDK takes to load:
   library loads in a fraction of a second and almost all of the time is
   spent in the sweep.
 - The SKY130 library takes about 34 s to load in each ngspice process,
-  however this is paid once per table. We timed 20 of the 280 sweeps
+  which is paid once for each process rather than for each sweep, so
+  with `--jobs` it is paid by every process. We timed 20 of the 280 sweeps
   of a SKY130 table (one length and body bias each, over the whole
   VGS and VDS grid), which took 2.6 s together, so a whole SKY130
   table should take about 70 s to 80 s, and its RAW file is about
@@ -191,8 +194,7 @@ Before we characterise with a profile, and in particular with a new
 one, it is helpful to check it against the PDK, which takes a fraction
 of a second per device for GF180 and about 40 s per device for SKY130,
 against minutes or hours for a full characterisation that may turn out
-to be wrong.
-This is what
+to be wrong. This is what
 
 ```
 moslut pdk probe PROFILE [--device NAME] [--corner NAME] [--pdk-root DIR]
@@ -350,11 +352,11 @@ gf180mcu nfet_03v3 (ngspice, corner typical), 0.04 s
   problem  the device is at m.xm1.m0 (model nfet_03v3), not at m.xm1.m1, so the profile's [ngspice] device should be "m.xm1.m0"
   ok       the scale is 1, as the library sets no scale
            with the device read at m.xm1.m0:
-  ok       L = 0.28 um and 10 um at W = 2.8 um come out as asked, so the grid is inside the model bins
+  ok       L = 0.28 um and 9.862 um at W = 2.8 um come out as asked, so the grid is inside the model bins
   ok       all 38 operating-point names the table uses exist
   ok       at VGS = 1.98 V, VDS = 1.65 V and L = 0.28 um, id = 0.0006057 A and gm = 0.0005636 S
 
-The profile needs changing for nfet_03v3. See docs/ngspice.md, section 7.
+The probe found a problem with nfet_03v3, and docs/ngspice.md, section 7, says what to do about each.
 ```
 
 so the fix is to set `device = "m.xm1.m0"` in `[ngspice]`. When the
@@ -370,7 +372,7 @@ to do about each, are:
   GF180 profile set to `scale = 1e-6`, for example, the probe gives
 
   ```
-  gf180mcu nfet_03v3 (ngspice, corner typical), 0.03 s
+  gf180mcu nfet_03v3 (ngspice, corner typical), 0.04 s
     ok       sm141064.ngspice has the sections typical, ff, ss, fs, sf for the corners typical, ff, ss, fs, sf
     problem  the library doesn't load (ngspice exit status 1)
              Error on line 1576 or its substitute:
@@ -378,8 +380,8 @@ to do about each, are:
              Simulation interrupted due to error!
              Error: incomplete or empty netlist
              no model bin takes L = 0.28 um and W = 2.8 um, so either these are outside the bins or the scale is wrong (it is 1e-6 when the library sets .option scale=1.0u, else 1)
-  
-  The profile needs changing for nfet_03v3. See docs/ngspice.md, section 7.
+
+  The probe found a problem with nfet_03v3, and docs/ngspice.md, section 7, says what to do about each.
   ```
 
   A file that cannot be found means that `PDK_ROOT` or the library
