@@ -396,8 +396,8 @@ axes. For a PFET, V<sub>GS</sub>, V<sub>DS</sub> and V<sub>SB</sub> mean
 V<sub>SG</sub>, V<sub>SD</sub> and V<sub>BS</sub>, and I<sub>D</sub>,
 g<sub>m</sub>, g<sub>ds</sub>, g<sub>mb</sub>, V<sub>TH</sub> and
 V<sub>dsat</sub> are positive exactly as they are for an NFET, which is
-what allows one code path to size either device. Polarity comes back in
-at exactly one point, `DesignKit.rail()`:
+what allows one code path to size either device. The polarity is only
+brought back in at exactly one point, which is `DesignKit.rail()`:
 
 ```python
 rail("n") -> (VSS, +1.0)
@@ -419,7 +419,7 @@ diagonal entries are positive and the other entries of the gate row
 negative over most of the bias range, and every row sums to zero, as
 charge is conserved, so the stored arrays are not rectified. The overlap
 and junction capacitances, and the total capacitances of §6.1, are
-stored as positive values. Circuit formulas need magnitudes, and
+stored as positive values. The circuit formulas need magnitudes, so
 `design.cap()` does that conversion.
 
 ---
