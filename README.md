@@ -134,23 +134,22 @@ and corner, which everything else in moslut reads in the same way.
    (`nfet_03v3` and `pfet_03v3` at typical, ff, ss, fs and sf), and
    writes them into the current folder, or the one given with `--out`,
    as `gf180mcu_nfet_03v3_typical.npz` and so on. Each table is about
-   550 MB, and with `--jobs 3`, which shares each sweep between three
-   ngspice processes, a table took about 50 s on a six-core machine,
-   so `moslut characterise gf180mcu --corner typical --jobs 3`, which
+   550 MB, so the ten tables need about 5.5 GB of disk. With
+   `--jobs 3`, which shares each sweep between three ngspice processes,
+   one table took about 50 s on a six-core machine, and
+   `moslut characterise gf180mcu --corner typical --jobs 3`, which
    builds the typical corner only, took 1 min 37 s for both devices.
-   The `sky130`
-   profile ships as well, and `moslut pdk list` gives the profiles.
-   [docs/ngspice.md](docs/ngspice.md) has the details, including how
-   to write a profile for another open PDK.
+   The `sky130` profile ships as well, and `moslut pdk list` gives the
+   profiles. [docs/ngspice.md](docs/ngspice.md) has the details,
+   including how to write a profile for another open PDK.
 
 2. A PDK we can only simulate with Spectre, with Cadence on a server.
-   We should say plainly that this path has not been run against a
-   live Spectre yet, as we don't have one, so it was written from the
-   Spectre manuals and tested on files that we make ourselves in
-   Spectre's format, and the first table built this way is worth a
-   careful look. moslut writes a deck that needs nothing on the server
-   but Spectre and the PDK, we run it there and copy the results back,
-   and moslut reads them into a table:
+   This path has not been run against a live Spectre yet, as we don't
+   have one, so it was written from the Spectre manuals and tested on
+   files that we make ourselves in Spectre's format, and the first
+   table built this way is worth a careful look. moslut writes a deck
+   that needs nothing on the server but Spectre and the PDK, we run it
+   there and copy the results back, and moslut reads them into a table:
 
    ```bash
    moslut pdk template --simulator spectre > mypdk.toml    # then fill in the parts in <angle brackets>
@@ -244,8 +243,9 @@ The tables that the `gf180mcu` profile builds cover both 3.3 V devices
 over channel length, body bias, drain voltage and gate voltage, with 34
 quantities on a (74, 7, 33, 331) grid, which is 74 lengths from 0.28 µm
 to 9.86 µm, seven body biases up to 1.2 V, and V<sub>DS</sub> and
-V<sub>GS</sub> up to 3.3 V in steps of 0.1 V and 10 mV. They include the intrinsic charge-based capacitance
-matrix, the overlap and junction capacitances, the model's own
+V<sub>GS</sub> up to 3.3 V in steps of 0.1 V and 10 mV. They include
+the intrinsic charge-based capacitance matrix, the overlap and junction
+capacitances, the model's own
 saturation voltage, and the effective device geometry. Circuit blocks
 built on the tables report their assumptions alongside their results.
 

@@ -644,8 +644,8 @@ where the 36 quantities are its 34 grid arrays together with `l_eff` and
 `cgbo`, and it records no supply, temperature or corner, as it was built
 before this format. A table built by `moslut characterise` records these
 as well, along with the profile it came from, the version of ngspice and
-the Pelgrom constants of the profile. A file that is not a table, or one that lacks a
-required member, is reported on its own line, such as
+the Pelgrom constants of the profile. A file that is not a table, or one
+that lacks a required member, is reported on its own line, such as
 "moslut info: no_gds.npz is not a moslut table: it has no 'GDS'.", and
 the exit status is then 1. A table that can be described but has a
 defect, such as a newer schema or an array of the wrong shape, is

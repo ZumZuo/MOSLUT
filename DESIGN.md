@@ -133,9 +133,10 @@ with `alterparam L_val = $&L`, which ngspice prints to six significant
 figures, so their tables were simulated at lengths up to 3.5 × 10⁻⁶
 (relative) away from their own L axis, while the L axis of a table
 from the profile is exactly what was simulated. With the lengths
-rounded as before, the deck gives the old GF180MCU tables to the last
-bit, and as it is, the drain current differs from them by at most
-1.5 × 10⁻⁵ (relative).
+rounded as before, the deck gives every array of the old GF180MCU
+tables to the last bit (all but the L axis, which they recorded
+unrounded), and as it is, the drain current differs from them by at
+most 1.5 × 10⁻⁵ (relative).
 
 Each plot is titled with its length and body bias, as
 `moslut l=<length> vsb=<body bias>`, and the converter places every
@@ -174,8 +175,9 @@ seven body biases that is 518 plots.
 
 Each plot records 43 vectors, which are the swept gate voltage, the
 gate, drain and bulk voltages, the 38 quantities of the device that the
-deck saves, and the length check of §1.2, which ngspice writes as an
-empty column that the converter leaves out. Beyond the standard
+deck saves, and the length check of §1.2, which ngspice writes as a
+column flagged with `dims=` (the length at its first point and zeros
+after it) that the converter leaves out. Beyond the standard
 small-signal set:
 
 | vector | purpose |
@@ -558,10 +560,10 @@ intrinsic C<sub>gg</sub> alone is it `ft_est`, with a warning that it
 leaves out the overlaps and so comes out high, and it is left out with
 a warning when the table can give neither. Before this was settled,
 `ft_in` was `ft_est` whenever the table carried the intrinsic
-C<sub>gg</sub>, and on the GF180MCU tables the change takes the 5T
-OTA's NFET pair of the README's example from 757.3 MHz to 653.6 MHz.
-`design.cap(dev, "cgg")` is the total
-gate capacitance in the same way, and `moslut.compare` takes the total
+C<sub>gg</sub>, and on the GF180MCU tables the change takes the
+`ft_in` of the NFET pair of the README's 5T OTA from 757.3 MHz to
+653.6 MHz. `design.cap(dev, "cgg")` is the total gate capacitance in
+the same way, and `moslut.compare` takes the total
 gate capacitance per width (`cgg_tot_w`) and `ft` as its defaults,
 with `cgg_w` and `ft_est` in their place, and a warning, only on a
 table that carries no overlaps, so at g<sub>m</sub>/I<sub>D</sub> =
@@ -952,9 +954,9 @@ polarity.
 
 ### 12.6 Node capacitance
 
-The capacitance at a node is the sum of what every device connected to
-it puts there, each read through `design.cap()` (§6.1). At the output
-of the common-source stage this is the load capacitance C<sub>L</sub>,
+The capacitance at the output of the common-source stage is the sum of
+what every device connected to it puts there, each read through
+`design.cap()` (§6.1), which is the load capacitance C<sub>L</sub>,
 the driver's C<sub>db</sub> and C<sub>gd</sub>, and the load device's
 own capacitance, which for a current-source load is its C<sub>db</sub>
 and C<sub>gd</sub>, as its gate is at AC ground and its drain is on the
@@ -969,6 +971,14 @@ current-source load C<sub>out</sub> moves only from 1396 fF to
 1427 fF. At the input,
 C<sub>in</sub> = C<sub>gs</sub> + C<sub>gb</sub> + C<sub>gd</sub>(1 + |A<sub>v</sub>|),
 so the gate-drain term carries the Miller effect (§6.2).
+
+The outputs of the 5T and telescopic OTAs are summed in the same way,
+while some smaller terms are still left out at other nodes, which are
+the C<sub>gs</sub> of the source follower's device (between its output
+and its gate), the C<sub>gd</sub> of the input device at the middle
+node of the cascode, and the gate-bulk and gate-drain terms at the
+mirror node of the 5T OTA, so the poles of these nodes come out
+somewhat high.
 
 ---
 
@@ -1093,10 +1103,12 @@ Each block records the assumptions that applied in `result["assumptions"]`.
 
 **Approximations in the analysis**
 
-1. Single dominant pole for f<sub>3dB</sub> and GBW, with every device
-   on the output node contributing its capacitance, the load device
-   included (§12.6). The 5T OTA's phase margin includes the mirror pole
-   only.
+1. Single dominant pole for f<sub>3dB</sub> and GBW. At the output of
+   the common-source stage every device on the node contributes its
+   capacitance, the load device included, while the source follower,
+   the cascode and the mirror node of the 5T OTA still leave some
+   smaller terms out (§12.6). The 5T OTA's phase margin includes the
+   mirror pole only.
 2. V* = 2/(g<sub>m</sub>/I<sub>D</sub>) as the headroom metric; optimistic in
    strong inversion, pessimistic in weak. V<sub>dsat</sub> is reported
    alongside.
