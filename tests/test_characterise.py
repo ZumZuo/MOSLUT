@@ -1,10 +1,13 @@
 """
-The RAW-to-database builder, and the decks it is paired with.
+The RAW-to-database builder and the ngspice runner around it.
 
-The builder cannot read the length ladder out of a RAW file -- ngspice
-records the node voltages of every point but not the parameter the
-deck's loop stepped -- so the deck and the builder each carry a copy of
-the grid. These tests are what keeps the two copies the same.
+ngspice records the node voltages of every point but not the parameter
+that the deck's loop stepped, so the builder can't read the length out
+of a plot's data. A deck written by moslut puts the length and the body
+bias in the title of each plot, which is how the builder places it, and
+for a RAW file from an older deck without such titles the builder takes
+the grid from its options. The tests here cover both, and the way the
+runner turns what ngspice does silently into errors.
 """
 
 import inspect
@@ -28,13 +31,6 @@ from moslut.characterise import (
     make_geometric_axis,
 )
 
-
-DECK_DIR = Path(__file__).resolve().parents[1] / "decks"
-
-DECKS = {
-    "nfet": DECK_DIR / "gf180mcu_nfet_03v3.spice",
-    "pfet": DECK_DIR / "gf180mcu_pfet_03v3.spice",
-}
 
 W_DRAWN = 2.8e-6
 W_EFFECTIVE = 2.82e-6
@@ -90,6 +86,9 @@ def write_sweep(
     body_offset=0.0,
     title="fabricated sweep",
     command=None,
+    titled=False,
+    plot_order=None,
+    flagged=(),
 ):
     """
     Write a binary RAW file shaped like a characterisation sweep: body
@@ -110,67 +109,79 @@ def write_sweep(
 
     names = _vector_names()
 
+    if plot_order is None:
+        plot_order = [
+            (vsb_idx, l_idx)
+            for vsb_idx in range(len(vsb_values))
+            for l_idx in range(len(lengths))
+        ]
+
     with open(path, "wb") as handle:
-        for vsb_idx, vsb in enumerate(vsb_values):
-            for l_idx, length in enumerate(lengths):
-                if gate_inner:
-                    gate = np.tile(VGS, n_vds)
-                    drain = np.repeat(VDS, n_vgs)
-                else:
-                    gate = np.repeat(VGS, n_vds)
-                    drain = np.tile(VDS, n_vgs)
+        for vsb_idx, l_idx in plot_order:
+            vsb = vsb_values[vsb_idx]
+            length = lengths[l_idx]
 
-                n_points = n_vds * n_vgs
+            if gate_inner:
+                gate = np.tile(VGS, n_vds)
+                drain = np.repeat(VDS, n_vgs)
+            else:
+                gate = np.repeat(VGS, n_vds)
+                drain = np.tile(VDS, n_vgs)
 
-                columns = {
-                    "v(g)": sign * gate,
-                    "v(d)": sign * drain,
-                    "v(b)": np.full(n_points, -sign * vsb + body_offset),
-                }
+            n_points = n_vds * n_vgs
 
-                for order, (name, vector) in enumerate(names.items()):
-                    columns[vector] = _marker(
-                        order, l_idx, vsb_idx, n_vds, n_vgs
-                    ).ravel()
+            columns = {
+                "v(g)": sign * gate,
+                "v(d)": sign * drain,
+                "v(b)": np.full(n_points, -sign * vsb + body_offset),
+            }
 
-                geometry = {
-                    GEOMETRY_VECTORS["W_EFF"]: W_EFFECTIVE,
-                    GEOMETRY_VECTORS["NF"]: 1.0,
-                    LENGTH_VECTORS["L_EFF"]: length - 10e-9,
-                    LENGTH_VECTORS["CGBO"]: 1e-18 * (l_idx + 1),
-                }
+            for order, (name, vector) in enumerate(names.items()):
+                columns[vector] = _marker(
+                    order, l_idx, vsb_idx, n_vds, n_vgs
+                ).ravel()
 
-                for vector, value in geometry.items():
-                    columns[vector] = np.full(n_points, value)
+            geometry = {
+                GEOMETRY_VECTORS["W_EFF"]: W_EFFECTIVE,
+                GEOMETRY_VECTORS["NF"]: 1.0,
+                LENGTH_VECTORS["L_EFF"]: length - 10e-9,
+                LENGTH_VECTORS["CGBO"]: 1e-18 * (l_idx + 1),
+            }
 
-                header = [
-                    f"Title: {title}",
-                    "Date: Thu Jan  1 00:00:00 1970",
-                ]
+            for vector, value in geometry.items():
+                columns[vector] = np.full(n_points, value)
 
-                if command is not None:
-                    header.append(f"Command: {command}")
+            header = [
+                f"Title: moslut l={float(length)!r} vsb={vsb:.12g}"
+                if titled
+                else f"Title: {title}",
+                "Date: Thu Jan  1 00:00:00 1970",
+            ]
 
-                header += [
-                    "Plotname: DC transfer characteristic",
-                    "Flags: real",
-                    f"No. Variables: {len(columns)}",
-                    f"No. Points: {n_points}",
-                    "Variables:",
-                ]
+            if command is not None:
+                header.append(f"Command: {command}")
 
-                for index, vector in enumerate(columns):
-                    header.append(f"\t{index}\t{vector}\tvoltage")
+            header += [
+                "Plotname: DC transfer characteristic",
+                "Flags: real",
+                f"No. Variables: {len(columns)}",
+                f"No. Points: {n_points}",
+                "Variables:",
+            ]
 
-                header.append("Binary:")
+            for index, vector in enumerate(columns):
+                flag = " dims=0" if vector in flagged else ""
+                header.append(f"\t{index}\t{vector}\tvoltage{flag}")
 
-                handle.write(
-                    ("\n".join(header) + "\n").encode("latin-1")
-                )
+            header.append("Binary:")
 
-                table = np.column_stack(list(columns.values()))
+            handle.write(
+                ("\n".join(header) + "\n").encode("latin-1")
+            )
 
-                handle.write(table.astype("<f8").tobytes(order="C"))
+            table = np.column_stack(list(columns.values()))
+
+            handle.write(table.astype("<f8").tobytes(order="C"))
 
     return path
 
@@ -194,55 +205,26 @@ SMALL_VSB = (0.0, 0.3)
 
 
 # ----------------------------------------------------------------------
-# The decks and the builder describe the same grid
+# The builder's options describe the gf180mcu profile's grid
 # ----------------------------------------------------------------------
 
-_SPICE_SCALE = {"n": 1e-9, "u": 1e-6, "m": 1e-3, "": 1.0}
+def _profile_grid(device):
+    """The grid of the gf180mcu profile, which the old decks swept."""
 
+    from moslut import pdk
 
-def _spice_number(text):
-    match = re.fullmatch(r"([0-9.]+)([num]?)", text.strip())
-
-    assert match, f"not a number this test understands: {text!r}"
-
-    return float(match.group(1)) * _SPICE_SCALE[match.group(2)]
-
-
-def _deck_setting(deck, pattern):
-    found = re.findall(pattern, deck, flags=re.MULTILINE)
-
-    assert len(found) == 1, f"{pattern!r} matched {len(found)} times"
-
-    return _spice_number(found[0])
-
-
-def _deck_grid(device):
-    deck = DECKS[device].read_text()
-
-    body = "vsb" if device == "nfet" else "vbs"
-
-    lengths = make_geometric_axis(
-        _deck_setting(deck, r"^\s*let L = (\S+)$"),
-        _deck_setting(deck, r"^\s*let L_stop = (\S+)$"),
-        _deck_setting(deck, r"^\s*let L_mul = (\S+)$"),
-    )
-
-    start = _deck_setting(deck, rf"^\s*let {body}_val = (\S+)$")
-    step = _deck_setting(deck, rf"^\s*let {body}_step = (\S+)$")
-    stop = _deck_setting(deck, rf"^\s*let {body}_stop = (\S+)$")
-
-    count = int(round((stop - start) / step)) + 1
+    spec = pdk.load("gf180mcu").device(f"{device}_03v3")
 
     return {
-        "width": _deck_setting(deck, r"^\.param W_val=(\S+)$"),
-        "lengths": lengths,
-        "vsb": start + step * np.arange(count),
+        "width": spec.W,
+        "lengths": np.asarray(spec.L),
+        "vsb": np.asarray(spec.VSB),
     }
 
 
 @pytest.mark.parametrize("device", ["nfet", "pfet"])
-def test_builder_defaults_are_the_grid_the_deck_sweeps(device):
-    grid = _deck_grid(device)
+def test_builder_defaults_are_the_grid_of_the_profile(device):
+    grid = _profile_grid(device)
 
     defaults = {
         name: parameter.default
@@ -270,11 +252,8 @@ def test_builder_defaults_are_the_grid_the_deck_sweeps(device):
     assert len(grid["vsb"]) == 7
 
 
-@pytest.mark.parametrize("device", ["nfet", "pfet"])
-def test_deck_saves_every_vector_the_builder_reads(device):
-    deck = DECKS[device].read_text()
-
-    saved = set(re.findall(r"@m\.xm1\.m0\[(\w+)\]", deck))
+def test_deck_saves_every_vector_the_builder_reads():
+    from moslut.ngspice_deck import QUANTITIES
 
     wanted = set(INSTANCE_PARAMETERS.values()) | set(
         OPTIONAL_INSTANCE_PARAMETERS.values()
@@ -289,30 +268,12 @@ def test_deck_saves_every_vector_the_builder_reads(device):
         for vector in group.values():
             wanted.update(re.findall(r"\[(\w+)\]", vector))
 
-    assert wanted <= saved, sorted(wanted - saved)
+    assert wanted <= set(QUANTITIES), sorted(wanted - set(QUANTITIES))
 
 
 @pytest.mark.parametrize("device", ["nfet", "pfet"])
-def test_deck_runs_ngspice_on_one_thread(device):
-    """
-    With one transistor, ngspice's OpenMP threads have nothing to share
-    and spend the run waking each other. Measured on four plots of this
-    sweep, the default took 18 s and one thread 1 s, for the same
-    numbers -- so a deck that loses this line still works, only many
-    times slower, and nothing else would notice.
-    """
-
-    control = DECKS[device].read_text().split(".control", 1)[1]
-
-    assert "\nset num_threads=1\n" in control
-
-    # Set before the sweeps begin, which is the arrangement measured.
-    assert control.index("set num_threads=1") < control.index("while ")
-
-
-@pytest.mark.parametrize("device", ["nfet", "pfet"])
-def test_cli_defaults_convert_a_sweep_on_the_deck_grid(tmp_path, device):
-    grid = _deck_grid(device)
+def test_cli_defaults_convert_a_sweep_on_the_profile_grid(tmp_path, device):
+    grid = _profile_grid(device)
 
     raw = write_sweep(
         tmp_path / "sweep.raw",
@@ -781,3 +742,361 @@ def test_source_keeps_only_the_file_name_of_a_path_in_the_title(tmp_path):
 
     assert source == "nfet_sweep.raw (title: sch_path: nfet_gm.sch)"
     assert "/home" not in source
+
+
+# ----------------------------------------------------------------------
+# Plots placed by their titles
+# ----------------------------------------------------------------------
+
+def test_titled_plots_land_on_their_grid_point_in_any_order(tmp_path):
+    order = [(1, 2), (0, 0), (1, 0), (0, 2), (0, 1), (1, 1)]
+
+    raw = write_sweep(
+        tmp_path / "sweep.raw",
+        lengths=SMALL_LENGTHS,
+        vsb_values=SMALL_VSB,
+        titled=True,
+        plot_order=order,
+    )
+
+    # With no grid given, it comes from the titles.
+    built = _build(tmp_path, raw, L=None, VSB_values=None)
+
+    assert np.allclose(built["axes"]["L"], SMALL_LENGTHS, rtol=1e-12)
+    assert np.allclose(built["axes"]["VSB"], SMALL_VSB)
+
+    names = list(_vector_names())
+
+    for l_idx in range(3):
+        for vsb_idx in range(2):
+            expected = _marker(names.index("GM"), l_idx, vsb_idx, 2, 3)
+
+            assert np.allclose(built["arrays"]["GM"][l_idx, vsb_idx], expected)
+
+
+def test_titled_plots_can_come_from_several_files(tmp_path):
+    first = write_sweep(
+        tmp_path / "a.raw",
+        lengths=SMALL_LENGTHS,
+        vsb_values=SMALL_VSB,
+        titled=True,
+        plot_order=[(0, 0), (1, 0)],
+    )
+    second = write_sweep(
+        tmp_path / "b.raw",
+        lengths=SMALL_LENGTHS,
+        vsb_values=SMALL_VSB,
+        titled=True,
+        plot_order=[(0, 1), (1, 1), (0, 2), (1, 2)],
+    )
+
+    built = _build(
+        tmp_path, [first, second], L=SMALL_LENGTHS, VSB_values=SMALL_VSB
+    )
+
+    assert built["arrays"]["GM"].shape == (3, 2, 2, 3)
+
+
+def test_a_plot_written_twice_is_refused(tmp_path):
+    # This is what ngspice writes when a step of its loop fails: the
+    # previous plot again, under the next title. Here we write the same
+    # point twice, which the deck's guard would have stopped.
+    raw = write_sweep(
+        tmp_path / "sweep.raw",
+        lengths=SMALL_LENGTHS,
+        vsb_values=SMALL_VSB,
+        titled=True,
+        plot_order=[(0, 0), (0, 1), (0, 1), (1, 0), (1, 1), (1, 2)],
+    )
+
+    with pytest.raises(ValueError, match="twice"):
+        _build(tmp_path, raw, L=SMALL_LENGTHS, VSB_values=SMALL_VSB)
+
+
+def test_a_point_without_a_plot_is_refused(tmp_path):
+    raw = write_sweep(
+        tmp_path / "sweep.raw",
+        lengths=SMALL_LENGTHS,
+        vsb_values=SMALL_VSB,
+        titled=True,
+        plot_order=[(0, 0), (0, 1), (0, 2), (1, 0), (1, 1)],
+    )
+
+    with pytest.raises(ValueError, match="no plot for 1 of the 6 points"):
+        _build(tmp_path, raw, L=SMALL_LENGTHS, VSB_values=SMALL_VSB)
+
+
+def test_a_title_off_the_grid_is_refused(tmp_path):
+    raw = write_sweep(
+        tmp_path / "sweep.raw",
+        lengths=SMALL_LENGTHS,
+        vsb_values=SMALL_VSB,
+        titled=True,
+    )
+
+    with pytest.raises(ValueError, match="not a point of the grid"):
+        _build(tmp_path, raw, L=SMALL_LENGTHS * 1.01, VSB_values=SMALL_VSB)
+
+
+def test_vectors_ngspice_could_not_find_are_not_data(tmp_path):
+    # ngspice writes zeros, flagged dims=0, for a name the device does
+    # not have. An optional one is then left out, a required one is an
+    # error.
+    raw = write_sweep(
+        tmp_path / "sweep.raw",
+        lengths=SMALL_LENGTHS,
+        vsb_values=SMALL_VSB,
+        flagged={"@m.xm1.m0[qinv]"},
+    )
+
+    built = _build(tmp_path, raw, VSB_values=SMALL_VSB, **SMALL)
+
+    assert "QINV" not in built["arrays"]
+    assert "GM" in built["arrays"]
+
+    raw = write_sweep(
+        tmp_path / "sweep.raw",
+        lengths=SMALL_LENGTHS,
+        vsb_values=SMALL_VSB,
+        flagged={"@m.xm1.m0[gm]"},
+    )
+
+    with pytest.raises(ValueError, match="has no GM"):
+        _build(tmp_path, raw, VSB_values=SMALL_VSB, **SMALL)
+
+
+def test_another_device_path_is_read(tmp_path):
+    raw = write_sweep(
+        tmp_path / "sweep.raw",
+        lengths=SMALL_LENGTHS,
+        vsb_values=SMALL_VSB,
+    )
+
+    # The same file read for a device it doesn't hold.
+    with pytest.raises(ValueError, match="for the device m.xm1.mx"):
+        _build(
+            tmp_path, raw, VSB_values=SMALL_VSB, device_path="m.xm1.mx", **SMALL
+        )
+
+
+def test_profile_description_goes_into_the_table(tmp_path):
+    from moslut import pdk
+
+    profile = pdk.load("gf180mcu")
+    meta = profile.table_meta("nfet_03v3", "ss", "ngspice")
+
+    raw = write_sweep(
+        tmp_path / "sweep.raw",
+        lengths=SMALL_LENGTHS,
+        vsb_values=SMALL_VSB,
+        titled=True,
+        command="ngspice-46, Build Mon Jul  6 13:00:06 UTC 2026",
+    )
+
+    built = _build(
+        tmp_path,
+        raw,
+        L=SMALL_LENGTHS,
+        VSB_values=SMALL_VSB,
+        meta=meta,
+        source="a test",
+    )
+
+    lut = MOSLUT(built["output_file"])
+
+    assert lut.device == "nfet_03v3"
+    assert lut.corner == "ss"
+    assert lut.constants["avt"] == meta["avt"]
+    assert lut.provenance["profile"] == "gf180mcu"
+    assert lut.provenance["source"] == "a test"
+    assert lut.provenance["simulator"].startswith("ngspice-46")
+
+
+def test_from_raw_with_a_profile(tmp_path):
+    raw = write_sweep(
+        tmp_path / "sweep.raw",
+        lengths=SMALL_LENGTHS,
+        vsb_values=SMALL_VSB,
+        titled=True,
+        device_type="pfet",
+    )
+
+    out = tmp_path / "t.npz"
+
+    # The plots are placed on the profile's grid, which is not the one
+    # in this file, so they are refused.
+    with pytest.raises(ValueError, match="not a point of the grid"):
+        main([
+            "--from-raw", str(raw), "--profile", "gf180mcu",
+            "--device", "pfet_03v3", "--out", str(out), "--quiet",
+        ])
+
+
+# ----------------------------------------------------------------------
+# What ngspice does silently becomes an error
+# ----------------------------------------------------------------------
+
+def _run_files(tmp_path, log, raw=b"data"):
+    log_file = tmp_path / "part1.log"
+    log_file.write_text(log)
+
+    raw_file = tmp_path / "part1.raw"
+
+    if raw is not None:
+        raw_file.write_bytes(raw)
+
+    return log_file, raw_file
+
+
+def test_guard_exit_status_names_the_length(tmp_path):
+    from moslut.characterise import _check_run
+
+    log, raw = _run_files(
+        tmp_path, "MOSLUT-FAIL requested l=6e-05 simulated l=0\n"
+    )
+
+    with pytest.raises(RuntimeError, match="requested l=6e-05 simulated l=0"):
+        _check_run(3, log, raw)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Error: circuit not parsed.",
+        "could not find a valid modelname",
+        "Error during 'write': no writable vector found.",
+        "    command 'alterparam' skipped",
+        "Warning from checkvalid: vector @m.xm1.m0[foo] is not available",
+        "out.raw: No such file or directory",
+    ],
+)
+def test_silent_failures_with_exit_status_0_are_errors(tmp_path, line):
+    from moslut.characterise import _check_run
+
+    log, raw = _run_files(tmp_path, f"Circuit: deck\n{line}\nngspice done\n")
+
+    with pytest.raises(RuntimeError, match="went wrong"):
+        _check_run(0, log, raw)
+
+
+def test_a_run_without_a_raw_file_is_an_error(tmp_path):
+    from moslut.characterise import _check_run
+
+    log, raw = _run_files(tmp_path, "Circuit: deck\n", raw=None)
+
+    with pytest.raises(RuntimeError, match="without writing part1.raw"):
+        _check_run(0, log, raw)
+
+    with pytest.raises(RuntimeError, match="exit status 1"):
+        _check_run(1, log, raw)
+
+
+def test_a_clean_run_passes(tmp_path):
+    from moslut.characterise import _check_run
+
+    log, raw = _run_files(
+        tmp_path,
+        "Circuit: deck\nNo. of Data Rows : 10923\nbinary raw file \"part1.raw\"\n",
+    )
+
+    _check_run(0, log, raw)
+
+
+# ----------------------------------------------------------------------
+# moslut characterise PROFILE
+# ----------------------------------------------------------------------
+
+def test_every_device_and_corner_is_characterised(tmp_path, monkeypatch, capsys):
+    from moslut import characterise as module
+
+    calls = []
+
+    def fake(profile, device, corner, **options):
+        calls.append((device.name, corner, options))
+
+        return tmp_path / f"{device.name}_{corner}.npz"
+
+    monkeypatch.setattr(module, "characterise", fake)
+
+    assert main([
+        "gf180mcu", "--corner", "typical", "--corner", "ss",
+        "--out", str(tmp_path), "--jobs", "3", "--keep-raw", "--pdk-root", "/x",
+    ]) == 0
+
+    assert [(name, corner) for name, corner, _ in calls] == [
+        ("nfet_03v3", "typical"),
+        ("nfet_03v3", "ss"),
+        ("pfet_03v3", "typical"),
+        ("pfet_03v3", "ss"),
+    ]
+
+    options = calls[0][2]
+
+    assert options["jobs"] == 3
+    assert options["keep_raw"] is True
+    assert options["pdk_root"] == "/x"
+    assert options["out_dir"] == str(tmp_path)
+
+    assert "Wrote" in capsys.readouterr().out
+
+
+def test_spectre_is_handed_to_its_own_module(tmp_path, monkeypatch):
+    import sys
+    import types
+
+    from moslut import pdk
+
+    calls = []
+
+    spectre = types.ModuleType("moslut.spectre")
+    spectre.characterise = (
+        lambda *args, **options: calls.append((args, options)) or "t.npz"
+    )
+
+    monkeypatch.setitem(sys.modules, "moslut.spectre", spectre)
+
+    profile = tmp_path / "with_spectre.toml"
+    profile.write_text(
+        pdk.load("gf180mcu").path.read_text()
+        + """
+[spectre]
+library = ['include "{pdk_root}/models/design.scs" section={section}']
+corners = { typical = "tt" }
+instance = "M1 (d g s b) {model} l={L} w={W}"
+device = "M1"
+"""
+    )
+
+    assert main([
+        str(profile), "--device", "nfet_03v3", "--corner", "typical",
+        "--simulator", "spectre", "--out", str(tmp_path), "--pdk-root", "/x",
+    ]) == 0
+
+    (args, options), = calls
+
+    assert args[1].name == "nfet_03v3" and args[2] == "typical"
+    assert options == {
+        "pdk_root": "/x", "out_dir": str(tmp_path), "keep_raw": False,
+    }
+
+    # gf180mcu itself has no Spectre setup, which is refused before
+    # anything is handed on.
+    assert main([
+        "gf180mcu", "--device", "nfet_03v3", "--corner", "typical",
+        "--simulator", "spectre",
+    ]) == 1
+
+
+@pytest.mark.parametrize(
+    "arguments, message",
+    [
+        (["gf180mcu", "--device", "nope"], "no device 'nope'"),
+        (["gf180mcu", "--corner", "tt"], "not 'tt'"),
+        (["no_such_profile"], "No profile file"),
+    ],
+)
+def test_wrong_names_are_reported_before_anything_runs(
+    arguments, message, capsys
+):
+    assert main(arguments) == 1
+    assert message in capsys.readouterr().err
