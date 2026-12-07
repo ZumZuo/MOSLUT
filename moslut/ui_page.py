@@ -1,9 +1,10 @@
 """
 The single-page front end for moslut.ui.
 
-Kept as one string so the package ships without data files. The page
-renders its own controls from the form descriptions the server sends,
-so adding a block or a parameter needs no change here.
+It is kept as one string so that the package ships without data
+files. The page renders its own controls from the form descriptions
+the server sends, so adding a block or a parameter needs no change
+here.
 """
 
 PAGE = r"""<!doctype html>
@@ -144,8 +145,8 @@ PAGE = r"""<!doctype html>
 
   .panel h4 .role::before { content: "\2014  "; }
 
-  /* Assumptions and warnings carry equations; give them room to
-     breathe and keep the symbols from crowding. */
+  /* Assumptions and warnings carry equations, so we give them more
+     room and keep the symbols from crowding. */
   .note ul li, .warn ul li { margin-bottom: 4px; line-height: 1.55; }
   .note sub, .warn sub { font-size: 0.72em; }
 
@@ -369,7 +370,7 @@ PAGE = r"""<!doctype html>
 
   .chart .tip b { font-weight: normal; color: var(--muted); }
 
-  /* Quantity symbols carry subscripts; the default leading pushes
+  /* Quantity symbols carry subscripts, and the default leading pushes
      them far enough from the stem to read as a separate word. */
   .chart sub, .chart sup { font-size: 0.72em; line-height: 0; }
 
@@ -552,7 +553,8 @@ PAGE = r"""<!doctype html>
     color: var(--muted);
   }
 
-  /* One fold of instructions per tab, closed until asked for. */
+  /* One fold of instructions for each tab, which stays closed until
+     it is opened. */
   details.help { margin: -6px 0 14px; font-size: 13.5px; }
 
   details.help summary {
@@ -644,15 +646,15 @@ PAGE = r"""<!doctype html>
       <div class="panel">
         <h2>Operating point</h2>
         <details class="help"><summary>How to use this tab</summary><ul>
-          <li>Each row names something known about the device and holds its value; everything else is worked out. Suffixes as in SPICE: <b>10u</b>, <b>817m</b>, <b>1.5Meg</b>. An empty row is unused.</li>
-          <li><b>VDS</b> and <b>VSB</b> are always needed. Three more facts fix the gate, the length and the width: gm/ID, L and ID, say; or gm/ID, L and C<sub>gg</sub> to size by capacitance; or ID, W and VGS, and L is solved.</li>
-          <li><b>Gate</b>: gm/ID, V*, VGS, or any quantity that does not depend on width (gm_gds, ft, id_w, ...). <b>Length</b>: L, or a second such quantity, and L is solved: gm/ID with gm_gds finds the length for an intrinsic gain.</li>
-          <li><b>Width</b>: any one quantity that scales with it: ID, W, gm, gds, cgg, ro, ... A second one counts as their ratio, which has no width in it: ID with W fixes the current density, gm with ID is gm/ID.</li>
-          <li>Leave the width out and the currents, conductances and capacitances are those of the characterised device; the result says so.</li>
-          <li>A comma list in one row gives one column per value. Device <b>both</b> puts the NFET and the PFET side by side with an N/P column; at the same gm/ID and ID their g<sub>m</sub> is the same and the columns show what differs.</li>
-          <li><b>Also report</b> evaluates expressions at the result, separated by commas: <b>gm/cgd_tot</b>, <b>2*ID/gm</b>. Rows tagged <i>given</i> and <i>solved</i> show what was typed and what was found.</li>
-          <li>cgd, cgs and the rest of the intrinsic matrix are the charge-model terms; cgd is about zero in saturation. The <b>_tot</b> quantities include the overlap or junction part and are the physical capacitances.</li>
-          <li>When a target is met at two gate voltages or two lengths, the lower gate or the shorter length is used and a note lists the others; pin VGS or L to choose.</li>
+          <li>Each row names something known about the device and holds its value, and everything else is worked out. Values take suffixes as in SPICE (<b>10u</b>, <b>817m</b>, <b>1.5Meg</b>), and an empty row is not used.</li>
+          <li><b>VDS</b> and <b>VSB</b> are always needed, and three more facts then fix the gate, the length and the width, such as gm/ID, L and ID, or gm/ID, L and C<sub>gg</sub> to size by capacitance, or ID, W and VGS, where L is solved.</li>
+          <li>The gate is set by gm/ID, V*, VGS, or any quantity that does not depend on width (gm_gds, ft, id_w, ...). The length is set by L, or by a second such quantity, in which case L is solved (so gm/ID with gm_gds finds the length for an intrinsic gain).</li>
+          <li>The width is set by any one quantity that scales with it (ID, W, gm, gds, cgg, ro, ...), and a second one counts as their ratio, which has no width in it, so ID with W fixes the current density and gm with ID is gm/ID.</li>
+          <li>If the width is left out, the currents, conductances and capacitances are those of the characterised device, and the result says so.</li>
+          <li>A comma list in one row gives one column per value. Setting the device to <b>both</b> puts the NFET and the PFET side by side with an N/P column, where at the same gm/ID and ID their g<sub>m</sub> is the same and the columns show what differs.</li>
+          <li><b>Also report</b> evaluates expressions at the result, separated by commas (such as <b>gm/cgd_tot</b>, <b>2*ID/gm</b>), and the rows tagged <i>given</i> and <i>solved</i> show what was typed and what was found.</li>
+          <li>cgd, cgs and the rest of the intrinsic matrix are the charge-model terms, where cgd is about zero in saturation. The <b>_tot</b> quantities include the overlap or junction part and are the physical capacitances.</li>
+          <li>When a target is met at two gate voltages or two lengths, the lower gate or the shorter length is used and a note lists the others, so VGS or L can be pinned to choose between them.</li>
         </ul></details>
         <div id="op-form"></div>
         <button class="run" onclick="runOp()">Calculate</button>
@@ -669,10 +671,10 @@ PAGE = r"""<!doctype html>
       <div class="panel">
         <h2>Circuit block</h2>
         <details class="help"><summary>How to use this tab</summary><ul>
-          <li>Pick a topology and fill in its numbers; each device is sized from the gm/ID and current it is given.</li>
-          <li>The analysis lists gain, bandwidth, noise and headroom, then each device's operating point under <b>Devices</b>; assumptions and warnings follow at the end.</li>
-          <li>Currents in µA, lengths in µm, capacitances in fF unless a field says otherwise.</li>
-          <li>Each <b>inversion</b> field takes gm/ID in 1/V or, with its chooser set to <b>V*</b>, V* = 2/(gm/ID) as a voltage: <b>150m</b>.</li>
+          <li>Pick a topology and fill in its numbers, where each device is sized from the gm/ID and current it is given.</li>
+          <li>The analysis lists gain, bandwidth, noise and headroom, then each device's operating point under <b>Devices</b>, with the assumptions and warnings at the end.</li>
+          <li>Currents are in µA, lengths in µm and capacitances in fF unless a field says otherwise.</li>
+          <li>Each <b>inversion</b> field takes gm/ID in 1/V or, with its chooser set to <b>V*</b>, V* = 2/(gm/ID) as a voltage (such as <b>150m</b>).</li>
         </ul></details>
         <label><span class="name">Topology</span>
           <select id="block-pick" onchange="renderBlockForm()"></select>
@@ -692,15 +694,15 @@ PAGE = r"""<!doctype html>
       <div class="panel">
         <h2>Plot</h2>
         <details class="help"><summary>How to use this tab</summary><ul>
-          <li>Each <b>Operating point</b> row names one thing. A number holds it; <b>low:high</b> sweeps it, and the swept row is the x axis. An empty row is unused.</li>
-          <li>Choosing a quantity in a row puts it on the x axis and fills in its whole range; shorten the range to zoom.</li>
-          <li><b>ID and W</b> together fix the current density, and the gate or the length is solved from it: hold the gate and L is found, or sweep VGS. Hold one of ID and W and sweep the other.</li>
-          <li>Suffixes as in SPICE: <b>10u</b>, <b>817m</b>, <b>1.5Meg</b>. A comma list on L draws one curve per length.</li>
-          <li>Press <b>Plot</b> beside a quantity to add it to the current chart; several on one chart are overlaid, sharing an axis when they share a unit and taking the right-hand axis otherwise. <b>+</b> adds a chart stacked beneath; <b>Columns</b> lays them out side by side.</li>
-          <li><b>Y-Expr</b> plots an expression in the quantities: <b>gm/cgd</b>, <b>VGS - vth</b>, <b>2*ID/gm</b>; sqrt, log10, log, exp and abs are available.</li>
+          <li>Each <b>Operating point</b> row names one thing, which a number holds and <b>low:high</b> sweeps, and the swept row is the x axis. An empty row is not used.</li>
+          <li>Choosing a quantity in a row puts it on the x axis and fills in its whole range, which can be shortened to zoom in.</li>
+          <li><b>ID and W</b> together fix the current density, and the gate or the length is solved from it, so with the gate held L is found, or VGS can be swept instead. One of ID and W can also be held while the other is swept.</li>
+          <li>Values take suffixes as in SPICE (<b>10u</b>, <b>817m</b>, <b>1.5Meg</b>), and a comma list on L draws one curve per length.</li>
+          <li>Press <b>Plot</b> beside a quantity to add it to the current chart, where several on one chart are overlaid, sharing an axis when they share a unit and taking the right-hand axis otherwise. <b>+</b> adds a chart stacked beneath, and <b>Columns</b> lays them out side by side.</li>
+          <li><b>Y-Expr</b> plots an expression in the quantities (such as <b>gm/cgd</b>, <b>VGS - vth</b> or <b>2*ID/gm</b>), with sqrt, log10, log, exp and abs available.</li>
           <li>When no ID or W row sets the width, currents, conductances, capacitances and charges are drawn for the characterised width, and a line under the chart names which traces those are and how each scales with W, so they can be rescaled by hand. Ratios, voltages and per-width densities need no such line.</li>
           <li>If no row holds a range, <b>Draw</b> reports the values at that point instead, as <b>Operating point</b> does.</li>
-          <li>On the figure: hover to read values, drag to zoom, double-click to reset; type an x or y value in the readout to read the curves there.</li>
+          <li>On the figure, hovering reads off values, dragging zooms in and a double-click resets the view, and typing an x or y value in the readout reads the curves there.</li>
         </ul></details>
         <div class="chart-tabs" id="chart-tabs"></div>
         <div id="chart-form"></div>
@@ -727,10 +729,10 @@ PAGE = r"""<!doctype html>
       <div class="panel">
         <h2>Matching</h2>
         <details class="help"><summary>How to use this tab</summary><ul>
-          <li>Describe the device as on <b>Operating point</b>, without L: VDS, VSB, the gate (gm/ID, V*, VGS, ...) and the size (ID, W, gm, ...).</li>
-          <li>Every characterised length is tried, with the gate and the width solved at each as the rows say, and the shortest one whose σ(I<sub>D</sub>)/I<sub>D</sub> meets the <b>mismatch budget</b> is chosen. The whole trade is tabulated beneath.</li>
-          <li>Held at a current and a gm/ID, the width follows the length, so the gate area and with it the mismatch depend on L alone.</li>
-          <li>The figure is for a single device; a matched pair is √2 worse.</li>
+          <li>Describe the device as on <b>Operating point</b> but without L, which is VDS, VSB, the gate (gm/ID, V*, VGS, ...) and the size (ID, W, gm, ...).</li>
+          <li>Every characterised length is tried, with the gate and the width solved at each as the rows say, and the shortest one whose σ(I<sub>D</sub>)/I<sub>D</sub> meets the <b>mismatch budget</b> is chosen, with the whole trade tabulated beneath.</li>
+          <li>With the device held at a current and a gm/ID, the width follows the length, so the gate area, and with it the mismatch, depends on L alone.</li>
+          <li>The figure is for a single device, and a matched pair is √2 worse.</li>
         </ul></details>
         <div id="match-form"></div>
         <button class="run" onclick="runMatch()">Choose a length</button>
@@ -748,7 +750,7 @@ PAGE = r"""<!doctype html>
         <h2>Corners</h2>
         <details class="help"><summary>How to use this tab</summary><ul>
           <li>Runs a circuit block once per loaded corner database and reports the envelope of every result across them.</li>
-          <li>Needs more than one corner database in the data directory; with one the sweep is a single point.</li>
+          <li>This needs more than one corner database in the data directory, as with one the sweep is a single point.</li>
         </ul></details>
         <label><span class="name">Topology</span>
           <select id="corner-pick" onchange="renderCornerForm()"></select>
@@ -1059,7 +1061,7 @@ function readRows(container) {
   }));
 }
 
-// A calculator result: one column per case, the rows tagged with
+// A calculator result, with one column per case, the rows tagged with
 // whether they were given or solved, and N/P for the two devices.
 function report(r) {
   const multi = r.columns.length > 1 || r.columns[0];
@@ -1140,7 +1142,7 @@ async function runBlock() {
 // The chart list
 //
 // A figure is a stack of charts, and each chart names the quantities it
-// carries -- several in one chart are overlaid -- and optionally its own
+// carries (several in one chart are overlaid) and optionally its own
 // lengths. A chart that names no lengths uses the default on the left,
 // so one entry drives the whole figure until a chart needs to differ.
 // ----------------------------------------------------------------------
@@ -1151,11 +1153,12 @@ const SWEEP_ON_X = "the swept variable";
 // ----------------------------------------------------------------------
 // The plot tab
 //
-// One chart at a time is being edited: its device, its operating point
-// -- five rows, each pinning a variable to a value or sweeping it with
-// a range -- and its traces. Pressing Plot beside a quantity puts it on
-// the current chart, so a second press on another quantity overlays;
-// a new chart stacks. An expression typed into Y-Expr is a trace too.
+// One chart at a time is being edited, with its device, its
+// operating point (five rows, each pinning a variable to a value or
+// sweeping it with a range) and its traces. Pressing Plot beside a
+// quantity puts it on the current chart, so a second press on another
+// quantity overlays it, while a new chart stacks beneath. An expression
+// typed into Y-Expr is a trace too.
 // ----------------------------------------------------------------------
 
 let SLOT_VARIABLES = [];
@@ -1213,9 +1216,9 @@ function fullRange(variable) {
   const info = (STATE.devices || {})[device] || {};
   const offset = (info.W || 0) - (info.W_eff || 0);
 
-  // A current or a width has no range of its own in the table; it is
-  // the current density that does. Held together with the other one,
-  // the density's span says what this one can reach.
+  // A current or a width has no range of its own in the table, as it
+  // is the current density that does. Held together with the other
+  // one, the density's span says what this one can reach.
   if (variable === "ID" || variable === "W") {
     const density = ranges.id_w;
     const width = pinned("W");
@@ -1476,9 +1479,10 @@ function addExpression() {
 // Charts
 //
 // The server sends the series behind a figure, not just its raster, so
-// the plot can be hovered and zoomed. The matplotlib PNG comes along
-// as well: it is the fallback for the contour maps, which do not
-// survive the trip, and the thing to save when a figure is finished.
+// the plot can be hovered over and zoomed. The matplotlib PNG comes
+// along as well, as it is the fallback for the contour maps, which do
+// not survive the trip, and the thing to save when a figure is
+// finished.
 // ----------------------------------------------------------------------
 
 let chartSeq = 0;
@@ -1516,8 +1520,8 @@ function tickDecimals(step) {
   const exponent = Math.floor(Math.log10(step));
   const mantissa = step / Math.pow(10, exponent);
 
-  // niceStep yields a 1, 2, 2.5 or 5 mantissa; only 2.5 needs a digit
-  // the exponent does not already imply.
+  // niceStep yields a 1, 2, 2.5 or 5 mantissa, and only 2.5 needs a
+  // digit the exponent does not already imply.
   const half = Math.abs(mantissa - 2.5) < 1e-9 ? 1 : 0;
 
   return Math.min(6, Math.max(0, -exponent + half));
@@ -1578,7 +1582,8 @@ function crossingsAt(series, y) {
 
     if (ya === null || yb === null) continue;
 
-    // Same side of the level on both ends: no crossing in between.
+    // With both ends on the same side of the level, there is no
+    // crossing in between.
     if ((ya - y) * (yb - y) > 0) continue;
 
     const xa = xs[i - 1];
@@ -1645,7 +1650,7 @@ function makeChart(host, panel) {
               `${s.dash ? "dashed" : "solid"}"></i>${s.label}</span>`)
     .join("");
 
-  // -- extents ---------------------------------------------------------
+  // Extents
 
   function baseRange(axis) {
     let lo = Infinity;
@@ -1695,7 +1700,7 @@ function makeChart(host, panel) {
   // A typed x or y value, kept until it is cleared.
   const probe = {x: null, y: null, y2: null};
 
-  // -- drawing ---------------------------------------------------------
+  // Drawing
 
   function draw() {
     const width = plotBox.clientWidth;
@@ -1705,7 +1710,7 @@ function makeChart(host, panel) {
     const height = Math.max(250, Math.min(430, Math.round(width * 0.62)));
 
     // Ticks depend only on the value range, so they can be laid out
-    // before the pixel frame -- which lets the gutters be sized to the
+    // before the pixel frame, which lets the gutters be sized to the
     // labels that actually have to fit in them.
     const xt = axisTicks(view.x[0], view.x[1], 7);
     const yt = axisTicks(view.y[0], view.y[1], 6);
@@ -1852,7 +1857,7 @@ function makeChart(host, panel) {
     svg.innerHTML = out;
   }
 
-  // -- pointer ---------------------------------------------------------
+  // Pointer
 
   function at(evt) {
     const r = svg.getBoundingClientRect();
@@ -1909,8 +1914,8 @@ function makeChart(host, panel) {
     const xShown = lead.s.x[lead.i];
     const cx = geom.sx(xShown);
 
-    // Series sampled on a coarser grid -- the characterised lengths
-    // under a continuous sweep -- only report where they have a point,
+    // Series sampled on a coarser grid (the characterised lengths
+    // under a continuous sweep) only report where they have a point,
     // so one x heading never stands over values taken at another x.
     const near = hits.filter(h => Math.abs(geom.sx(h.s.x[h.i]) - cx) <= 3.5);
 
@@ -1960,8 +1965,9 @@ function makeChart(host, panel) {
     drag = {px, py};
     clearHover();
 
-    // Capture keeps the drag alive past the edge of the plot; a pointer
-    // that cannot be captured is not a reason to refuse the zoom.
+    // Capture keeps the drag alive past the edge of the plot, however
+    // a pointer that cannot be captured is not a reason to refuse the
+    // zoom.
     try { svg.setPointerCapture(evt.pointerId); } catch (e) {}
   });
 
@@ -1999,7 +2005,7 @@ function makeChart(host, panel) {
 
     if (box) box.setAttribute("visibility", "hidden");
 
-    // A stray click is not a zoom.
+    // A stray click is not taken as a zoom.
     if (Math.abs(px - from.px) < 6 || Math.abs(py - from.py) < 6) return;
 
     const spanX = r => [
@@ -2024,12 +2030,12 @@ function makeChart(host, panel) {
     draw();
   });
 
-  // -- readout ---------------------------------------------------------
+  // Readout
   //
-  // Type an x and read every curve's y off it; type a y and read back
-  // the x where each curve crosses it, which a curve may do more than
-  // once. Both answers come from the samples already on the page, so
-  // they need no round trip.
+  // We can type an x and read every curve's y off it, or type a y and
+  // read back the x where each curve crosses it, which a curve may do
+  // more than once. Both answers come from the samples already on the
+  // page, so they need no round trip.
 
   function seriesName(s) {
     if (s.label) return s.label;
@@ -2182,7 +2188,8 @@ async function runPlot() {
 
     const r = await api("plot", payload);
 
-    // No row held a range: the answer is a set of values, not a chart.
+    // When no row holds a range, the answer is a set of values rather
+    // than a chart.
     if (r.values) {
       el("plot-out").innerHTML =
         `<p class="muted">No row holds a range, so these are the values
@@ -2241,7 +2248,8 @@ async function runCorners() {
         `<table><tr><th>metric</th><th>min</th><th>at</th><th>nominal</th>
          <th>max</th><th>at</th><th>spread</th></tr>` +
         sec.rows.map(x => {
-          // A row some corners could not give is over the others only.
+          // A row that some corners could not give is taken over the
+          // others only.
           const partial = x.missing && x.missing.length
             ? ` <span class="at">not at ${x.missing.map(escapeHtml).join(", ")}</span>`
             : "";
