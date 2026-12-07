@@ -1481,3 +1481,216 @@ def test_an_unknown_block_on_the_corners_view_is_a_400(extended_api):
 
     assert code == 400
     assert error.startswith("Unknown block 'nope'.")
+
+
+# ----------------------------------------------------------------------
+# What the interface takes from the tables
+# ----------------------------------------------------------------------
+
+def _pair(directory, name="t_{device}.npz", **meta):
+    directory.mkdir(parents=True, exist_ok=True)
+
+    for device in ("nfet", "pfet"):
+        write_reduced_lut(
+            directory / name.format(device=device),
+            keep=MINIMAL_ARRAYS,
+            device_type=device,
+            meta=meta,
+        )
+
+    return directory
+
+
+def test_vdd_comes_from_the_tables_unless_given(tmp_path):
+    _pair(tmp_path, vdd=1.8)
+
+    session = ui.Session(tmp_path)
+
+    assert session.VDD == 1.8
+    assert session.describe()["VDD_from"] == "tables"
+    assert session.kit().VDD == 1.8
+
+    given = ui.Session(tmp_path, VDD=1.5)
+
+    assert given.VDD == 1.5
+    assert given.describe()["VDD_from"] == "given"
+
+
+def test_vdd_is_the_largest_vds_when_nothing_gives_it(tmp_path):
+    for device in ("nfet", "pfet"):
+        write_lut(
+            tmp_path / f"gf180_{device}_3v3_typical.npz",
+            device_type=device,
+            model=f"synthetic_{device}",
+        )
+
+    session = ui.Session(tmp_path)
+    state = session.describe()
+
+    # write_lut sweeps VDS to 3 V and records no supply.
+    assert state["VDD"] == 3.0
+    assert state["VDD_from"] == "VDS"
+    assert any("largest VDS" in note for note in state["notes"])
+
+
+def test_tables_that_disagree_on_vdd_need_it_given(tmp_path):
+    for device, vdd in (("nfet", 1.8), ("pfet", 3.3)):
+        write_reduced_lut(
+            tmp_path / f"t_{device}.npz",
+            keep=MINIMAL_ARRAYS,
+            device_type=device,
+            meta={"vdd": vdd},
+        )
+
+    with pytest.raises(ValueError, match="different supplies.*--vdd"):
+        ui.Session(tmp_path).VDD
+
+    assert ui.Session(tmp_path, VDD=1.8).VDD == 1.8
+
+
+def test_form_defaults_are_fractions_of_vdd_and_follow_the_lengths():
+    # On the first-generation tables (L from 0.28 um) at 3.3 V, the
+    # defaults are the ones the interface always had.
+    forms = ui.block_forms(3.3, [0.28e-6, 9.86e-6])
+    defaults = {
+        (block, field["name"]): field["default"]
+        for block, fields in forms.items()
+        for field in fields
+    }
+
+    assert defaults["common_source", "V_out_dc"] == 1.65
+    assert defaults["current_mirror", "VDS_out"] == 1.2
+    assert defaults["source_follower", "VDS"] == 1.5
+    assert defaults["source_follower", "VSB"] == 0.4
+    assert defaults["differential_pair", "VDS"] == 1.2
+    assert defaults["cascode_stage", "VDS_in"] == 0.4
+    assert defaults["cascode_stage", "VDS_cas"] == 1.0
+    assert defaults["ota_5t", "V_tail"] == 0.3
+    assert defaults["ota_5t", "L_in"] == 1.0
+    assert defaults["ota_5t", "L_tail"] == 2.0
+
+    low = ui.block_forms(1.8, [0.15e-6, 0.5e-6])
+    low = {
+        (block, field["name"]): field["default"]
+        for block, fields in low.items()
+        for field in fields
+    }
+
+    assert low["common_source", "V_out_dc"] == 0.9
+    assert low["ota_5t", "L_in"] == 0.5
+    # 7 times the shortest length is past the longest, so it stops there.
+    assert low["ota_5t", "L_tail"] == 0.5
+
+    # The module's forms keep only the fractions, so no supply is
+    # assumed in them.
+    for fields in ui.BLOCK_FORMS.values():
+        for field in fields:
+            if "fraction" in field or "multiple" in field:
+                assert field["default"] is None
+
+
+def test_the_state_gives_only_what_the_tables_record(tmp_path):
+    _pair(tmp_path, technology="sky130", device="nfet_01v8", vdd=1.8)
+
+    state = ui.Session(tmp_path).describe()
+
+    assert state["technology"] == "sky130"
+    assert state["VDD"] == 1.8
+
+    nfet = state["devices"]["nfet"]
+
+    assert nfet["device"] == "nfet_01v8"
+    assert nfet["corner"] == "typical"
+    assert "temperature" not in nfet
+    assert None not in nfet.values()
+
+
+def test_the_interface_names_no_particular_pdk():
+    from pathlib import Path
+
+    from moslut import ui_page
+
+    for module in (ui, ui_page):
+        # A comment may cite a measurement, but the code may not assume
+        # a process or its supply.
+        code = [
+            line for line in Path(module.__file__).read_text().splitlines()
+            if not line.strip().startswith(("#", "//"))
+        ]
+
+        assert not any("gf180" in line.lower() for line in code), module
+        assert not any("3.3" in line for line in code), module
+
+
+def test_several_technologies_are_chosen_with_technology(tmp_path):
+    _pair(tmp_path, "a_{device}.npz", technology="sky130")
+    _pair(tmp_path, "b_{device}.npz", technology="gf180mcu")
+
+    with pytest.raises(ValueError, match="gf180mcu, sky130.*--technology"):
+        ui.Session(tmp_path).corners()
+
+    session = ui.Session(tmp_path, technology="gf180mcu")
+
+    assert session.describe()["technology"] == "gf180mcu"
+    assert session.kit().nmos.path.name == "b_nfet.npz"
+
+
+def test_a_damaged_file_is_a_note_not_a_failure(tmp_path):
+    _pair(tmp_path)
+    (tmp_path / "half.npz").write_bytes(b"PK\x03\x04 cut short")
+
+    state = ui.Session(tmp_path).describe()
+
+    assert state["corners"] == ["typical"]
+    assert any("half.npz" in note for note in state["notes"])
+
+
+def test_missing_mismatch_data_is_null_in_the_state_and_said_on_the_page(
+    tmp_path, monkeypatch,
+):
+    from moslut.ui_page import PAGE
+
+    _pair(tmp_path)
+
+    session = ui.Session(tmp_path)
+    kit = session.kit()
+
+    for key in ("avt_n", "avt_p", "abeta_n", "abeta_p"):
+        monkeypatch.setattr(kit, key, None, raising=False)
+
+    state = session.describe()
+
+    assert state["constants"]["avt_n"] is None
+    assert state["constants"]["abeta_p"] is None
+
+    assert "no mismatch data" in PAGE
+    assert "mismatchText(STATE.constants)" in PAGE
+
+
+def test_the_matching_tab_gives_the_missing_pelgrom_message(
+    tmp_path, monkeypatch,
+):
+    _pair(tmp_path)
+
+    api = ui.Api(ui.Session(tmp_path))
+    lut = api.session.lut("nfet")
+
+    def no_pelgrom(*args, **kwargs):
+        raise MissingQuantity(
+            "avt", missing=("avt",), table=lut.label,
+            purpose="the threshold mismatch",
+            hint="Give it as DesignKit(avt_n=...).",
+        )
+
+    monkeypatch.setattr(ui, "sigma_id_rel", no_pelgrom)
+
+    status, error = _post(
+        api,
+        "matching",
+        {"device": "nfet", "rows": _known(lut, L=None, ID="20u"),
+         "target": "50"},
+    )
+
+    assert status == 400, error
+    assert "The threshold mismatch needs avt" in error
+    assert "DesignKit(avt_n=...)" in error

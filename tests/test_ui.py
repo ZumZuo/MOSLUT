@@ -1598,3 +1598,93 @@ def test_block_inversion_takes_vstar():
 
     with pytest.raises(ValueError, match="did you mean 160m"):
         _to_si(fields, {"gm_id": "160", "gm_id_by": "V*"})
+
+
+# ----------------------------------------------------------------------
+# The demonstration device
+# ----------------------------------------------------------------------
+
+def test_the_demo_pair_is_a_synthetic_schema_2_table(tmp_path):
+    from moslut import database
+    from moslut.lut import MOSLUT
+    from moslut.synthetic import write_demo
+
+    paths = write_demo(tmp_path)
+
+    for device, path in paths.items():
+        info = database.describe(path)
+
+        assert info["schema"] == 2
+        assert info["device_type"] == device
+        assert info["technology"] == "synthetic"
+        assert info["vdd"] == 3.3
+        assert info["defects"] == []
+        assert "not a real process" in info["provenance"]["notes"]
+        assert 1e-9 < info["constants"]["avt"] < 2e-8
+        assert {"GMB", "CGDO", "CAPBD", "VDSAT"} <= set(info["arrays"])
+
+    lut = MOSLUT.load(paths["nfet"])
+
+    assert lut.has("cgd_tot")
+
+
+def test_demo_serves_the_synthetic_pair(monkeypatch, capsys):
+    from moslut import ui
+
+    seen = {}
+
+    class Server(ThreadingHTTPServer):
+        def serve_forever(self, *args, **kwargs):
+            # We look at it in place of serving it, as the temporary
+            # folder is gone once serve() returns.
+            seen["state"] = state = self.api.state({})
+            seen["block"] = self.api.block(
+                {
+                    "block": "ota_5t",
+                    "values": {
+                        field["name"]: field["default"]
+                        for field in state["block_forms"]["ota_5t"]
+                    },
+                }
+            )
+
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(ui, "ThreadingHTTPServer", Server)
+
+    assert main(["--demo", "--no-browser", "--port", "0"]) == 0
+
+    state = seen["state"]
+
+    assert state["demo"] is True
+    assert state["technology"] == "synthetic"
+    assert state["VDD"] == 3.3
+    assert state["VDD_from"] == "tables"
+    assert state["devices"]["nfet"]["device"] == "demo_nfet"
+    assert "not a real process" in state["devices"]["nfet"]["notes"]
+    assert seen["block"]["sections"]
+
+    printed = capsys.readouterr().out
+
+    assert "synthetic demonstration devices, not a real process" in printed
+    assert "technology: synthetic, VDD 3.3 V" in printed
+    assert "Synthetic demonstration device, not a real process" in PAGE
+
+
+def test_the_cli_passes_demo_and_technology_to_the_interface(monkeypatch):
+    from moslut import cli, ui
+
+    given = {}
+
+    def serve(**kwargs):
+        given.update(kwargs)
+
+    monkeypatch.setattr(ui, "serve", serve)
+
+    assert cli.main(
+        ["ui", "--demo", "--technology", "sky130", "--no-browser"]
+    ) == 0
+
+    assert given["demo"] is True
+    assert given["technology"] == "sky130"
+    assert given["VDD"] is None
