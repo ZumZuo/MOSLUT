@@ -587,7 +587,7 @@ class ProbeResult:
         head = f"{self.profile} {self.device} (ngspice, corner {self.corner})"
 
         if self.seconds:
-            head += f", {self.seconds:.1f} s"
+            head += f", {self.seconds:.{1 if self.seconds >= 1 else 2}f} s"
 
         return [head] + [f"  {status:<8} {message}" for status, message in self.checks]
 
@@ -1011,7 +1011,7 @@ def _probe(args):
         print(
             f"The profile needs changing for "
             f"{', '.join(result.device for result in problems)}. "
-            f"See docs/ngspice.md, section 6."
+            f"See docs/ngspice.md, section 7."
         )
 
         return 1
