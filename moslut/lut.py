@@ -204,6 +204,10 @@ class MOSLUT:
     TOTALS = ("cgg_tot", "cgd_tot", "cgs_tot", "cgb_tot", "cdb_tot",
               "csb_tot")
 
+    # The terminal capacitances, each named by its intrinsic term, whose
+    # total is the same name with "_tot".
+    TERMINAL_PAIRS = ("cgg", "cgd", "cgs", "cgb", "cdb", "csb")
+
     # Recorded only by the extended characterisation deck. A v0
     # database lacks them, so they are loaded when present and the
     # quantities derived from them are offered only then.
@@ -609,6 +613,69 @@ class MOSLUT:
 
         return (quantity,)
 
+    def capacitance_form(self, pair):
+        """
+        How this table gives the terminal capacitance `pair`, one of
+        TERMINAL_PAIRS. It is "stored" when the table stores the total,
+        "assembled" when the total is assembled from the intrinsic term
+        and its overlap or junction, "intrinsic" when there is only the
+        intrinsic term, and None when the table has neither.
+
+        The gate-bulk capacitance has no overlap or junction that a
+        table carries (Cgbo is tiny and scales with the length), so an
+        intrinsic cgb is the whole of it, which we report as
+        "assembled". This is the one place that answers the question,
+        so that the blocks, the interface and check() all agree.
+        """
+
+        pair = str(pair).lower()
+
+        if pair not in self.TERMINAL_PAIRS:
+            raise ValueError(
+                f"'{pair}' is not a terminal capacitance. They are: "
+                f"{', '.join(self.TERMINAL_PAIRS)}."
+            )
+
+        total = f"{pair}_tot"
+
+        if total in self.primitives:
+            return "stored"
+
+        if total in self.available_totals:
+            return "assembled"
+
+        if pair in self.primitives:
+            return "assembled" if pair == "cgb" else "intrinsic"
+
+        return None
+
+    def gives_physical_capacitance(self, *pairs):
+        """
+        True when the table gives every one of the terminal capacitances
+        `pairs` with its overlap and junction included, stored or
+        assembled.
+        """
+
+        return all(
+            self.capacitance_form(pair) in ("stored", "assembled")
+            for pair in pairs
+        )
+
+    @property
+    def saturation_from(self):
+        """
+        What the validity mask takes as the saturation voltage, which is
+        "vdsat" when the table has it, else "vov", else "vstar".
+        """
+
+        if "vdsat" in self.primitives:
+            return "vdsat"
+
+        if "vov" in self.primitives:
+            return "vov"
+
+        return "vstar"
+
     def require(self, *quantities, purpose=None):
         """
         Raise MissingQuantity unless this table can give every one of
@@ -646,6 +713,18 @@ class MOSLUT:
                         f"it up."
                         if parts else "."
                     )
+                )
+
+            # An intrinsic term asked of a table that has only the total,
+            # as an imported one may, is most likely the total that was
+            # meant, so we say the table has that.
+            elif (
+                name in self.TERMINAL_PAIRS
+                and f"{name}_tot" in self.available_totals
+            ):
+                hint = (
+                    f"It does carry {name}_tot, which includes the overlap "
+                    f"or the junction."
                 )
 
             raise MissingQuantity(
@@ -802,17 +881,15 @@ class MOSLUT:
         # one, for instance) still has V* = 2 ID/gm, which is the
         # overdrive in strong inversion and about 2nU_T in weak
         # inversion, so we use that as the last resort.
-        if "vdsat" in self.primitives:
+        criteria["saturation_from"] = self.saturation_from
+
+        if self.saturation_from == "vdsat":
             boundary = self.VDSAT
-            criteria["saturation_from"] = "vdsat"
-        elif "vov" in self.primitives:
+        elif self.saturation_from == "vov":
             boundary = self.VOV
-            criteria["saturation_from"] = "vov"
         else:
             with np.errstate(divide="ignore", invalid="ignore"):
                 boundary = self.get("vstar")
-
-            criteria["saturation_from"] = "vstar"
 
         vds_required = (
             np.maximum(

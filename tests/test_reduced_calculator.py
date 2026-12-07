@@ -323,11 +323,13 @@ def test_refusal_comes_before_any_solve(minimal_lut, monkeypatch):
          f"itself, or the parts cgd and cgdo that make it up."),
         ("totals_lut", "=gm/cgg",
          f"The expression gm/cgg needs cgg, which the {_TABLE} table does "
-         f"not carry."),
+         f"not carry. It does carry cgg_tot, which includes the overlap or "
+         f"the junction."),
         # Width-dependent as well, but the missing array is said first.
         ("totals_lut", "=gm*cgg",
          f"The expression gm*cgg needs cgg, which the {_TABLE} table does "
-         f"not carry."),
+         f"not carry. It does carry cgg_tot, which includes the overlap or "
+         f"the junction."),
     ],
 )
 def test_an_expression_the_table_cant_read_is_refused(

@@ -647,7 +647,8 @@ def test_cap_intrinsic_only_on_a_totals_table_says_what_is_missing(
     assert caught.value.missing == (pair,)
     assert caught.value.table == totals_lut.label
     assert str(caught.value) == (
-        f"The {totals_lut.label} table does not carry {pair}."
+        f"The {totals_lut.label} table does not carry {pair}. It does "
+        f"carry {pair}_tot, which includes the overlap or the junction."
     )
 
 

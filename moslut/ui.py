@@ -1616,11 +1616,9 @@ def _missing(lut, name, purpose=None):
     """
     The MissingQuantity for a name that a table can carry but this one
     doesn't, or None when the table has it or when it is not a quantity
-    at all, which each caller words for itself.
-
-    When the name is an intrinsic capacitance and the table has its
-    total, as a table imported from another simulator does, we say so,
-    as that is most likely what was meant.
+    at all, which each caller words for itself. When the name is an
+    intrinsic capacitance and the table has its total, the message
+    says so, as lut.require() adds that.
     """
 
     key = str(name).lower()
@@ -1632,20 +1630,6 @@ def _missing(lut, name, purpose=None):
         lut.require(key, purpose=purpose)
 
     except MissingQuantity as error:
-        total = f"{key}_tot"
-
-        if error.hint is None and total in lut.TOTALS and lut.has(total):
-            return MissingQuantity(
-                error.quantity,
-                missing=error.missing,
-                table=error.table,
-                purpose=error.purpose,
-                hint=(
-                    f"It does carry {total}, which includes the overlap "
-                    f"or the junction."
-                ),
-            )
-
         return error
 
     return None

@@ -542,8 +542,6 @@ def test_also_report_points_a_totals_table_at_its_total(
     assert intrinsic["raw"] == [None]
     assert result["sections"][0]["note"] == (
         _refusal(lut, "cgd", purpose="the expression gm/cgd")
-        + " It does carry cgd_tot, which includes the overlap or the "
-        "junction."
     )
 
     full = extended_api.calculate({"rows": rows, "expressions": "gm/cgd_tot"})
@@ -681,10 +679,10 @@ def test_a_trace_of_an_intrinsic_term_points_at_the_total(totals_api):
     with pytest.raises(MissingQuantity) as caught:
         totals_api.plot(_chart(lut, {"gm/ID": "5:25"}, ["cgg"]))
 
-    assert str(caught.value) == (
-        _refusal(lut, "cgg")
-        + " It does carry cgg_tot, which includes the overlap or the "
-        "junction."
+    # The pointer at the total comes from the table's own require().
+    assert str(caught.value) == _refusal(lut, "cgg")
+    assert str(caught.value).endswith(
+        "It does carry cgg_tot, which includes the overlap or the junction."
     )
 
 
