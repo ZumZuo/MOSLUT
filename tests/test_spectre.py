@@ -1,0 +1,554 @@
+"""
+The Spectre path: the deck, the run script and reading the results into
+a table. We have no Spectre, so the results are nutbin files we make
+from the analytic fixture with the names and signs that BSIM4 in Spectre
+uses, and the run script runs a fake "spectre" that copies them.
+"""
+
+import gzip
+import os
+import re
+import subprocess
+import warnings
+
+import numpy as np
+import pytest
+
+from moslut import cli, database, nutbin, pdk, spectre
+
+from conftest import W_CHAR, build_arrays, reduced_arrays
+
+
+L = [0.3e-6, 0.54e-6, 0.972e-6]
+VSB = [0.0, 0.5]
+VDS = [0.2, 1.6, 3.0]
+VGS = [round(0.3 * i, 6) for i in range(12)]
+
+
+def _profile_text(library='include "{pdk_root}/models/design.scs" section={section}'):
+    grid = (
+        f"W = {W_CHAR!r}\nL = {L!r}\nVSB = {VSB!r}\nVDS = {VDS!r}\n"
+        f"VGS = {VGS!r}\nvdd = 3.3\n"
+    )
+
+    return f"""
+[pdk]
+name = "demo"
+
+[defaults]
+corners = ["typical", "ff"]
+
+[devices.nfet_03v3]
+type = "nfet"
+{grid}
+
+[devices.pfet_03v3]
+type = "pfet"
+nf = 2
+{grid}
+
+[spectre]
+library = ['{library}']
+corners = {{ typical = "tt", ff = "ff" }}
+instance = "M1 (d g s b) {{model}} l={{L}} w={{W}} nf={{nf}}"
+device = "M1"
+scale = 1e-6
+models = {{ nfet_03v3 = "nch_33", pfet_03v3 = "pch_33" }}
+"""
+
+
+@pytest.fixture
+def profile(tmp_path):
+    path = tmp_path / "demo.toml"
+    path.write_text(_profile_text())
+
+    return pdk.load(path)
+
+
+def _spectre_values(device_type, overlap=True):
+    """
+    The fixture as BSIM4 in Spectre reports it, and the table we expect
+    from it, both on the (L, VSB, VDS, VGS) grid.
+    """
+
+    grid = dict(L=np.array(L), VSB=np.array(VSB), VDS=np.array(VDS), VGS=np.array(VGS))
+    a = build_arrays(**grid, W=W_CHAR, extended=True)
+    s = 1.0 if device_type == "nfet" else -1.0
+    cgdo = a["CGDO"] if overlap else 0.0 * a["CGDO"]
+    cgso = a["CGSO"] if overlap else 0.0 * a["CGSO"]
+
+    values = {
+        "ids": s * a["ID"],
+        "gm": a["GM"],
+        "gds": a["GDS"],
+        "gmbs": a["GMB"],
+        "vth": s * a["VTH"],
+        "vdsat": s * a["VDSAT"],
+        # The gate row includes the overlap and still sums to zero.
+        "cgg": a["CGG"] + cgso + cgdo,
+        "cgd": a["CGD"] - cgdo,
+        "cgs": a["CGS"] - cgso,
+        "cgb": a["CGB"],
+        "cdb": a["CDB"],
+        "csb": a["CSB"],
+        "cjd": a["CAPBD"],
+        "cjs": a["CAPBS"],
+        "cggbo": a["CGG"],
+        "cgdbo": -a["CGD"],
+        "cgsbo": -a["CGS"],
+    }
+
+    r = reduced_arrays(**grid, W=W_CHAR)
+    expected = {
+        "ID": a["ID"], "GM": a["GM"], "GDS": a["GDS"], "GMB": a["GMB"],
+        "VTH": a["VTH"], "VDSAT": a["VDSAT"],
+        **{k: r[k] for k in ("CGG_TOT", "CGD_TOT", "CGS_TOT", "CGB_TOT", "CDB_TOT", "CSB_TOT")},
+    }
+
+    return values, expected
+
+
+def _length_plots(values, index, device_type, order=None):
+    """The plots of one length, as Spectre writes them."""
+
+    s = 1.0 if device_type == "nfet" else -1.0
+    names = order or list(spectre.SAVED)
+    plots = []
+
+    for j, vsb in enumerate(VSB):
+        for k, vds in enumerate(VDS):
+            columns = [
+                np.array(VGS),
+                np.full(len(VGS), s * vds),
+                np.full(len(VGS), -s * vsb),
+            ] + [values[name][index, j, k] for name in names]
+            plots.append(
+                (
+                    f"DC Analysis `swsb-{j:03d}_swds-{k:03d}_swgs': "
+                    f"moslut_gs = ({VGS[0]} -> {VGS[-1]})",
+                    ["moslut_gs", "d", "b"] + [f"M1:{n}" for n in names],
+                    ["sweep", "V", "V"] + [""] * len(names),
+                    np.column_stack(columns),
+                )
+            )
+
+    return plots
+
+
+def _fabricate(folder, values, device_type, *, suffix=".raw.gz", byte_order=">",
+               order=None):
+    results = folder / spectre.RESULTS
+    results.mkdir(parents=True, exist_ok=True)
+
+    for index in range(len(L)):
+        nutbin.write(
+            results / f"L{index:03d}{suffix}",
+            _length_plots(values, index, device_type, order),
+            title=f"// moslut demo L={L[index]}",
+            byte_order=byte_order,
+        )
+
+    (folder / spectre.MANIFEST).write_text(
+        "moslut_deck=1\nspectre=@(#)$CDS: spectre version 23.1.0 64bit\n"
+    )
+
+
+def _deck(profile, folder, device="nfet_03v3", corner="typical"):
+    return spectre.save_deck(
+        spectre.write_deck(profile, device, corner, pdk_root="/pdk"), folder
+    )
+
+
+def _assert_table(path, expected, device_type):
+    with np.load(path) as table:
+        assert str(table["device_type"]) == device_type
+        np.testing.assert_allclose(table["L"], L)
+        np.testing.assert_allclose(table["VGS"], VGS)
+
+        for name, wanted in expected.items():
+            np.testing.assert_allclose(
+                table[name], wanted, rtol=1e-12, atol=1e-30, err_msg=name
+            )
+
+
+# ----------------------------------------------------------------------
+# Reading results into a table
+# ----------------------------------------------------------------------
+
+@pytest.mark.parametrize("device_type", ["nfet", "pfet"])
+def test_the_table_equals_the_fixture(profile, tmp_path, device_type):
+    device = f"{device_type}_03v3"
+    folder = _deck(profile, tmp_path / "deck", device)
+    values, expected = _spectre_values(device_type)
+    _fabricate(folder, values, device_type)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", spectre.SpectreWarning)
+        path = spectre.read(folder, profile, device, "typical", dtype="float64")
+
+    assert path.name == "demo_" + device + "_typical.npz"
+    _assert_table(path, expected, device_type)
+
+    with np.load(path) as table:
+        assert str(table["simulator"]).startswith("@(#)$CDS: spectre version 23.1")
+        assert str(table["profile_sha256"]) == profile.sha256
+        assert str(table["corner"]) == "typical"
+
+    assert database.check(path).ok
+
+
+def test_uncompressed_little_endian_results_and_another_variable_order(profile, tmp_path):
+    folder = _deck(profile, tmp_path / "deck")
+    values, expected = _spectre_values("nfet")
+    _fabricate(
+        folder, values, "nfet", suffix=".raw", byte_order="<",
+        order=list(reversed(spectre.SAVED)),
+    )
+
+    path = spectre.read(folder, profile, "nfet_03v3", dtype="float64", warn=print)
+    _assert_table(path, expected, "nfet")
+
+
+def test_a_truncated_result_is_refused(profile, tmp_path):
+    folder = _deck(profile, tmp_path / "deck")
+    values, _ = _spectre_values("nfet")
+    _fabricate(folder, values, "nfet")
+
+    path = folder / spectre.RESULTS / "L001.raw.gz"
+    content = gzip.decompress(path.read_bytes())
+    path.write_bytes(gzip.compress(content[: len(content) - 100]))
+
+    with pytest.raises(ValueError, match="truncated"):
+        spectre.read(folder, profile, "nfet_03v3")
+
+
+def test_a_missing_length_says_to_run_again(profile, tmp_path):
+    folder = _deck(profile, tmp_path / "deck")
+    values, _ = _spectre_values("nfet")
+    _fabricate(folder, values, "nfet")
+    (folder / spectre.RESULTS / "L002.raw.gz").unlink()
+
+    with pytest.raises(ValueError, match="L002.*run.sh again"):
+        spectre.read(folder, profile, "nfet_03v3")
+
+
+def test_plots_out_of_order_are_refused(profile, tmp_path):
+    folder = _deck(profile, tmp_path / "deck")
+    values, _ = _spectre_values("nfet")
+    _fabricate(folder, values, "nfet")
+
+    plots = _length_plots(values, 0, "nfet")
+    plots[0], plots[1] = plots[1], plots[0]
+    nutbin.write(folder / spectre.RESULTS / "L000.raw.gz", plots)
+
+    with pytest.raises(ValueError, match="sweep indices"):
+        spectre.read(folder, profile, "nfet_03v3")
+
+
+def test_a_wrong_device_path_lists_what_is_there(profile, tmp_path):
+    folder = tmp_path / "deck"
+    values, _ = _spectre_values("nfet")
+    _fabricate(folder, values, "nfet")
+    text = _profile_text().replace('device = "M1"', 'device = "X1.M0"')
+    other = tmp_path / "other.toml"
+    other.write_text(text)
+
+    with pytest.raises(ValueError, match="X1.M0:ids.*M1:ids"):
+        spectre.read(folder, pdk.load(other), "nfet_03v3")
+
+
+def test_a_deck_for_another_device_is_refused(profile, tmp_path):
+    folder = _deck(profile, tmp_path / "deck", "pfet_03v3")
+
+    with pytest.raises(ValueError, match="device 'pfet_03v3'"):
+        spectre.read(folder, profile, "nfet_03v3")
+
+
+def test_totals_without_the_overlap_are_warned_about(profile, tmp_path):
+    folder = _deck(profile, tmp_path / "deck")
+    values, _ = _spectre_values("nfet", overlap=False)
+    _fabricate(folder, values, "nfet")
+    seen = []
+
+    spectre.read(folder, profile, "nfet_03v3", warn=seen.append)
+
+    assert any("does not seem to be included" in text for text in seen)
+
+
+def test_parts_that_do_not_add_up_are_warned_about(profile, tmp_path):
+    folder = _deck(profile, tmp_path / "deck")
+    values, _ = _spectre_values("nfet")
+    values["cggbo"] = 0.5 * values["cggbo"]
+    _fabricate(folder, values, "nfet")
+    seen = []
+
+    spectre.read(folder, profile, "nfet_03v3", warn=seen.append)
+
+    assert any("don't agree" in text for text in seen)
+
+
+def test_positive_gate_terms_are_taken_as_they_are(profile, tmp_path):
+    folder = _deck(profile, tmp_path / "deck")
+    values, expected = _spectre_values("nfet")
+
+    for name in ("cgd", "cgs", "cgb", "cdb", "csb"):
+        values[name] = -values[name]
+
+    _fabricate(folder, values, "nfet")
+    seen = []
+
+    path = spectre.read(folder, profile, "nfet_03v3", dtype="float64", warn=seen.append)
+
+    assert any("positive values" in text for text in seen)
+    _assert_table(path, expected, "nfet")
+
+
+def test_a_gate_row_that_does_not_close_is_refused(profile, tmp_path):
+    folder = _deck(profile, tmp_path / "deck")
+    values, _ = _spectre_values("nfet")
+    values["cgb"] = 3.0 * values["cgb"] + 0.2 * values["cgg"]
+    _fabricate(folder, values, "nfet")
+
+    with pytest.raises(ValueError, match="doesn't close"):
+        spectre.read(folder, profile, "nfet_03v3")
+
+
+def test_a_pfet_whose_current_is_positive_is_warned_about(profile, tmp_path):
+    folder = _deck(profile, tmp_path / "deck", "pfet_03v3")
+    values, expected = _spectre_values("pfet")
+    values["ids"] = -values["ids"]
+    values["vth"] = -values["vth"]
+    _fabricate(folder, values, "pfet")
+    seen = []
+
+    path = spectre.read(folder, profile, "pfet_03v3", dtype="float64", warn=seen.append)
+
+    assert any("ids is positive" in text for text in seen)
+    _assert_table(path, expected, "pfet")
+
+
+# ----------------------------------------------------------------------
+# The deck
+# ----------------------------------------------------------------------
+
+def _numbers(text, name):
+    match = re.search(name + r"[^\n]*?values=\[(.*?)\]", text, re.S)
+
+    return [float(v) for v in match.group(1).replace("\\", " ").split()]
+
+
+@pytest.mark.parametrize("device_type", ["nfet", "pfet"])
+def test_the_netlist_sweeps_the_grid_and_saves_the_quantities(profile, device_type):
+    files = spectre.write_deck(profile, f"{device_type}_03v3", "ff", pdk_root="/pdk")
+    body = files["device.scs"]
+
+    assert sorted(files) == sorted(
+        ["device.scs", "L000.scs", "L001.scs", "L002.scs", "run.sh", "README.txt", "deck.json"]
+    )
+    assert 'include "/pdk/models/design.scs" section=ff' in body
+    assert body.startswith("// moslut characterisation: demo")
+    assert "simulator lang=spectre" in body
+    assert "rawfmt=nutbin" in body
+
+    model = "nch_33" if device_type == "nfet" else "pch_33"
+    nf = 1 if device_type == "nfet" else 2
+    assert f"M1 (d g s b) {model} l=moslut_l w=2 nf={nf}" in body
+
+    assert _numbers(body, "swsb sweep param=moslut_sb") == VSB
+    assert _numbers(body, "swds sweep param=moslut_ds") == VDS
+    assert _numbers(body, "swgs dc param=moslut_gs") == VGS
+
+    saved = re.findall(r"M1:(\w+)", body)
+    assert saved == list(spectre.SAVED)
+
+    if device_type == "nfet":
+        assert "vsource dc=moslut_gs" in body
+        assert "(b 0) vsource dc=-moslut_sb" in body
+    else:
+        assert "vsource dc=-moslut_gs" in body
+        assert "vsource dc=-moslut_ds" in body
+        assert "(b 0) vsource dc=moslut_sb" in body
+
+    for index, length in enumerate(L):
+        netlist = files[f"L{index:03d}.scs"]
+        assert netlist.startswith("// moslut demo")
+        assert f"parameters moslut_l={length / 1e-6:.12g}" in netlist
+        assert 'include "device.scs"' in netlist
+
+
+def test_a_corner_the_spectre_setup_lacks_is_refused(profile):
+    with pytest.raises(ValueError, match="corner"):
+        spectre.write_deck(profile, "nfet_03v3", "ss", pdk_root="/pdk")
+
+
+# ----------------------------------------------------------------------
+# The run script, with a fake spectre
+# ----------------------------------------------------------------------
+
+FAKE_SPECTRE = r"""#!/bin/sh
+echo "$*" >> "$FAKE_LOG"
+
+if [ "$1" = "-version" ]; then
+    echo "@(#)\$CDS: spectre version 23.1.0 64bit (fake)"
+    exit 0
+fi
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -raw) raw=$2; shift 2 ;;
+        =log) log=$2; shift 2 ;;
+        -format) shift 2 ;;
+        *) netlist=$1; shift ;;
+    esac
+done
+
+name=$(basename "$netlist" .scs)
+
+if [ "$name" = "$FAKE_FAIL" ]; then
+    echo "spectre completes with 1 error" > "$log"
+    exit 1
+fi
+
+cp "$FAKE_STASH/$name.raw" "$raw"
+echo "spectre completes with 0 errors, 0 warnings, and 0 notices." > "$log"
+"""
+
+
+@pytest.fixture
+def fake_spectre(tmp_path):
+    """A fake spectre on PATH that copies results made from the fixture."""
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    command = bin_dir / "spectre"
+    command.write_text(FAKE_SPECTRE)
+    command.chmod(0o755)
+
+    stash = tmp_path / "stash"
+    stash.mkdir()
+    values, expected = _spectre_values("nfet")
+
+    for index in range(len(L)):
+        nutbin.write(stash / f"L{index:03d}.raw", _length_plots(values, index, "nfet"))
+
+    environment = dict(
+        os.environ,
+        PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        FAKE_LOG=str(tmp_path / "calls.log"),
+        FAKE_STASH=str(stash),
+        FAKE_FAIL="",
+    )
+
+    return environment, expected, tmp_path / "calls.log"
+
+
+def test_the_run_script_is_valid_sh(profile, tmp_path):
+    folder = _deck(profile, tmp_path / "deck")
+
+    subprocess.run(["sh", "-n", str(folder / "run.sh")], check=True)
+
+
+def test_the_run_script_resumes_and_compresses(profile, tmp_path, fake_spectre):
+    environment, expected, calls = fake_spectre
+    folder = _deck(profile, tmp_path / "deck")
+    results = folder / spectre.RESULTS
+
+    first = subprocess.run(
+        ["sh", "run.sh"], cwd=folder, capture_output=True, text=True,
+        env=dict(environment, FAKE_FAIL="L001"),
+    )
+
+    assert first.returncode == 1
+    assert "L001: spectre failed" in first.stderr
+    assert (results / "L000.raw.gz").is_file()
+    assert not (results / "L001.raw.gz").exists()
+    assert (results / "L002.raw.gz").is_file()
+
+    second = subprocess.run(
+        ["sh", "run.sh"], cwd=folder, capture_output=True, text=True, env=environment
+    )
+
+    assert second.returncode == 0, second.stderr
+    assert "L000: done before, skipped" in second.stdout
+    assert "L001: done" in second.stdout
+
+    runs = [line for line in calls.read_text().splitlines() if "-raw" in line]
+    assert len(runs) == 4  # L000, L001 (failed), L002, then L001 again
+
+    for index in range(3):
+        name = f"L{index:03d}"
+        assert gzip.decompress((results / f"{name}.raw.gz").read_bytes())[:6] == b"Title:"
+        assert not (results / f"{name}.raw").exists()
+
+    manifest = (folder / spectre.MANIFEST).read_text()
+    assert f"profile_sha256={profile.sha256}" in manifest
+    assert "spectre=@(#)$CDS: spectre version 23.1.0" in manifest
+    assert "L001 failed" in manifest
+
+    path = spectre.read(folder, profile, "nfet_03v3", dtype="float64")
+    _assert_table(path, expected, "nfet")
+
+
+def test_characterise_runs_the_deck_and_writes_the_table(profile, tmp_path, fake_spectre, monkeypatch):
+    environment, expected, _ = fake_spectre
+
+    for key in ("PATH", "FAKE_LOG", "FAKE_STASH", "FAKE_FAIL"):
+        monkeypatch.setenv(key, environment[key])
+
+    path = spectre.characterise(
+        profile, "nfet_03v3", "typical", pdk_root="/pdk", out_dir=tmp_path / "out",
+        keep_raw=True, dtype="float64",
+    )
+
+    assert path == tmp_path / "out" / "demo_nfet_03v3_typical.npz"
+    assert (tmp_path / "out" / "demo_nfet_03v3_typical_spectre" / "results").is_dir()
+    _assert_table(path, expected, "nfet")
+
+
+def test_characterise_without_spectre_points_at_the_split_path(profile, tmp_path):
+    with pytest.raises(RuntimeError, match="moslut spectre deck.*moslut spectre read"):
+        spectre.characterise(
+            profile, "nfet_03v3", pdk_root="/pdk", out_dir=tmp_path,
+            spectre="no-such-spectre-here",
+        )
+
+
+# ----------------------------------------------------------------------
+# The command line
+# ----------------------------------------------------------------------
+
+def test_the_commands_write_a_deck_and_read_it(profile, tmp_path, capsys):
+    folder = tmp_path / "deck"
+
+    status = cli.main(
+        ["spectre", "deck", str(profile.path), "--device", "nfet_03v3",
+         "--pdk-root", "/pdk", "-o", str(folder)]
+    )
+
+    assert status == 0
+    assert (folder / "run.sh").is_file()
+
+    values, expected = _spectre_values("nfet")
+    _fabricate(folder, values, "nfet")
+    table = tmp_path / "t.npz"
+
+    status = cli.main(
+        ["spectre", "read", str(folder), "--profile", str(profile.path),
+         "--device", "nfet_03v3", "-o", str(table), "--dtype", "float64"]
+    )
+
+    assert status == 0
+    assert "Wrote" in capsys.readouterr().out
+    _assert_table(table, expected, "nfet")
+
+
+def test_the_read_command_reports_a_problem_plainly(profile, tmp_path, capsys):
+    folder = _deck(profile, tmp_path / "deck")
+
+    status = cli.main(
+        ["spectre", "read", str(folder), "--profile", str(profile.path),
+         "--device", "nfet_03v3"]
+    )
+
+    assert status == 1
+    assert "moslut spectre read:" in capsys.readouterr().err

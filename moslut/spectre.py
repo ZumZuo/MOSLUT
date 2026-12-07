@@ -1,0 +1,1117 @@
+"""
+This module is the Spectre path, which lets someone with Cadence
+Spectre build their own tables with moslut, including when Spectre runs
+on a remote server. It has not been tested against a live Spectre, as
+we don't have one, so everything here was written from the Spectre
+manuals and from real nutbin files that other projects publish, and it
+is tested on files we make ourselves in the same format.
+
+The path has three steps, which may run on different machines:
+
+    write_deck()     writes a folder with a command-line Spectre netlist
+                     per length, a POSIX shell script that runs them and
+                     a README, on any machine with moslut
+    run.sh           runs on the machine with Spectre and needs nothing
+                     else (no Python and no moslut), writing one
+                     gzip-compressed nutbin file per length
+    read()           reads the folder once it is copied back and writes
+                     the table through database.write()
+
+characterise() does all three in one go, for when moslut is installed
+on the machine that has Spectre.
+
+The netlist
+-----------
+We run Spectre once per length, as a binned model can change its bin
+when the length is swept inside one run, and this also means a long run
+can be resumed and copied back in pieces. Each length's netlist sweeps
+the body bias, then VDS, then a dc analysis over VGS, with every list of
+values written out so that the grid is exactly the profile's. The source
+is at ground and the sweeps set source-referenced magnitudes, so for a
+PFET the sources are driven with the opposite sign, as in the flows of
+Murmann and of pygmid. We save only the operating-point quantities we
+use, under their names for BSIM4 in Spectre, and the drain, gate and
+bulk nodes, which let read() check that each point is the bias it
+should be.
+
+Signs and units
+---------------
+ID comes from ids, which is the channel current, and not from id, which
+also carries the gate tunnelling current. We take the polarity from the
+data rather than assume it: ids must have one sign wherever the current
+is large, and ID = s * ids and VTH = s * vth with s that sign, which is
+-1 for a PFET in BSIM4. GM, GDS and GMB (from gmbs) are positive for
+both polarities, and VDSAT is stored as a magnitude only when its sign
+is the same at every point.
+
+Capacitance
+-----------
+BSIM4 in Spectre reports the 4 x 4 matrix c_ij = dQi/dVj with its signs
+(the diagonal positive and the gate row's other entries negative), where
+the gate terms already include the overlap and fringing capacitance,
+while the junction capacitances cjd and cjs are reported apart from it.
+We therefore store the six totals, which are
+
+    CGG_TOT = cgg            CGD_TOT = -cgd          CGS_TOT = -cgs
+    CGB_TOT = -cgb           CDB_TOT = cjd - cdb     CSB_TOT = cjs - csb
+
+and not the intrinsic matrix with CGDO, CGSO, CAPBD and CAPBS. The
+reason is that Spectre doesn't give us the intrinsic matrix: its cgd and
+cgs already hold the overlap, so storing them as the intrinsic CGD and
+CGS would count the overlap twice once a feature adds CGDO to them, and
+the intrinsic-only values (cggbo, cgdbo and the rest) are only nine of
+the sixteen and are untested. The totals are what the design features
+use, so nothing is lost for them.
+
+We check the convention on the data before using it. The gate row of a
+signed matrix sums to zero, so if |cgg + cgd + cgs + cgb| is small we
+take the signed form above, and if instead |cgg - cgd - cgs - cgb| is
+small (a model that reports the gate terms as positive values) we use
+them as they are, while if neither is small we refuse the folder. In
+addition, the deck saves the intrinsic gate terms cggbo, cgdbo and
+cgsbo, so we can check that the overlap really is inside cgd and cgs,
+which means -cgd - |cgdbo| and -cgs - |cgsbo| are not negative and add
+up to about cgg - |cggbo|, and we warn when they don't.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import warnings
+from pathlib import Path
+
+import numpy as np
+
+from . import database, nutbin
+from . import pdk as pdk_module
+
+
+__all__ = [
+    "SAVED",
+    "SpectreWarning",
+    "write_deck",
+    "save_deck",
+    "read",
+    "characterise",
+    "spectre_version",
+]
+
+
+# The operating-point quantities the deck saves, under their names for
+# BSIM4 in Spectre.
+SAVED = (
+    "ids", "gm", "gds", "gmbs", "vth", "vdsat",
+    "cgg", "cgd", "cgs", "cgb", "cdb", "csb", "cjd", "cjs",
+    "cggbo", "cgdbo", "cgsbo",
+)
+
+REQUIRED = ("ids", "gm", "gds")
+
+RESULTS = "results"
+
+DECK_INFO = "deck.json"
+
+MANIFEST = "manifest.txt"
+
+# These are our names in the netlist, with a prefix so that they can't
+# meet a parameter of the PDK's library.
+_GS, _DS, _SB, _L = "moslut_gs", "moslut_ds", "moslut_sb", "moslut_l"
+
+# The sweeps are named without "_" or "-", which Spectre uses in the
+# plot names it makes from them.
+_SWEEPS = ("swsb", "swds", "swgs")
+
+# Spectre's own limit on a sweep's index is three digits.
+_MOST_VALUES = 999
+
+
+class SpectreWarning(UserWarning):
+    """Something in Spectre's output that is worth a look."""
+
+
+def _number(value):
+    return f"{float(value):.12g}"
+
+
+def _values(values, indent):
+    """A values=[...] list, broken over lines with backslashes."""
+
+    numbers = [_number(v) for v in values]
+    lines = []
+
+    for start in range(0, len(numbers), 10):
+        lines.append(" ".join(numbers[start:start + 10]))
+
+    joint = " \\\n" + " " * indent
+
+    return "values=[" + joint.join(lines) + "]"
+
+
+def _length_name(index):
+    return f"L{index:03d}"
+
+
+# ----------------------------------------------------------------------
+# The deck
+# ----------------------------------------------------------------------
+
+def _device_and_setup(profile, device):
+    if not isinstance(profile, pdk_module.Profile):
+        profile = pdk_module.load(profile)
+
+    device = device if isinstance(device, pdk_module.Device) else profile.device(device)
+
+    return profile, device, profile.simulator("spectre")
+
+
+def _body(profile, device, setup, corner, pdk_root):
+    needs_root = any("{pdk_root}" in line for line in setup.library)
+    root = profile.root(pdk_root) if needs_root else ""
+
+    sign = 1 if device.type == "nfet" else -1
+    flip = "" if sign == 1 else "-"
+    back = "-" if sign == 1 else ""
+
+    instance = (
+        setup.instance.replace("{model}", setup.model(device))
+        .replace("{L}", _L)
+        .replace("{W}", _number(setup.length(device.W)))
+        .replace("{nf}", str(device.nf))
+    )
+
+    path = setup.device
+    saves = [f"{path}:{name}" for name in SAVED]
+    save_lines = []
+
+    for start in range(0, len(saves), 6):
+        save_lines.append(" ".join(saves[start:start + 6]))
+
+    for axis, values in (("VSB", device.VSB), ("VDS", device.VDS), ("VGS", device.VGS)):
+        if len(values) > _MOST_VALUES:
+            raise ValueError(
+                f"{device.name} has {len(values)} values of {axis}, and a "
+                f"Spectre sweep takes at most {_MOST_VALUES}."
+            )
+
+    lines = [
+        f"// moslut characterisation: {profile.name} {device.name} {corner}",
+        "simulator lang=spectre",
+        "global 0",
+        "",
+        "// The PDK's models at this corner",
+        *setup.library_lines(corner, root),
+        *setup.options,
+        "",
+        f"parameters {_GS}=0 {_DS}=0 {_SB}=0",
+        "",
+        "// The device, with its source at ground. The sweeps set",
+        "// source-referenced magnitudes, which a PFET takes with the",
+        "// opposite sign.",
+        instance,
+        f"moslut_vg (g 0) vsource dc={flip}{_GS}",
+        f"moslut_vd (d 0) vsource dc={flip}{_DS}",
+        f"moslut_vb (b 0) vsource dc={back}{_SB}",
+        "moslut_vs (s 0) vsource dc=0",
+        "",
+        "save d b",
+        "save " + " \\\n     ".join(save_lines),
+        "",
+        f"moslutOptions options temp={_number(device.temperature)} "
+        f"rawfmt=nutbin save=selected",
+        "",
+        f"{_SWEEPS[0]} sweep param={_SB} {_values(device.VSB, 4)} {{",
+        f"  {_SWEEPS[1]} sweep param={_DS} {_values(device.VDS, 6)} {{",
+        f"    {_SWEEPS[2]} dc param={_GS} {_values(device.VGS, 8)}",
+        "  }",
+        "}",
+        "",
+    ]
+
+    return "\n".join(lines)
+
+
+def _length_netlist(profile, device, setup, corner, index, length):
+    # The first line of a Spectre netlist is its title, which Spectre
+    # writes into the rawfile, so the file says what it holds.
+    return "\n".join(
+        [
+            f"// moslut {profile.name} {device.name} {corner} "
+            f"L={_number(length)} index={index}",
+            "simulator lang=spectre",
+            f"parameters {_L}={_number(setup.length(length))}",
+            'include "device.scs"',
+            "",
+        ]
+    )
+
+
+_RUN = r"""#!/bin/sh
+# This runs the moslut characterisation of @DEVICE@ (@PROFILE@, @CORNER@)
+# with Spectre, one length at a time, and needs nothing but Spectre and
+# the PDK. See README.txt.
+#
+#     sh run.sh              runs every length that isn't done yet
+#     sh run.sh L000 L001    runs only these lengths
+#
+# SPECTRE names the command (spectre by default) and SPECTRE_FLAGS adds
+# options to every run, for example SPECTRE_FLAGS="+aps".
+
+cd "$(dirname "$0")" || exit 1
+here=$(pwd)
+
+SPECTRE=${SPECTRE:-spectre}
+SPECTRE_FLAGS=${SPECTRE_FLAGS:-}
+
+if ! command -v "$SPECTRE" >/dev/null 2>&1; then
+    echo "run.sh: '$SPECTRE' is not on PATH. Set up Cadence first, or set SPECTRE." >&2
+    exit 1
+fi
+
+mkdir -p @RESULTS@
+
+if [ ! -f @MANIFEST@ ]; then
+    {
+        echo "moslut_deck=1"
+        echo "profile=@PROFILE@"
+        echo "profile_sha256=@SHA@"
+        echo "device=@DEVICE@"
+        echo "corner=@CORNER@"
+        echo "lengths=@COUNT@"
+    } > @MANIFEST@
+fi
+
+version=$("$SPECTRE" -version 2>&1 | head -n 1)
+echo "spectre=$version" >> @MANIFEST@
+echo "started=$(date)" >> @MANIFEST@
+
+if [ $# -gt 0 ]; then
+    lengths="$*"
+else
+    lengths="@LENGTHS@"
+fi
+
+failed=0
+
+for name in $lengths; do
+    out="$here/@RESULTS@/$name"
+
+    if [ ! -f "$name.scs" ]; then
+        echo "$name: there is no $name.scs" >&2
+        failed=1
+        continue
+    fi
+
+    # A length is done once its compressed file is complete, as we
+    # write it under another name and rename it at the end.
+    if [ -s "$out.raw.gz" ] && gzip -t "$out.raw.gz" 2>/dev/null; then
+        echo "$name: done before, skipped"
+        continue
+    fi
+
+    rm -rf "$out.raw" "$out.raw.gz" "$out.raw.gz.part" "$out.raw.psf"
+    echo "$name: running"
+
+    # shellcheck disable=SC2086
+    "$SPECTRE" $SPECTRE_FLAGS -format nutbin -raw "$out.raw" =log "$out.log" "$name.scs"
+    status=$?
+
+    if [ $status -ne 0 ] || ! grep -q "completes with 0 errors" "$out.log" 2>/dev/null; then
+        echo "$name: spectre failed (exit status $status), see @RESULTS@/$name.log" >&2
+        echo "$name failed $(date)" >> @MANIFEST@
+        failed=1
+        continue
+    fi
+
+    if [ ! -f "$out.raw" ] || [ "$(head -c 6 "$out.raw")" != "Title:" ]; then
+        echo "$name: spectre did not write a nutbin file at @RESULTS@/$name.raw" >&2
+        echo "$name failed $(date)" >> @MANIFEST@
+        failed=1
+        continue
+    fi
+
+    gzip -c "$out.raw" > "$out.raw.gz.part" && mv "$out.raw.gz.part" "$out.raw.gz" && rm -f "$out.raw"
+    rm -rf "$out.raw.psf"
+    echo "$name done $(date)" >> @MANIFEST@
+    echo "$name: done"
+done
+
+if [ $failed -ne 0 ]; then
+    echo "Some lengths failed. Running sh run.sh again retries them and skips the rest." >&2
+    exit 1
+fi
+
+echo "Every length is done. Copy @RESULTS@/ and @MANIFEST@ back to where moslut is."
+"""
+
+
+_README = """\
+moslut characterisation deck for {device} ({profile}, corner {corner})
+
+This folder was written by moslut {version} and runs on any machine
+with Spectre and the PDK, without Python or moslut. The netlists include
+the PDK's models from
+
+{libraries}
+
+so that path must exist on the machine where Spectre runs (pass
+--pdk-root to "moslut spectre deck" if it is somewhere else there).
+
+To run it, copy the folder to the server, then
+
+    cd {folder}
+    sh run.sh
+
+which runs Spectre once per length ({count} lengths of {points} points
+each) and writes results/L000.raw.gz and so on, along with a log per
+length and manifest.txt. If the run stops, running "sh run.sh" again
+skips the lengths that are done. "sh run.sh L000 L001" runs only those
+lengths, so the work can be split between machines.
+
+When it says that every length is done, copy results/ and manifest.txt
+back into this folder on the machine with moslut, for example with
+
+    rsync -av server:{folder}/results server:{folder}/manifest.txt .
+
+and read them into a table with
+
+    moslut spectre read . --profile {profile_arg} --device {device} --corner {corner} -o {table}
+
+The files here are:
+
+    device.scs     the device, the sources, the saves and the sweeps
+    L000.scs ...   one netlist per length, which includes device.scs
+    run.sh         the run script
+    deck.json      the grid, which "moslut spectre read" checks against
+"""
+
+
+def write_deck(profile, device, corner=None, pdk_root=None):
+    """
+    The files of a Spectre characterisation of `device` at `corner`, as
+    a dict of file name -> text, which save_deck() writes into a folder.
+
+    `profile` is a Profile or what pdk.load() takes, and `pdk_root` is
+    the folder the PDK is installed in on the machine that runs Spectre,
+    which defaults to the profile's pdk_root and then to PDK_ROOT.
+    """
+
+    from . import __version__
+
+    profile, device, setup = _device_and_setup(profile, device)
+    corner = corner or device.corners[0]
+
+    # This checks the corner against both the device and the setup.
+    profile.table_meta(device, corner, "spectre")
+    setup.section(corner)
+
+    files = {"device.scs": _body(profile, device, setup, corner, pdk_root)}
+    names = []
+
+    for index, length in enumerate(device.L):
+        name = _length_name(index)
+        names.append(name)
+        files[f"{name}.scs"] = _length_netlist(
+            profile, device, setup, corner, index, length
+        )
+
+    replacements = {
+        "@DEVICE@": device.name,
+        "@PROFILE@": profile.name,
+        "@CORNER@": corner,
+        "@SHA@": profile.sha256,
+        "@COUNT@": str(len(names)),
+        "@LENGTHS@": " ".join(names),
+        "@RESULTS@": RESULTS,
+        "@MANIFEST@": MANIFEST,
+    }
+    run = _RUN
+
+    for key, value in replacements.items():
+        run = run.replace(key, value)
+
+    files["run.sh"] = run
+
+    needs_root = any("{pdk_root}" in line for line in setup.library)
+    root = profile.root(pdk_root) if needs_root else ""
+
+    files["README.txt"] = _README.format(
+        device=device.name,
+        profile=profile.name,
+        profile_arg=profile.path if profile.path else profile.name,
+        corner=corner,
+        version=__version__,
+        libraries="\n".join(
+            "    " + line for line in setup.library_lines(corner, root)
+        ),
+        folder=f"{profile.name}_{device.name}_{corner}",
+        count=len(names),
+        points=len(device.VSB) * len(device.VDS) * len(device.VGS),
+        table=profile.table_name(device, corner),
+    )
+
+    files[DECK_INFO] = json.dumps(
+        {
+            "moslut_deck": 1,
+            "profile": profile.name,
+            "profile_sha256": profile.sha256,
+            "device": device.name,
+            "device_type": device.type,
+            "corner": corner,
+            "device_path": setup.device,
+            "L": list(device.L),
+            "VSB": list(device.VSB),
+            "VDS": list(device.VDS),
+            "VGS": list(device.VGS),
+            "lengths": names,
+            "saved": list(SAVED),
+        },
+        indent=1,
+    ) + "\n"
+
+    return files
+
+
+def save_deck(files, folder):
+    """Write the files of write_deck() into `folder` and return it."""
+
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+
+    for name, text in files.items():
+        path = folder / name
+        path.write_text(text)
+
+        if name.endswith(".sh"):
+            path.chmod(0o755)
+
+    return folder
+
+
+# ----------------------------------------------------------------------
+# Reading the results
+# ----------------------------------------------------------------------
+
+def _manifest(folder):
+    path = Path(folder) / MANIFEST
+    entries = {}
+
+    if path.is_file():
+        for line in path.read_text(errors="replace").splitlines():
+            if "=" in line:
+                key, value = line.split("=", 1)
+                entries.setdefault(key.strip(), []).append(value.strip())
+
+    return entries
+
+
+def spectre_version(folder):
+    """
+    Spectre's version line for the results in `folder`, from the
+    manifest the run script writes, else from a log, else "spectre".
+    """
+
+    folder = Path(folder)
+    versions = [v for v in _manifest(folder).get("spectre", []) if v]
+
+    if versions:
+        version = versions[-1]
+        return version if "spectre" in version.lower() else f"spectre {version}"
+
+    for log in sorted((folder / RESULTS).glob("*.log")):
+        for line in log.read_text(errors="replace").splitlines()[:40]:
+            if re.search(r"spectre.*version|version.*spectre", line, re.I):
+                return line.strip()
+
+    return "spectre"
+
+
+def _result_file(folder, name):
+    for base in (Path(folder) / RESULTS, Path(folder)):
+        for suffix in (".raw.gz", ".raw"):
+            path = base / f"{name}{suffix}"
+
+            if path.is_file():
+                return path
+
+    return None
+
+
+def _close(found, wanted):
+    wanted = np.asarray(wanted, dtype=float)
+
+    return found.shape == wanted.shape and np.allclose(
+        found, wanted, rtol=1e-6, atol=1e-9
+    )
+
+
+def _plot_indices(name):
+    """The sweep indices in a plot name such as swsb-001_swds-012_swgs."""
+
+    return [int(index) for index in re.findall(r"-(\d+)(?=_)", name)]
+
+
+def _read_length(path, device, device_path, index):
+    """The saved quantities of one length, each of shape (VSB, VDS, VGS)."""
+
+    n_vsb, n_vds, n_vgs = len(device.VSB), len(device.VDS), len(device.VGS)
+    sign = 1.0 if device.type == "nfet" else -1.0
+
+    plots = nutbin.read(path)
+
+    if len(plots) != n_vsb * n_vds:
+        raise ValueError(
+            f"{path.name} has {len(plots)} plots, but the grid has "
+            f"{n_vsb} x {n_vds} = {n_vsb * n_vds} (VSB x VDS), so the run "
+            f"for this length didn't finish."
+        )
+
+    found = {}
+
+    for position, plot in enumerate(plots):
+        j, k = divmod(position, n_vds)
+        where = f"{path.name}, plot {position} ('{plot.name}')"
+
+        indices = _plot_indices(plot.name)
+
+        if len(indices) >= 2 and indices[-2:] != [j, k]:
+            raise ValueError(
+                f"{where} has the sweep indices {indices[-2:]}, where we "
+                f"expected [{j}, {k}]."
+            )
+
+        if plot.points != n_vgs or not _close(plot.data[:, 0], device.VGS):
+            raise ValueError(
+                f"{where} doesn't sweep VGS over the profile's "
+                f"{n_vgs} values."
+            )
+
+        expected = {
+            "g": sign * np.asarray(device.VGS),
+            "d": np.full(n_vgs, sign * device.VDS[k]),
+            "b": np.full(n_vgs, -sign * device.VSB[j]),
+        }
+
+        for node, values in expected.items():
+            if node in plot and not _close(plot.get(node), values):
+                raise ValueError(
+                    f"{where}: the {node} node is not at the bias of "
+                    f"VSB = {device.VSB[j]:g} V, VDS = {device.VDS[k]:g} V, "
+                    f"so the plots are not in the order we expect."
+                )
+
+        for name in SAVED:
+            variable = f"{device_path}:{name}"
+
+            if variable in plot:
+                found.setdefault(name, np.empty((n_vsb, n_vds, n_vgs)))
+                found[name][j, k, :] = plot.get(variable)
+
+            elif name in found:
+                raise ValueError(f"{where} has no {variable}, unlike plot 0.")
+
+    missing = [name for name in REQUIRED if name not in found]
+
+    if missing:
+        raise ValueError(
+            f"{path.name} has no {', '.join(f'{device_path}:{m}' for m in missing)}. "
+            f"Its variables are: {', '.join(plots[0].variables)}. Check that "
+            f"the profile's [spectre] device is the name Spectre gives the "
+            f"transistor."
+        )
+
+    return found
+
+
+def _fraction(mask):
+    return float(np.count_nonzero(mask)) / max(mask.size, 1)
+
+
+def _polarity(ids, device, warn):
+    """The sign s with ID = s * ids, taken from the data."""
+
+    size = np.abs(ids)
+    strong = size >= 0.1 * np.max(size)
+    positive = _fraction(ids[strong] > 0)
+
+    if positive >= 0.99:
+        sign = 1.0
+    elif positive <= 0.01:
+        sign = -1.0
+    else:
+        raise ValueError(
+            f"ids takes both signs where the current is large "
+            f"({100 * positive:.0f} % positive), so we can't tell the "
+            f"polarity."
+        )
+
+    expected = 1.0 if device.type == "nfet" else -1.0
+
+    if sign != expected:
+        warn(
+            f"ids is {'positive' if sign > 0 else 'negative'} for this "
+            f"{device.type}, which is not what BSIM4 in Spectre gives, so "
+            f"we took its magnitude. Check that the profile's device type "
+            f"is right."
+        )
+
+    return sign
+
+
+def _positive(name, values, warn):
+    """GM, GDS and GMB, which must be positive at most points."""
+
+    if _fraction(values < 0) > 0.5:
+        warn(f"{name} is negative at most points, so we reversed its sign.")
+        return -values
+
+    return values
+
+
+def _capacitances(raw, warn):
+    """The six totals, after checking which convention the data has."""
+
+    gate = ("cgg", "cgd", "cgs", "cgb")
+
+    if not all(name in raw for name in gate):
+        warn("The gate capacitances were not saved, so the table has none.")
+        return {}
+
+    cgg, cgd, cgs, cgb = (raw[name] for name in gate)
+    usable = cgg > 1e-3 * np.max(np.abs(cgg))
+
+    if not np.any(usable):
+        warn("cgg is zero everywhere, so the table has no capacitances.")
+        return {}
+
+    scale = cgg[usable]
+    signed = np.median(np.abs((cgg + cgd + cgs + cgb)[usable]) / scale)
+    positive = np.median(np.abs((cgg - cgd - cgs - cgb)[usable]) / scale)
+
+    if signed < 1e-3 and signed <= positive:
+        off = -1.0
+    elif positive < 1e-3:
+        off = 1.0
+        warn(
+            "The gate capacitances are positive values rather than "
+            "BSIM4's signed dQ/dV, so we used them as they are."
+        )
+    else:
+        raise ValueError(
+            f"The gate row of the capacitance matrix doesn't close in "
+            f"either sign convention (the median of |cgg + cgd + cgs + "
+            f"cgb| / cgg is {signed:.2g}, and with the signs reversed "
+            f"{positive:.2g}), so we can't tell how this model reports "
+            f"its capacitances."
+        )
+
+    totals = {
+        "CGG_TOT": cgg,
+        "CGD_TOT": off * cgd,
+        "CGS_TOT": off * cgs,
+        "CGB_TOT": off * cgb,
+    }
+
+    for total, intrinsic, junction in (
+        ("CDB_TOT", "cdb", "cjd"),
+        ("CSB_TOT", "csb", "cjs"),
+    ):
+        if intrinsic in raw and junction in raw:
+            totals[total] = off * raw[intrinsic] + raw[junction]
+
+            if np.max(np.abs(raw[junction])) < 1e-21:
+                warn(
+                    f"{junction} is zero everywhere, so {total} has no "
+                    f"junction capacitance. The instance line may need "
+                    f"the junction areas (ad, as, pd, ps), or the PDK may "
+                    f"model the junctions as separate devices."
+                )
+
+        else:
+            warn(
+                f"{intrinsic} or {junction} was not saved, so the table "
+                f"has no {total}."
+            )
+
+    _check_overlap(raw, totals, usable, warn)
+
+    return totals
+
+
+def _check_overlap(raw, totals, usable, warn):
+    """
+    Where the intrinsic gate terms were saved as well, check that the
+    overlap is inside the totals and that the parts add up.
+    """
+
+    if not all(name in raw for name in ("cggbo", "cgdbo", "cgsbo")):
+        return
+
+    cgg = totals["CGG_TOT"]
+    tolerance = 1e-3 * np.abs(cgg) + 1e-20
+
+    overlap_gd = totals["CGD_TOT"] - np.abs(raw["cgdbo"])
+    overlap_gs = totals["CGS_TOT"] - np.abs(raw["cgsbo"])
+    overlap_gg = cgg - np.abs(raw["cggbo"])
+
+    for name, overlap in (("gate-drain", overlap_gd), ("gate-source", overlap_gs)):
+        below = _fraction((overlap < -tolerance)[usable])
+
+        if below > 0.01:
+            warn(
+                f"The {name} total is smaller than its intrinsic part at "
+                f"{100 * below:.1f} % of the points, so the overlap is not "
+                f"where we expect it and the totals may be wrong."
+            )
+
+    if np.median(overlap_gd[usable]) <= 1e-3 * np.median(totals["CGD_TOT"][usable]):
+        warn(
+            "cgd is about equal to its intrinsic part cgdbo, so the "
+            "overlap capacitance does not seem to be included in it, "
+            "which BSIM4 in Spectre does include. The totals may lack the "
+            "overlap."
+        )
+
+    apart = np.abs(overlap_gg - overlap_gd - overlap_gs) > 0.02 * np.abs(cgg) + 1e-20
+    share = _fraction(apart[usable])
+
+    if share > 0.01:
+        warn(
+            f"cgg - cggbo differs from the gate-drain and gate-source "
+            f"overlaps added together by more than 2 % of cgg at "
+            f"{100 * share:.1f} % of the points, so the overlap-inclusive "
+            f"and intrinsic values don't agree."
+        )
+
+
+def read(folder, profile, device, corner=None, out=None, *, dtype="float32",
+         warn=None):
+    """
+    Read the results of a Spectre deck in `folder` and write the table.
+
+    Parameters
+    ----------
+    folder : path-like
+        The deck's folder, with results/ and manifest.txt copied back
+        into it (or the results folder itself).
+
+    profile, device, corner
+        The profile (a Profile or what pdk.load() takes), the device's
+        name and the corner, which must be those the deck was written
+        for. The corner defaults to the device's first.
+
+    out : path-like, optional
+        The table to write, which defaults to profile.table_name() in
+        `folder`.
+
+    dtype : {"float32", "float64"}
+        The storage precision, as for database.write().
+
+    warn : callable, optional
+        Called with the text of each warning, which defaults to
+        warnings.warn with SpectreWarning.
+
+    Returns
+    -------
+    pathlib.Path
+        The table that was written, which database.check() has passed.
+    """
+
+    if warn is None:
+        def warn(text):
+            warnings.warn(text, SpectreWarning, stacklevel=3)
+
+    folder = Path(folder)
+    profile, device, setup = _device_and_setup(profile, device)
+    corner = corner or device.corners[0]
+    meta = profile.table_meta(device, corner, "spectre")
+
+    info_path = folder / DECK_INFO
+    device_path = setup.device
+
+    if info_path.is_file():
+        info = json.loads(info_path.read_text())
+
+        for key, wanted in (
+            ("profile", profile.name), ("device", device.name), ("corner", corner),
+        ):
+            if info.get(key) != wanted:
+                raise ValueError(
+                    f"{folder} holds a deck for {key} '{info.get(key)}', "
+                    f"not '{wanted}'."
+                )
+
+        for axis in ("L", "VSB", "VDS", "VGS"):
+            if not _close(np.asarray(info[axis]), getattr(device, axis)):
+                raise ValueError(
+                    f"The deck in {folder} has another {axis} grid than "
+                    f"the profile's {device.name}, so the profile has "
+                    f"changed since the deck was written."
+                )
+
+        if info.get("profile_sha256") != profile.sha256:
+            warn(
+                "The profile has changed since the deck was written, "
+                "although the grid is the same."
+            )
+
+        device_path = info.get("device_path", device_path)
+
+    shape = device.shape
+    raw = {}
+    missing = []
+
+    for index in range(len(device.L)):
+        name = _length_name(index)
+        path = _result_file(folder, name)
+
+        if path is None:
+            missing.append(name)
+            continue
+
+        found = _read_length(path, device, device_path, index)
+
+        for quantity, values in found.items():
+            raw.setdefault(quantity, np.full(shape, np.nan))[index] = values
+
+    if missing:
+        raise ValueError(
+            f"{folder} has no results for {len(missing)} of the "
+            f"{len(device.L)} lengths ({', '.join(missing[:5])}"
+            f"{', ...' if len(missing) > 5 else ''}). Run sh run.sh again on "
+            f"the server, which does only what is missing, and copy "
+            f"results/ back."
+        )
+
+    lost = [q for q, v in raw.items() if np.isnan(v).any()]
+
+    if lost:
+        raise ValueError(
+            f"Some lengths have {', '.join(lost)} and others don't, so the "
+            f"results come from different decks."
+        )
+
+    sign = _polarity(raw["ids"], device, warn)
+
+    arrays = {
+        "ID": sign * raw["ids"],
+        "GM": _positive("gm", raw["gm"], warn),
+        "GDS": _positive("gds", raw["gds"], warn),
+    }
+
+    if "gmbs" in raw:
+        arrays["GMB"] = _positive("gmbs", raw["gmbs"], warn)
+
+    if "vth" in raw:
+        arrays["VTH"] = sign * raw["vth"]
+
+    if "vdsat" in raw:
+        vdsat = raw["vdsat"]
+
+        if np.all(vdsat >= 0) or np.all(vdsat <= 0):
+            arrays["VDSAT"] = np.abs(vdsat)
+
+        else:
+            warn("vdsat takes both signs, so the table leaves it out.")
+
+    arrays.update(_capacitances(raw, warn))
+
+    meta.update(
+        simulator=spectre_version(folder),
+        source=str(folder.resolve()),
+        notes=(
+            "Built from Spectre nutbin output by moslut.spectre. The "
+            "capacitances are Spectre's totals, with cjd and cjs added to "
+            "the drain-bulk and source-bulk terms."
+        ),
+    )
+
+    out = Path(out) if out is not None else folder / profile.table_name(device, corner)
+
+    database.write(
+        out,
+        axes={"L": device.L, "VSB": device.VSB, "VDS": device.VDS, "VGS": device.VGS},
+        arrays=arrays,
+        meta=meta,
+        dtype=dtype,
+    )
+
+    report = database.check(out)
+
+    for text in report.warnings:
+        warn(f"check: {text}")
+
+    if report.errors:
+        raise ValueError(
+            f"The table {out} was written but check() finds errors:\n"
+            + report.format()
+        )
+
+    return out
+
+
+# ----------------------------------------------------------------------
+# The one-command path
+# ----------------------------------------------------------------------
+
+def characterise(profile, device, corner=None, *, pdk_root=None, out_dir=".",
+                 keep_raw=False, spectre="spectre", dtype="float32",
+                 warn=None):
+    """
+    Write the deck, run it with Spectre on this machine, read the results
+    and write the table into `out_dir`, for when moslut is installed on
+    the machine that has Spectre. Returns the table's path.
+
+    With keep_raw the deck and its results are kept in out_dir, in a
+    folder named after the table, and otherwise they are deleted.
+    """
+
+    command = shutil.which(spectre)
+
+    if command is None:
+        raise RuntimeError(
+            f"'{spectre}' is not on PATH, so moslut can't run Spectre here. "
+            f"If Spectre is on another machine, write the deck here with "
+            f"'moslut spectre deck', run its run.sh where Spectre is, copy "
+            f"the results back and read them with 'moslut spectre read' "
+            f"(see docs/spectre.md)."
+        )
+
+    profile, device, _ = _device_and_setup(profile, device)
+    corner = corner or device.corners[0]
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    table = out_dir / profile.table_name(device, corner)
+
+    if keep_raw:
+        folder = out_dir / (Path(table.name).stem + "_spectre")
+        cleanup = None
+    else:
+        cleanup = tempfile.TemporaryDirectory(prefix="moslut-spectre-")
+        folder = Path(cleanup.name)
+
+    try:
+        save_deck(write_deck(profile, device, corner, pdk_root), folder)
+
+        environment = dict(os.environ, SPECTRE=command)
+        result = subprocess.run(
+            ["sh", str(folder / "run.sh")], env=environment, cwd=folder
+        )
+
+        if result.returncode != 0:
+            raise RuntimeError(
+                f"The Spectre run failed (run.sh exit status "
+                f"{result.returncode}). "
+                + (
+                    f"The logs are in {folder / RESULTS}."
+                    if keep_raw
+                    else "Run again with --keep-raw to keep the logs."
+                )
+            )
+
+        return read(folder, profile, device, corner, table, dtype=dtype, warn=warn)
+
+    finally:
+        if cleanup is not None:
+            cleanup.cleanup()
+
+
+# ----------------------------------------------------------------------
+# The command line
+# ----------------------------------------------------------------------
+
+def _print_warning(text):
+    print(f"warning: {text}", file=sys.stderr)
+
+
+def _deck_command(args):
+    try:
+        files = write_deck(args.profile, args.device, args.corner, args.pdk_root)
+
+    except (ValueError, ModuleNotFoundError) as error:
+        print(f"moslut spectre deck: {error}", file=sys.stderr)
+        return 1
+
+    folder = save_deck(files, args.output)
+    print(
+        f"Wrote {len(files)} files to {folder}. Copy the folder to the "
+        f"machine with Spectre and run 'sh run.sh' there (see README.txt)."
+    )
+
+    return 0
+
+
+def _read_command(args):
+    try:
+        path = read(
+            args.folder, args.profile, args.device, args.corner, args.output,
+            dtype=args.dtype, warn=_print_warning,
+        )
+
+    except (ValueError, OSError) as error:
+        print(f"moslut spectre read: {error}", file=sys.stderr)
+        return 1
+
+    print(database.check(path).format(), end="")
+    print(f"Wrote {path}")
+
+    return 0
+
+
+def add_commands(commands):
+    """Add "moslut spectre deck" and "moslut spectre read" to `commands`."""
+
+    spectre = commands.add_parser(
+        "spectre",
+        help="write a Spectre deck, or read its results into a table",
+        description=(
+            "The Spectre path: write a deck that runs anywhere Spectre "
+            "is, then read what it writes into a table. See "
+            "docs/spectre.md."
+        ),
+    )
+    steps = spectre.add_subparsers(dest="step", metavar="step")
+    spectre.set_defaults(run=lambda args: spectre.print_help() or 2)
+
+    deck = steps.add_parser(
+        "deck",
+        help="write the netlists and the run script into a folder",
+        description=(
+            "Write a folder with one Spectre netlist per length, a POSIX "
+            "shell script that runs them and a README."
+        ),
+    )
+    deck.add_argument("profile", metavar="PROFILE", help="a profile file or name")
+    deck.add_argument("--device", required=True, metavar="NAME")
+    deck.add_argument("--corner", metavar="NAME", help="default: the device's first")
+    deck.add_argument(
+        "--pdk-root", metavar="DIR",
+        help="where the PDK is on the machine that runs Spectre",
+    )
+    deck.add_argument("-o", "--output", required=True, metavar="DIR")
+    deck.set_defaults(run=_deck_command)
+
+    reader = steps.add_parser(
+        "read",
+        help="read a deck's results into a table",
+        description=(
+            "Read the nutbin files a deck's run script wrote and write "
+            "the table through database.write(), then check it."
+        ),
+    )
+    reader.add_argument("folder", metavar="DIR", help="the deck's folder")
+    reader.add_argument("--profile", required=True, metavar="PROFILE")
+    reader.add_argument("--device", required=True, metavar="NAME")
+    reader.add_argument("--corner", metavar="NAME")
+    reader.add_argument("-o", "--output", metavar="TABLE.npz")
+    reader.add_argument(
+        "--dtype", choices=("float32", "float64"), default="float32",
+    )
+    reader.set_defaults(run=_read_command)
+
+    return spectre

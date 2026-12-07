@@ -7,6 +7,7 @@ package under one name:
     moslut ui ...                the browser interface
     moslut characterise ...      tables built with ngspice from a PDK profile
     moslut pdk ...               list, show, probe and start PDK profiles
+    moslut spectre deck|read     the Spectre deck and its results
 
 For `moslut info` we read only the small members of a table and the
 headers of its grid arrays, so it takes milliseconds even on a 550 MB
@@ -57,6 +58,12 @@ _PASSED_ON = {
         "file with --from-raw (options as for moslut-characterise)",
     ),
 }
+
+
+def _add_spectre(commands):
+    from .spectre import add_commands
+
+    add_commands(commands)
 
 
 def _info(args):
@@ -160,6 +167,7 @@ def _parser():
     check.set_defaults(run=_check)
 
     _add_pdk(commands)
+    _add_spectre(commands)
 
     # main() hands these on before parsing, so they are here only to be
     # listed by --help.
