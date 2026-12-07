@@ -358,8 +358,9 @@ def compare_at(
     give, and "warnings" says which of them were left out and which
     array of which table they needed. The gate capacitance and fT are
     the totals, cgg_tot_w and ft, and on tables that carry only the
-    intrinsic cgg we give cgg_w and ft_est in their place and say so. A quantity named in `quantities`
-    that either table can't give raises MissingQuantity.
+    intrinsic cgg we give cgg_w and ft_est in their place and say so.
+    A quantity named in `quantities` that either table can't give
+    raises MissingQuantity.
 
     Returns
     -------

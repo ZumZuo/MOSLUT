@@ -502,7 +502,8 @@ def _display_value(quantity, value):
     """
 
     if quantity in _PER_MICRON:
-        # Per metre -> per micron. The prefix lands on the numerator.
+        # Per metre -> per micron, where the prefix lands on the
+        # numerator.
         return value * 1e-6
 
     if quantity in _FIXED:

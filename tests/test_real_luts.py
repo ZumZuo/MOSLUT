@@ -247,7 +247,7 @@ def test_extended_database_carries_overlap_and_junction_terms(device):
 
     # In saturation the intrinsic gate-drain term is numerically zero
     # while the overlap term is not, so the physical Cgd is
-    # overwhelmingly overlap. Omitting it removes Miller entirely.
+    # overwhelmingly overlap, and omitting it removes Miller entirely.
     op = lut.lookup_by_gmid(15.0, L=1e-6, VDS=1.5)
 
     assert abs(op["cgd"]) < 1e-17
@@ -278,10 +278,11 @@ def test_reference_ota_matches_its_measured_operating_point(real_kit):
     # Measured against the extended database, with current density
     # normalised by effective width and the input pair carrying its
     # real body bias of V_tail. That last one is why V_icm sits at
-    # 1.14 V rather than 1.04 V: the pair's source is 0.3 V above a
-    # grounded bulk, and the threshold shift is a tenth of a volt. C_out and therefore GBW, SR and PM_est all sit a
-    # little below the intrinsic-only figures, which is the point:
-    # those were optimistic.
+    # 1.14 V rather than 1.04 V, as the pair's source is 0.3 V above a
+    # grounded bulk, and the threshold shift is a tenth of a volt.
+    # C_out and therefore GBW, SR and PM_est all sit a little below the
+    # intrinsic-only figures, which is expected, as those were
+    # optimistic.
     expected = {
         "V_drop_load": 0.940225,
         "V_out_dc": 2.35978,

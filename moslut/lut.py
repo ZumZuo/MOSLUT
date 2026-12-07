@@ -1580,7 +1580,7 @@ class MOSLUT:
                 if self.has(quantity):
                     result[quantity] = float(self._derive(quantity, value))
 
-            # Also expose every primitive quantity directly.
+            # We also expose every primitive quantity directly.
             #
             # This gives:
             #   op["cgd"], op["cgs"], op["vth"], op["vov"], ...

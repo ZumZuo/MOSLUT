@@ -336,8 +336,8 @@ def read_raw(path):
     """
     Read every plot in an ngspice RAW file into a list.
 
-    Holds the whole file in memory. Prefer iter_raw_plots() for
-    characterisation-sized files.
+    This holds the whole file in memory, so for characterisation-sized
+    files we use iter_raw_plots() instead.
     """
 
     return list(iter_raw_plots(path))

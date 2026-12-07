@@ -508,7 +508,7 @@ def sweep_design(
         "record" (default) keeps the row with a None result, which
         preserves rectangularity so grid() can reshape and np.nan marks
         the unreachable region. "skip" drops the row and breaks
-        grid(). "raise" propagates.
+        grid(), and "raise" propagates the error.
 
         A MissingQuantity always propagates, as the table lacks that
         array at every point and not only at this one.
