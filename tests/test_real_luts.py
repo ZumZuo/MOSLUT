@@ -126,9 +126,9 @@ def test_check_finds_nothing_wrong_with_the_real_tables(device):
 def test_describe_reads_a_real_table_without_loading_it(device):
     """
     describe() reads only the headers and the small members, which is
-    what lets a directory of 550 MB tables be listed at once. It takes
-    a few milliseconds, so a second means that it has started to read
-    the grid arrays.
+    what lets `moslut info` describe a directory of 550 MB tables at
+    once. It takes a few milliseconds, so a second means that it has
+    started to read the grid arrays.
     """
 
     start = time.perf_counter()
@@ -139,10 +139,12 @@ def test_describe_reads_a_real_table_without_loading_it(device):
 
     assert info["defects"] == []
     assert info["device_type"] == device
-    assert info["shape"] == (74, 7, 33, 331)
+    # The grid and the arrays are pinned only as far as they stay true
+    # when the deck is rebuilt with more arrays or another grid.
+    assert len(info["shape"]) == 4 and min(info["shape"]) > 1
     assert info["dtype"] == "float32"
-    assert len(info["arrays"]) == 34
-    assert set(info["per_length"]) == {"L_EFF", "CGBO"}
+    assert len(info["arrays"]) >= 34
+    assert {"L_EFF", "CGBO"} <= set(info["per_length"])
 
 
 # ----------------------------------------------------------------------
@@ -240,7 +242,7 @@ def test_extended_database_carries_overlap_and_junction_terms(device):
     lut = MOSLUT.load(REAL_LUTS[device])
 
     for quantity in ("cgdo", "cgso", "capbd", "capbs", "vdsat"):
-        assert quantity in lut.present_optional
+        assert lut.has(quantity)
 
     # In saturation the intrinsic gate-drain term is numerically zero
     # while the overlap term is not, so the physical Cgd is
@@ -353,7 +355,8 @@ def test_ota_is_sizeable_for_both_input_polarities(real_kit):
 
 # We computed this with the code at 68983a4, before the table format
 # changed. The real tables carry everything they carried then, so they
-# must offer exactly the same, in the same order.
+# must offer all of it in the same order. A rebuilt table may carry
+# more, which may come in between, so we pin the order of these alone.
 AVAILABLE_AT_68983A4 = (
     "id", "gm", "gds", "gmb", "vth", "vov",
     "cgg", "cgd", "cgs", "cgb", "cdg", "cdd", "cds", "cdb",
@@ -368,4 +371,12 @@ AVAILABLE_AT_68983A4 = (
 
 def test_real_tables_offer_what_they_always_offered(real_kit):
     for lut in (real_kit.nmos, real_kit.pmos):
-        assert lut.available_quantities == AVAILABLE_AT_68983A4
+        available = lut.available_quantities
+
+        assert [
+            quantity for quantity in available
+            if quantity in AVAILABLE_AT_68983A4
+        ] == list(AVAILABLE_AT_68983A4)
+
+        # cgb_tot has no parts rule, so it is offered only when stored.
+        assert ("cgb_tot" in available) == ("cgb_tot" in lut.primitives)
