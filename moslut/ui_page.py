@@ -651,7 +651,7 @@ PAGE = r"""<!doctype html>
           <li>Leave the width out and the currents, conductances and capacitances are those of the characterised device; the result says so.</li>
           <li>A comma list in one row gives one column per value. Device <b>both</b> puts the NFET and the PFET side by side with an N/P column; at the same gm/ID and ID their g<sub>m</sub> is the same and the columns show what differs.</li>
           <li><b>Also report</b> evaluates expressions at the result, separated by commas: <b>gm/cgd_tot</b>, <b>2*ID/gm</b>. Rows tagged <i>given</i> and <i>solved</i> show what was typed and what was found.</li>
-          <li>cgd, cgs and the rest of the intrinsic matrix are the charge-model terms; cgd is about zero in saturation. The <b>_tot</b> quantities add the overlap or junction part and are the physical capacitances.</li>
+          <li>cgd, cgs and the rest of the intrinsic matrix are the charge-model terms; cgd is about zero in saturation. The <b>_tot</b> quantities include the overlap or junction part and are the physical capacitances.</li>
           <li>When a target is met at two gate voltages or two lengths, the lower gate or the shorter length is used and a note lists the others; pin VGS or L to choose.</li>
         </ul></details>
         <div id="op-form"></div>

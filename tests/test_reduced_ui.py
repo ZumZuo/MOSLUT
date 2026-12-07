@@ -1,0 +1,1043 @@
+"""
+The browser interface on tables that carry less than the full set.
+
+A table needs only ID, gm and gds. Here we serve the interface from two
+reduced kinds of table, a minimal one with only those three and a
+totals one with gmb, vth and the six stored total capacitances (which
+is the shape of a table imported from Spectre), and check that what the
+interface can still do gives the numbers the full table gives, and that
+what it can't do says which array is missing and from which table.
+
+The reduced tables are built from the same analytic law and on the same
+grid as the extended fixture, so everything solved from ID, gm and gds
+is compared exactly. A stored total differs from the sum of its
+interpolated parts only by rounding, so those are compared to 1e-12.
+"""
+
+import base64
+import json
+import threading
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+
+import numpy as np
+import pytest
+
+from conftest import (
+    MINIMAL_ARRAYS,
+    TOTALS_ARRAYS,
+    reduced_arrays,
+    write_lut,
+    write_reduced_lut,
+)
+
+from moslut import database
+from moslut import ui
+from moslut.lut import MissingQuantity
+from moslut.ui import (
+    LABELS,
+    Api,
+    Handler,
+    Session,
+    display_label,
+    format_value,
+)
+
+
+# ----------------------------------------------------------------------
+# Sessions
+# ----------------------------------------------------------------------
+
+KEEP = {
+    "minimal": MINIMAL_ARRAYS,
+    "totals": TOTALS_ARRAYS,
+    # Only the model's saturation voltage on top of the minimum, which
+    # used to be enough for the page to claim the overlap was included.
+    "vdsat": MINIMAL_ARRAYS + ("VDSAT",),
+}
+
+
+def _api(directory, nfet, pfet=None):
+    """
+    A session over one corner, under the file names the interface
+    looks for. "extended" and "base" are the first-generation fixtures,
+    with and without the overlap and junction parts, and the rest are
+    schema-2 tables with the arrays in KEEP.
+    """
+
+    directory.mkdir(parents=True, exist_ok=True)
+
+    for device, kind in (("nfet", nfet), ("pfet", pfet or nfet)):
+        path = directory / f"gf180_{device}_3v3_typical.npz"
+
+        if kind in ("extended", "base"):
+            write_lut(
+                path,
+                device_type=device,
+                model=f"synthetic_{device}",
+                extended=kind == "extended",
+            )
+        else:
+            write_reduced_lut(path, keep=KEEP[kind], device_type=device)
+
+    return Api(Session(directory, VDD=3.3))
+
+
+@pytest.fixture
+def minimal_api(tmp_path):
+    return _api(tmp_path / "minimal", "minimal")
+
+
+@pytest.fixture
+def totals_api(tmp_path):
+    return _api(tmp_path / "totals", "totals")
+
+
+@pytest.fixture
+def extended_api(tmp_path):
+    return _api(tmp_path / "extended", "extended")
+
+
+# ----------------------------------------------------------------------
+# Helpers
+# ----------------------------------------------------------------------
+
+def _refusal(lut, name, purpose=None):
+    """The message MissingQuantity gives for `name` on this table."""
+
+    with pytest.raises(MissingQuantity) as caught:
+        lut.require(name, purpose=purpose)
+
+    return str(caught.value)
+
+
+def _known(lut, **extra):
+    """Calculator rows: gm/ID, L, VDS and VSB, plus whatever is given."""
+
+    rows = {
+        "gm/ID": "12",
+        "L": f"{lut.L[1]:.6g}",
+        "VDS": f"{lut.VDS[2]:.6g}",
+        "VSB": "0",
+    }
+    rows.update(extra)
+
+    return [
+        {"var": var, "value": value}
+        for var, value in rows.items()
+        if value is not None
+    ]
+
+
+def _chart(lut, rows, quantities, device="nfet"):
+    base = {
+        "gm/ID": "10",
+        "L": f"{lut.L[1]:.4g}",
+        "VDS": f"{lut.VDS[2]:.4g}",
+        "VSB": "0",
+    }
+    base.update(rows)
+
+    return {
+        "charts": [
+            {
+                "device": device,
+                "rows": [
+                    {"var": var, "value": value}
+                    for var, value in base.items()
+                ],
+                "quantities": list(quantities),
+            }
+        ]
+    }
+
+
+def _titles(result):
+    return [sec["title"] for sec in result["sections"]]
+
+
+def _sections(result):
+    return {sec["title"]: sec for sec in result["sections"]}
+
+
+def _rows(section):
+    return {row["key"]: row for row in section["rows"]}
+
+
+def _flatten(result):
+    """
+    Every row by key, where a key shown twice (cgd in Capacitance and
+    in the matrix fold) keeps its first appearance.
+    """
+
+    rows = {}
+
+    for sec in result["sections"]:
+        for row in sec["rows"]:
+            rows.setdefault(row["key"], row)
+
+    return rows
+
+
+def _series(result):
+    return [
+        (series["x"], series["y"])
+        for panel in result["chart"]["panels"]
+        for series in panel["series"]
+    ]
+
+
+def _close(values, reference, rel=1e-12):
+    """Two series equal to rounding, with the same gaps."""
+
+    assert [v is None for v in values] == [v is None for v in reference]
+
+    for value, expected in zip(values, reference):
+        if value is not None:
+            assert value == pytest.approx(expected, rel=rel)
+
+
+# ----------------------------------------------------------------------
+# Start-up
+# ----------------------------------------------------------------------
+
+def test_state_starts_on_a_minimal_table(minimal_api):
+    state = minimal_api.state({})
+
+    for device in ("nfet", "pfet"):
+        panel = state["devices"][device]
+        lut = minimal_api.session.lut(device)
+
+        assert panel["extended"] is False
+
+        offered = set(panel["quantities"])
+
+        assert {"gm", "gds", "gm_id", "gm_gds", "ro", "vstar"} <= offered
+        assert not offered & {
+            "gmb", "vth", "vov", "vdsat", "cgg", "cgd", "cgg_tot", "ft",
+            "ft_est", "cgg_w", "gmb_gm",
+        }
+
+        # Every quantity the table offers has a span to fill a row with,
+        # taken over the mask that V* = 2 ID/gm bounds, as the table has
+        # neither vdsat nor vov.
+        assert set(lut.available_quantities) <= set(panel["ranges"])
+        assert lut.valid_criteria["saturation_from"] == "vstar"
+
+        values = lut.get("gm_gds")[lut.valid]
+        values = values[np.isfinite(values)]
+
+        assert panel["ranges"]["gm_gds"] == [
+            float(values.min()), float(values.max())
+        ]
+
+
+def test_state_starts_on_a_totals_table(totals_api, minimal_api, extended_api):
+    panel = totals_api.state({})["devices"]["nfet"]
+
+    assert panel["extended"] is True
+
+    offered = set(panel["quantities"])
+
+    assert {
+        "gmb", "vth", "gmb_gm", "ft", "cgg_tot", "cgs_tot", "cgd_tot",
+        "cgb_tot", "cdb_tot", "csb_tot",
+    } <= offered
+    assert not offered & {"cgg", "cgd", "cgs", "ft_est", "cgg_w", "vov"}
+
+    # The stored total is the extended table's assembled one, so over
+    # the same mask the span is the same to the last digit.
+    lut = totals_api.session.lut("nfet")
+    assembled = extended_api.session.lut("nfet").get("cgg_tot")[lut.valid]
+    assembled = assembled[np.isfinite(assembled)]
+
+    assert panel["ranges"]["cgg_tot"] == [
+        float(assembled.min()), float(assembled.max())
+    ]
+
+    # Both reduced tables take the mask from V*, so whatever they share
+    # spans the same values.
+    minimal = minimal_api.state({})["devices"]["nfet"]["ranges"]
+
+    for name, span in minimal.items():
+        assert panel["ranges"][name] == span, name
+
+
+@pytest.mark.parametrize(
+    "kind, included",
+    [
+        ("extended", True),
+        ("totals", True),
+        ("base", False),
+        ("minimal", False),
+        ("vdsat", False),
+    ],
+)
+def test_extended_means_the_overlap_and_junction_are_included(
+    tmp_path, kind, included
+):
+    """
+    The page reads "extended" as "overlap and junction capacitance
+    included", which a table with only vdsat on top must not claim.
+    """
+
+    state = _api(tmp_path, kind).state({})
+
+    assert state["devices"]["nfet"]["extended"] is included
+    assert state["devices"]["pfet"]["extended"] is included
+
+
+def test_a_quantity_without_a_span_does_not_stop_the_page(
+    minimal_api, monkeypatch
+):
+    lut = minimal_api.session.lut("nfet")
+    real = lut.get
+
+    def get(name):
+        if name == "gm_gds":
+            lut.require("gmb")
+
+        return real(name)
+
+    monkeypatch.setattr(lut, "get", get)
+
+    panel = minimal_api.state({})["devices"]["nfet"]
+
+    assert "gm_gds" in panel["quantities"]
+    assert "gm_gds" not in panel["ranges"]
+    assert "gm_id" in panel["ranges"]
+
+
+# ----------------------------------------------------------------------
+# The calculator
+# ----------------------------------------------------------------------
+
+@pytest.mark.parametrize("device", ["nfet", "pfet", "both"])
+def test_calculator_on_a_minimal_table_gives_the_full_tables_numbers(
+    minimal_api, extended_api, device
+):
+    lut = extended_api.session.lut("nfet")
+    payload = {"device": device, "rows": _known(lut, ID="100u")}
+
+    reduced = minimal_api.calculate(payload)
+    full = extended_api.calculate(payload)
+
+    assert _titles(reduced) == [
+        "Geometry", "Bias", "Operating point", "Design ratios",
+        "Per-width densities",
+    ]
+
+    reference = _flatten(full)
+
+    for key, row in _flatten(reduced).items():
+        assert row["raw"] == reference[key]["raw"], key
+        assert row["values"] == reference[key]["values"], key
+        assert row.get("ratio") == reference[key].get("ratio"), key
+
+    # The sections that are left out are named, with the table.
+    tables = (
+        ["nfet", "pfet"] if device == "both" else [device]
+    )
+
+    for name in tables:
+        label = minimal_api.session.lut(name).label
+
+        assert (
+            f"The {label} table carries no vth, vov, vdsat or vdseff and "
+            f"no capacitance, so it has nothing to show under Headroom, "
+            f"Capacitance and Speed."
+        ) in reduced["notes"]
+
+    assert not any("carries no" in note for note in full["notes"])
+
+
+def test_calculator_on_a_minimal_table_restricts_to_the_valid_region(
+    minimal_api,
+):
+    lut = minimal_api.session.lut("nfet")
+
+    result = minimal_api.calculate(
+        {"rows": _known(lut, ID="100u"), "use_valid": True}
+    )
+
+    assert _flatten(result)["W"]["raw"][0] > 0
+
+
+@pytest.mark.parametrize("device", ["nfet", "both"])
+def test_calculator_on_a_totals_table_gives_the_full_tables_numbers(
+    totals_api, extended_api, device
+):
+    lut = extended_api.session.lut("nfet")
+    payload = {"device": device, "rows": _known(lut, ID="100u")}
+
+    reduced = totals_api.calculate(payload)
+    full = extended_api.calculate(payload)
+
+    capacitance = _sections(reduced)["Capacitance"]
+
+    assert [row["key"] for row in capacitance["rows"]] == [
+        "cgg_tot", "cgs_tot", "cgd_tot", "cgb_tot", "cdb_tot", "csb_tot",
+    ]
+    assert capacitance["note"] == (
+        "physical: stored as totals, overlap and junction included"
+    )
+
+    rows = _flatten(reduced)
+    reference = _flatten(full)
+
+    # The same ID, gm and gds give the same solve.
+    for key in (
+        "W", "W_eff", "VGS", "ID", "gm", "gds", "gmb", "ro", "gm_id",
+        "gm_gds", "gmb_gm", "vstar", "id_w", "vth",
+    ):
+        assert rows[key]["raw"] == reference[key]["raw"], key
+
+    for key in ("cgg_tot", "cgs_tot", "cgd_tot", "cdb_tot", "csb_tot", "ft"):
+        _close(rows[key]["raw"], reference[key]["raw"])
+
+    # cgb_tot has no parts rule, and on the extended table it is the
+    # magnitude of the intrinsic cgb in the matrix fold.
+    _close(
+        rows["cgb_tot"]["raw"],
+        [abs(value) for value in reference["cgb"]["raw"]],
+    )
+
+    assert "Speed" in _titles(reduced)
+    assert "ft_est" not in rows
+    assert not any("carries no" in note for note in reduced["notes"])
+
+
+@pytest.mark.parametrize(
+    "kind, note",
+    [
+        ("extended", "physical: intrinsic plus overlap or junction"),
+        ("base", "intrinsic only; this database has no overlap terms"),
+        (
+            "totals",
+            "physical: stored as totals, overlap and junction included",
+        ),
+    ],
+)
+def test_capacitance_note_says_where_the_numbers_come_from(
+    tmp_path, kind, note
+):
+    api = _api(tmp_path, kind)
+    lut = api.session.lut("nfet")
+
+    result = api.calculate({"rows": _known(lut, ID="100u")})
+
+    assert _sections(result)["Capacitance"]["note"] == note
+
+
+def _capacitance(result):
+    return _rows(_sections(result)["Capacitance"])
+
+
+def test_both_devices_on_unequal_tables_are_each_described_by_their_own(
+    tmp_path,
+):
+    """
+    An extended NFET beside a first-generation PFET without overlaps:
+    each column shows one number for each pair, on the row that says
+    what kind of number it is, and the note describes each table.
+    """
+
+    api = _api(tmp_path, "extended", "base")
+    lut = api.session.lut("nfet")
+    rows = _known(lut, ID="100u")
+
+    both = api.calculate({"device": "both", "rows": rows})
+    nfet = _capacitance(api.calculate({"device": "nfet", "rows": rows}))
+    pfet = _capacitance(api.calculate({"device": "pfet", "rows": rows}))
+
+    section = _sections(both)["Capacitance"]
+    capacitance = _rows(section)
+
+    assert list(capacitance) == [
+        "cgg_tot", "cgg", "cgs_tot", "cgs", "cgd_tot", "cgd",
+        "cdb_tot", "cdb", "csb_tot", "csb",
+    ]
+
+    for pair in ("cgg", "cgs", "cgd", "cdb", "csb"):
+        total = capacitance[f"{pair}_tot"]
+        intrinsic = capacitance[pair]
+
+        assert total["raw"] == [nfet[f"{pair}_tot"]["raw"][0], None]
+        assert intrinsic["raw"] == [None, pfet[pair]["raw"][0]]
+
+        # A total over an intrinsic term is not a ratio worth showing.
+        assert total["ratio"] == intrinsic["ratio"] == "-"
+
+    assert section["note"] == (
+        "NFET: physical, intrinsic plus overlap or junction. "
+        "PFET: intrinsic only, without the overlap terms"
+    )
+
+
+def test_both_devices_beside_a_minimal_table(tmp_path):
+    api = _api(tmp_path, "minimal", "totals")
+    nfet = api.session.lut("nfet")
+    pfet = api.session.lut("pfet")
+    rows = _known(nfet, ID="100u")
+
+    both = api.calculate({"device": "both", "rows": rows})
+    alone = _flatten(api.calculate({"device": "pfet", "rows": rows}))
+
+    section = _sections(both)["Capacitance"]
+
+    assert section["note"] == (
+        "NFET: none in its table. PFET: physical, stored as totals"
+    )
+
+    for key, row in _rows(section).items():
+        assert row["raw"] == [None, alone[key]["raw"][0]], key
+
+    flat = _flatten(both)
+
+    assert flat["gmb"]["raw"] == [None, alone["gmb"]["raw"][0]]
+    assert flat["vth"]["raw"] == [None, alone["vth"]["raw"][0]]
+
+    left_out = [note for note in both["notes"] if "carries no" in note]
+
+    assert len(left_out) == 1
+    assert nfet.label in left_out[0]
+    assert pfet.label not in left_out[0]
+
+
+def test_also_report_says_what_the_table_lacks(minimal_api):
+    lut = minimal_api.session.lut("nfet")
+
+    result = minimal_api.calculate(
+        {"rows": _known(lut, ID="100u"), "expressions": "gm/cgd_tot, 2*ID/gm"}
+    )
+
+    expressions = result["sections"][0]
+    missing, vstar = expressions["rows"]
+
+    assert expressions["title"] == "Expressions"
+    assert missing["values"] == ["-"]
+    assert missing["raw"] == [None]
+    assert expressions["note"] == _refusal(
+        lut, "cgd_tot", purpose="the expression gm/cgd_tot"
+    )
+
+    # The rest is unaffected.
+    assert vstar["raw"][0] == pytest.approx(
+        _flatten(result)["vstar"]["raw"][0], rel=1e-12
+    )
+
+
+def test_also_report_points_a_totals_table_at_its_total(
+    totals_api, extended_api
+):
+    lut = totals_api.session.lut("nfet")
+    rows = _known(lut, ID="100u")
+
+    result = totals_api.calculate(
+        {"rows": rows, "expressions": "gm/cgd, gm/cgd_tot"}
+    )
+    intrinsic, total = result["sections"][0]["rows"]
+
+    assert intrinsic["raw"] == [None]
+    assert result["sections"][0]["note"] == (
+        _refusal(lut, "cgd", purpose="the expression gm/cgd")
+        + " It does carry cgd_tot, which includes the overlap or the "
+        "junction."
+    )
+
+    full = extended_api.calculate({"rows": rows, "expressions": "gm/cgd_tot"})
+
+    _close(total["raw"], full["sections"][0]["rows"][0]["raw"])
+
+
+def test_also_report_names_each_table_that_lacks_it(tmp_path):
+    api = _api(tmp_path, "minimal", "totals")
+    nfet = api.session.lut("nfet")
+
+    result = api.calculate(
+        {
+            "device": "both",
+            "rows": _known(nfet, ID="100u"),
+            "expressions": "gm/cgd_tot",
+        }
+    )
+
+    expressions = result["sections"][0]
+    (row,) = expressions["rows"]
+
+    assert row["raw"][0] is None
+    assert row["raw"][1] > 0
+    assert expressions["note"] == _refusal(
+        nfet, "cgd_tot", purpose="the expression gm/cgd_tot"
+    )
+
+
+def test_also_report_says_when_a_name_is_not_a_quantity(extended_api):
+    """
+    On any table, a name that is no quantity at all gives "-" and says
+    so, rather than "-" alone, and the rest of the report is unchanged.
+    """
+
+    lut = extended_api.session.lut("nfet")
+    rows = _known(lut, ID="100u")
+
+    plain = extended_api.calculate({"rows": rows})
+    result = extended_api.calculate({"rows": rows, "expressions": "gm/nosuch"})
+
+    expressions = result["sections"][0]
+
+    assert expressions["rows"][0]["raw"] == [None]
+    assert expressions["note"] == "'nosuch' in 'gm/nosuch' is not a quantity."
+    assert result["sections"][1:] == plain["sections"]
+
+
+# ----------------------------------------------------------------------
+# What a row or a trace may name
+# ----------------------------------------------------------------------
+
+def test_a_calculator_row_the_table_lacks_names_the_table(minimal_api):
+    lut = minimal_api.session.lut("nfet")
+
+    with pytest.raises(MissingQuantity) as caught:
+        minimal_api.calculate({"rows": _known(lut, gmb="10u")})
+
+    assert str(caught.value) == _refusal(lut, "gmb")
+
+    # A derived quantity names what it is made from.
+    with pytest.raises(MissingQuantity) as caught:
+        minimal_api.calculate({"rows": _known(lut, ft="1G")})
+
+    assert str(caught.value) == _refusal(lut, "ft")
+
+    # And so does an expression row.
+    with pytest.raises(MissingQuantity) as caught:
+        minimal_api.calculate(
+            {"rows": _known(lut, **{"gm/ID": None, "=VGS - vth": "0.2",
+                                    "ID": "10u"})}
+        )
+
+    assert str(caught.value) == _refusal(
+        lut, "vth", purpose="the expression VGS - vth"
+    )
+
+
+def test_a_calculator_row_that_is_no_quantity_says_so(minimal_api):
+    lut = minimal_api.session.lut("nfet")
+
+    with pytest.raises(ValueError, match="a row can set") as caught:
+        minimal_api.calculate({"rows": _known(lut, nosuch="1")})
+
+    assert not isinstance(caught.value, MissingQuantity)
+
+    with pytest.raises(ValueError) as caught:
+        minimal_api.calculate(
+            {"rows": _known(lut, **{"gm/ID": None, "=gm/nosuch": "1",
+                                    "ID": "10u"})}
+        )
+
+    assert str(caught.value) == "'nosuch' in 'gm/nosuch' is not a quantity."
+    assert not isinstance(caught.value, MissingQuantity)
+
+
+def test_the_matching_rows_name_the_table(minimal_api):
+    lut = minimal_api.session.lut("nfet")
+
+    with pytest.raises(MissingQuantity) as caught:
+        minimal_api.matching(
+            {
+                "device": "nfet",
+                "rows": _known(lut, L=None, ID="20u", gmb="10u"),
+                "target": "50",
+            }
+        )
+
+    assert str(caught.value) == _refusal(lut, "gmb")
+
+
+@pytest.mark.parametrize(
+    "quantity, name, purpose",
+    [
+        ("gmb", "gmb", None),
+        ("ft", "ft", None),
+        ("=VGS - vth", "vth", "the expression VGS - vth"),
+        ("=gm/cgd_tot", "cgd_tot", "the expression gm/cgd_tot"),
+    ],
+)
+def test_a_trace_the_table_lacks_names_the_table(
+    minimal_api, quantity, name, purpose
+):
+    lut = minimal_api.session.lut("nfet")
+
+    with pytest.raises(MissingQuantity) as caught:
+        minimal_api.plot(_chart(lut, {"gm/ID": "5:25"}, [quantity]))
+
+    assert str(caught.value) == _refusal(lut, name, purpose)
+
+
+def test_a_trace_of_an_intrinsic_term_points_at_the_total(totals_api):
+    lut = totals_api.session.lut("nfet")
+
+    with pytest.raises(MissingQuantity) as caught:
+        totals_api.plot(_chart(lut, {"gm/ID": "5:25"}, ["cgg"]))
+
+    assert str(caught.value) == (
+        _refusal(lut, "cgg")
+        + " It does carry cgg_tot, which includes the overlap or the "
+        "junction."
+    )
+
+
+def test_a_trace_that_is_no_quantity_says_so(minimal_api):
+    lut = minimal_api.session.lut("nfet")
+
+    for quantity, message in (
+        ("nothing", "'nothing' is not a quantity."),
+        ("=gm/nothing", "'nothing' in 'gm/nothing' is not a quantity."),
+        ("GM", "'GM' is not a quantity. Did you mean 'gm'?"),
+    ):
+        with pytest.raises(ValueError) as caught:
+            minimal_api.plot(_chart(lut, {"gm/ID": "5:25"}, [quantity]))
+
+        assert str(caught.value) == message
+        assert not isinstance(caught.value, MissingQuantity)
+
+
+def test_an_x_axis_row_the_table_lacks_names_the_table(totals_api):
+    lut = totals_api.session.lut("nfet")
+
+    with pytest.raises(MissingQuantity) as caught:
+        totals_api.plot(
+            _chart(lut, {"gm/ID": "", "vdsat": "100m:1"}, ["gm"])
+        )
+
+    assert str(caught.value) == _refusal(lut, "vdsat")
+
+    with pytest.raises(ValueError, match="a row can set") as caught:
+        totals_api.plot(_chart(lut, {"gm/ID": "", "zzz": "1:2"}, ["gm"]))
+
+    assert not isinstance(caught.value, MissingQuantity)
+
+    # What the table does carry goes on the axis.
+    result = totals_api.plot(
+        _chart(lut, {"gm/ID": "", "cgg_tot": "1f:100f"}, ["gm"])
+    )
+
+    assert "gg" in result["chart"]["panels"][0]["xlabel"]
+
+
+def test_each_device_is_held_to_its_own_table(tmp_path):
+    api = _api(tmp_path, "minimal", "totals")
+    nfet = api.session.lut("nfet")
+
+    # The PFET carries gmb and draws it.
+    drawn = api.plot(_chart(nfet, {"gm/ID": "5:25"}, ["gmb"], device="pfet"))
+
+    assert drawn["chart"]["panels"]
+
+    for device in ("nfet", "both"):
+        with pytest.raises(MissingQuantity) as caught:
+            api.plot(_chart(nfet, {"gm/ID": "5:25"}, ["gmb"], device=device))
+
+        assert str(caught.value) == _refusal(nfet, "gmb")
+
+    # A row may put on the axis what the chart's own device carries,
+    # even when the NFET doesn't.
+    result = api.plot(
+        _chart(nfet, {"gm/ID": "", "cgg_tot": "1f:100f"}, ["gm"],
+               device="pfet")
+    )
+
+    assert result["chart"]["panels"]
+
+    with pytest.raises(MissingQuantity) as caught:
+        api.plot(
+            _chart(nfet, {"gm/ID": "", "cgg_tot": "1f:100f"}, ["gm"],
+                   device="both")
+        )
+
+    assert str(caught.value) == _refusal(nfet, "cgg_tot")
+
+
+# ----------------------------------------------------------------------
+# Plots
+# ----------------------------------------------------------------------
+
+SWEEPS = {
+    "gm_id": {"gm/ID": "5:25"},
+    "vgs": {"gm/ID": "", "VGS": "0.3:2"},
+    "width": {"gm/ID": "5:25", "W": "10u"},
+    "length": {"gm/ID": "10", "L": "{L0}:{L3}"},
+}
+
+
+def _sweep(lut, name):
+    return {
+        key: value.format(L0=f"{lut.L[0]:.4g}", L3=f"{lut.L[-1]:.4g}")
+        for key, value in SWEEPS[name].items()
+    }
+
+
+@pytest.mark.parametrize("device", ["nfet", "both"])
+@pytest.mark.parametrize("sweep", list(SWEEPS))
+@pytest.mark.parametrize("kind", ["minimal", "totals"])
+def test_plots_on_a_reduced_table_give_the_full_tables_curves(
+    tmp_path, kind, sweep, device
+):
+    full = _api(tmp_path / "full", "extended")
+    reduced = _api(tmp_path / kind, kind)
+    lut = full.session.lut("nfet")
+
+    payload = _chart(
+        lut, _sweep(lut, sweep), ["gm_gds", "=2*ID/gm", "gm"], device=device
+    )
+
+    assert _series(reduced.plot(payload)) == _series(full.plot(payload))
+
+
+@pytest.mark.parametrize(
+    "quantities",
+    [["cgg_tot", "cgd_tot"], ["ft"], ["=gm/cgd_tot"]],
+    ids=["totals", "ft", "expression"],
+)
+@pytest.mark.parametrize("sweep", list(SWEEPS))
+def test_capacitance_plots_on_a_totals_table(
+    totals_api, extended_api, sweep, quantities
+):
+    lut = extended_api.session.lut("nfet")
+    payload = _chart(lut, _sweep(lut, sweep), quantities)
+
+    reduced = _series(totals_api.plot(payload))
+    full = _series(extended_api.plot(payload))
+
+    assert len(reduced) == len(full)
+
+    for (x, y), (x_full, y_full) in zip(reduced, full):
+        assert x == x_full
+        _close(y, y_full)
+
+
+@pytest.mark.parametrize(
+    "kind, lacking", [("minimal", "gmb"), ("totals", "vdsat")]
+)
+def test_contour_map_on_a_reduced_table(tmp_path, kind, lacking):
+    api = _api(tmp_path, kind)
+    lut = api.session.lut("nfet")
+
+    rows = {"gm/ID": "5:20", "L": f"{lut.L[0]:.4g}:{lut.L[-1]:.4g}"}
+
+    result = api.plot(_chart(lut, rows, ["gm_gds"]))
+
+    assert base64.b64decode(result["png"]).startswith(b"\x89PNG")
+
+    with pytest.raises(MissingQuantity) as caught:
+        api.plot(_chart(lut, rows, [lacking]))
+
+    assert str(caught.value) == _refusal(lut, lacking)
+
+
+def test_a_chart_with_nothing_swept_says_what_the_table_lacks(minimal_api):
+    lut = minimal_api.session.lut("nfet")
+    rows = {"ID": "100u"}
+
+    with pytest.raises(MissingQuantity) as caught:
+        minimal_api.plot(_chart(lut, rows, ["gm", "gmb"]))
+
+    assert str(caught.value) == _refusal(lut, "gmb")
+
+    result = minimal_api.plot(_chart(lut, rows, ["gm", "=gm/cgd_tot"]))
+    (values,) = result["values"]
+
+    assert values["sections"][0]["note"] == _refusal(
+        lut, "cgd_tot", purpose="the expression gm/cgd_tot"
+    )
+
+
+# ----------------------------------------------------------------------
+# Matching
+# ----------------------------------------------------------------------
+
+@pytest.mark.parametrize("device", ["nfet", "pfet"])
+@pytest.mark.parametrize("kind", ["minimal", "totals"])
+def test_matching_on_a_reduced_table_gives_the_full_tables_answer(
+    tmp_path, kind, device
+):
+    full = _api(tmp_path / "full", "extended")
+    reduced = _api(tmp_path / kind, kind)
+    lut = full.session.lut("nfet")
+
+    payload = {
+        "device": device,
+        "rows": _known(lut, L=None, ID="20u"),
+        "target": "50",
+    }
+
+    assert reduced.matching(payload) == full.matching(payload)
+
+
+# ----------------------------------------------------------------------
+# A missing array is not a point that can't be solved
+# ----------------------------------------------------------------------
+
+def _lacking(table, *args, **kwargs):
+    table.require("gmb", purpose="the test")
+
+
+def test_matching_lets_a_missing_array_through(minimal_api, monkeypatch):
+    lut = minimal_api.session.lut("nfet")
+
+    monkeypatch.setattr(ui.calculator, "calculate", _lacking)
+
+    with pytest.raises(MissingQuantity, match="The test needs gmb"):
+        minimal_api.matching(
+            {
+                "device": "nfet",
+                "rows": _known(lut, L=None, ID="20u"),
+                "target": "50",
+            }
+        )
+
+
+def test_matching_lets_missing_pelgrom_data_through(minimal_api, monkeypatch):
+    lut = minimal_api.session.lut("nfet")
+
+    def sigma(kit, **kwargs):
+        raise MissingQuantity("avt", table=lut.label, purpose="the mismatch")
+
+    monkeypatch.setattr(ui, "sigma_id_rel", sigma)
+
+    with pytest.raises(MissingQuantity, match="The mismatch needs avt"):
+        minimal_api.matching(
+            {
+                "device": "nfet",
+                "rows": _known(lut, L=None, ID="20u"),
+                "target": "50",
+            }
+        )
+
+
+def test_a_listed_calculation_lets_a_missing_array_through(
+    minimal_api, monkeypatch
+):
+    """
+    Each column's error is prefixed with its heading, but a missing
+    array is the same for every column and keeps its own message.
+    """
+
+    lut = minimal_api.session.lut("nfet")
+
+    monkeypatch.setattr(ui.calculator, "calculate", _lacking)
+
+    with pytest.raises(MissingQuantity) as caught:
+        minimal_api.calculate(
+            {
+                "device": "both",
+                "rows": _known(lut, L=f"{lut.L[1]:.6g}, {lut.L[2]:.6g}"),
+            }
+        )
+
+    assert str(caught.value) == _refusal(lut, "gmb", purpose="the test")
+
+
+def test_a_missing_array_reaches_the_page_as_a_400(minimal_api):
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.api = minimal_api
+
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    lut = minimal_api.session.lut("nfet")
+
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server.server_port}/api/plot",
+        data=json.dumps(_chart(lut, {"gm/ID": "5:25"}, ["gmb"])).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+
+    try:
+        with pytest.raises(urllib.error.HTTPError) as caught:
+            urllib.request.urlopen(request, timeout=60)
+
+        assert caught.value.code == 400
+        assert json.loads(caught.value.read()) == {
+            "error": _refusal(lut, "gmb")
+        }
+
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+# ----------------------------------------------------------------------
+# Labels and units
+# ----------------------------------------------------------------------
+
+def test_every_array_a_table_can_carry_has_a_label_and_a_unit():
+    for quantity in database.QUANTITIES:
+        key = quantity.key
+
+        assert key in LABELS, key
+        assert "_" not in display_label(key), key
+
+        # A bare number means the key fell through without a unit.
+        assert format_value(key, 1.234e-3) != "0.001234", key
+
+
+def test_labels_and_units_of_the_schema_2_arrays():
+    assert display_label("cgb_tot") == "C<sub>gb,total</sub>"
+    assert display_label("sth") == "S<sub>th</sub>"
+    assert display_label("sfl") == "S<sub>fl</sub>"
+
+    assert format_value("cgb_tot", 7.24e-15) == "7.24 fF"
+    assert format_value("sth", 1.106e-23) == "1.106e-23 A²/Hz"
+    assert format_value("sfl", 3.5e-18) == "3.5e-18 A²/Hz"
+
+
+def test_noise_densities_have_a_section_of_their_own(tmp_path):
+    L = 0.3e-6 * 1.8 ** np.arange(4)
+    VSB = np.linspace(0.0, 1.0, 3)
+    VDS = np.linspace(0.2, 3.0, 5)
+    VGS = np.linspace(0.0, 3.3, 41)
+
+    arrays = reduced_arrays(L=L, VSB=VSB, VDS=VDS, VGS=VGS)
+
+    # 4kT(2/3)gm, and a flicker density that falls with the current.
+    arrays["STH"] = 4.0 * 1.380649e-23 * 300.0 * (2.0 / 3.0) * arrays["GM"]
+    arrays["SFL"] = 1e-25 * arrays["GM"] ** 2 / np.maximum(arrays["ID"], 1e-12)
+
+    for device in ("nfet", "pfet"):
+        database.write(
+            tmp_path / f"gf180_{device}_3v3_typical.npz",
+            axes={"L": L, "VSB": VSB, "VDS": VDS, "VGS": VGS},
+            arrays={
+                name: arrays[name]
+                for name in MINIMAL_ARRAYS + ("STH", "SFL")
+            },
+            meta={
+                "device_type": device,
+                "technology": "synthetic",
+                "model": f"synthetic_{device}",
+                "corner": "typical",
+                "W": 2.0e-6,
+                "W_eff": 2.0e-6,
+                "nf": 1.0,
+                "vdd": 3.3,
+            },
+            dtype="float64",
+        )
+
+    api = Api(Session(tmp_path, VDD=3.3))
+    lut = api.session.lut("nfet")
+
+    result = api.calculate({"rows": _known(lut)})
+    noise = _sections(result)["Noise"]
+
+    op = lut.lookup_by_gmid(
+        12.0, L=float(f"{lut.L[1]:.6g}"), VDS=float(f"{lut.VDS[2]:.6g}"),
+    )
+
+    for key in ("sth", "sfl"):
+        row = _rows(noise)[key]
+
+        assert row["raw"] == [op[key]]
+        assert row["values"][0].endswith(" A²/Hz")

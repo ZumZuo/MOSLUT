@@ -46,7 +46,7 @@ from .design import (
     diode_bias,
     sigma_id_rel,
 )
-from .lut import MOSLUT
+from .lut import MOSLUT, MissingQuantity
 from .ui_page import PAGE
 
 
@@ -332,7 +332,10 @@ class Session:
                     + list(BIAS_QUANTITIES)
                     + list(SIZING_QUANTITIES)
                 ),
-                "extended": bool(lut.present_optional),
+                # The page reads this as "the capacitances include the
+                # overlap and the junction", so it has to mean that,
+                # whether the totals are stored or assembled from parts.
+                "extended": _overlap_included(lut),
                 "L_values": [float(v) for v in lut.L],
                 "ranges": _quantity_ranges(lut),
             }
@@ -569,6 +572,8 @@ def _build_labels():
         "sigma_offset": _sub("&sigma;", "OS"),
         "vn_in": _sub("v", "n,in"),
         "vn_out": _sub("v", "n,out"),
+        "sth": _sub("S", "th"),
+        "sfl": _sub("S", "fl"),
 
         # Whole-block figures
         "power": "P",
@@ -598,7 +603,7 @@ def _build_labels():
 
         labels[f"q{row}"] = _sub("Q", row.upper())
 
-    for intrinsic in ("cgd", "cgs", "cdb", "csb"):
+    for intrinsic in ("cgd", "cgs", "cgb", "cdb", "csb"):
         labels[f"{intrinsic}_tot"] = _sub(
             "C", f"{intrinsic[1:]},total"
         )
@@ -654,7 +659,7 @@ _SI_UNITS = {
     "cbg": "F", "cbd": "F", "cbs": "F", "cbb": "F",
     "cgdo": "F", "cgso": "F", "capbd": "F", "capbs": "F",
     "cgd_tot": "F", "cgs_tot": "F", "cdb_tot": "F", "csb_tot": "F",
-    "cgg_tot": "F",
+    "cgg_tot": "F", "cgb_tot": "F",
     "GBW": "Hz", "f_3db": "Hz", "f_p_mirror": "Hz", "f_p2": "Hz",
     "ft": "Hz", "ft_est": "Hz", "ft_in": "Hz",
     "power": "W", "area": "m2", "SR": "V/s",
@@ -698,6 +703,14 @@ _NORMALISED = {
     "gm_gds": (1.0, ""),
     "gmb_gm": (1.0, ""),
     "vstar": (1.0, "V"),
+}
+
+# Noise densities, in A^2/Hz. We leave these without an SI prefix, as a
+# prefix on a squared unit reads two ways (pA^2/Hz could be read as
+# 1e-12 A^2/Hz or as 1e-24 A^2/Hz).
+_DENSITY_UNITS = {
+    "sth": "A\u00b2/Hz",
+    "sfl": "A\u00b2/Hz",
 }
 
 # Widths deserve more digits: drawn and effective differ by tens of
@@ -774,6 +787,9 @@ def format_value(key, value):
 
     if base in _RATIO_KEYS:
         return f"{value * 100:.3f} %"
+
+    if base in _DENSITY_UNITS:
+        return f"{value:.4g} {_DENSITY_UNITS[base]}"
 
     if base == "area":
         return f"{value * 1e12:.3f} \u00b5m\u00b2"
@@ -1538,17 +1554,30 @@ def _quantity_ranges(lut):
     be useless as a starting point.
     """
 
+    # The mask needs only ID and gm, as lut.valid takes the saturation
+    # boundary from vdsat, else vov, else V* = 2 ID/gm, so this works on
+    # a table that carries neither of the first two.
     valid = lut.valid
     ranges = {}
 
     for name in lut.available_quantities:
         cached = name in lut._derived_cache
-        values = np.asarray(lut.get(name), dtype=float)[valid]
 
-        # get() memoises every derived array; the full set is hundreds
-        # of megabytes, and a one-off range does not justify keeping it.
-        if not cached:
-            lut._derived_cache.pop(name, None)
+        try:
+            values = np.asarray(lut.get(name), dtype=float)[valid]
+
+        except (ValueError, KeyError):
+            # A quantity we can't put a span on gets none, and the row
+            # is left for the user to fill in, rather than the whole
+            # page failing to start over one quantity.
+            continue
+
+        finally:
+            # get() memoises every derived array; the full set is
+            # hundreds of megabytes, and a one-off range does not
+            # justify keeping it.
+            if not cached:
+                lut._derived_cache.pop(name, None)
 
         finite = values[np.isfinite(values)]
 
@@ -1573,13 +1602,70 @@ def _quantity_ranges(lut):
 # axis -- ID against VGS, W against V*.
 BIAS_QUANTITIES = ("VGS", "VDS", "VSB", "L")
 
+# The terminal capacitances that have to include the overlap and the
+# junction for the page to say the capacitances are physical. These are
+# the four that database.check() looks for when it reports on the
+# terminal capacitances.
+_TERMINAL_TOTALS = ("cgs_tot", "cgd_tot", "cdb_tot", "csb_tot")
+
+
+def _overlap_included(lut):
+    """
+    Whether the table's terminal capacitances include the overlap and
+    the junction, either stored as totals or assembled from the parts.
+    """
+
+    return all(lut.has(name) for name in _TERMINAL_TOTALS)
+
+
+def _missing(lut, name, purpose=None):
+    """
+    The MissingQuantity for a name that a table can carry but this one
+    doesn't, or None when the table has it or when it is not a quantity
+    at all, which each caller words for itself.
+
+    When the name is an intrinsic capacitance and the table has its
+    total, as a table imported from another simulator does, we say so,
+    as that is most likely what was meant.
+    """
+
+    key = str(name).lower()
+
+    if not lut.knows(key) or lut.has(key):
+        return None
+
+    try:
+        lut.require(key, purpose=purpose)
+
+    except MissingQuantity as error:
+        total = f"{key}_tot"
+
+        if error.hint is None and total in lut.TOTALS and lut.has(total):
+            return MissingQuantity(
+                error.quantity,
+                missing=error.missing,
+                table=error.table,
+                purpose=error.purpose,
+                hint=(
+                    f"It does carry {total}, which includes the overlap "
+                    f"or the junction."
+                ),
+            )
+
+        return error
+
+    return None
+
 
 def _check_quantities(lut, names):
     """
     Reject a quantity the table cannot report, before any sweeping.
 
     Without this a missing key reads as "not finite" at every point,
-    and the chart arrives blank with nothing to say why.
+    and the chart arrives blank with nothing to say why. A quantity
+    that a table could carry but this one doesn't raises
+    MissingQuantity naming the table, and a name that is not a quantity
+    at all raises a plain ValueError.
     """
 
     available = (
@@ -1587,25 +1673,44 @@ def _check_quantities(lut, names):
         | set(BIAS_QUANTITIES)
         | set(SIZING_QUANTITIES)
     )
-    lowered = {name.lower() for name in available}
+    lowered = {name.lower(): name for name in available}
 
     for name in names:
         if name is None or name in available:
             continue
 
         if plotting.is_expression(name):
+            expression = name[1:].strip()
+
             for used in plotting.expression_names(name):
-                if used not in available and used.lower() not in lowered:
-                    raise ValueError(
-                        f"'{used}' in '{name[1:].strip()}' is not a "
-                        f"quantity this database carries."
-                    )
+                if used in available or used.lower() in lowered:
+                    continue
+
+                missing = _missing(
+                    lut, used, purpose=f"the expression {expression}"
+                )
+
+                if missing is not None:
+                    raise missing
+
+                raise ValueError(
+                    f"'{used}' in '{expression}' is not a quantity."
+                )
 
             continue
 
-        raise ValueError(
-            f"'{name}' is not a quantity this database carries."
-        )
+        missing = _missing(lut, name)
+
+        if missing is not None:
+            raise missing
+
+        if name.lower() in lowered:
+            raise ValueError(
+                f"'{name}' is not a quantity. Did you mean "
+                f"'{lowered[name.lower()]}'?"
+            )
+
+        raise ValueError(f"'{name}' is not a quantity.")
 
 
 def _bound(value):
@@ -1749,7 +1854,7 @@ def _sane(name, value):
     return value
 
 
-def _slots_from_rows(rows, quantities=()):
+def _slots_from_rows(rows, tables=()):
     """
     The operating point from the table's rows.
 
@@ -1759,6 +1864,11 @@ def _slots_from_rows(rows, quantities=()):
     the gate just as gm/ID does. Any other quantity may be named too,
     but only with a range: it then goes on the x axis, and whichever
     bias is left unpinned is what moves underneath it.
+
+    `tables` are the LUTs the chart draws. A quantity any one of them
+    offers can go on the x axis here, and _check_quantities() then
+    holds each table to it. A quantity none of them carries raises
+    MissingQuantity naming the first table.
     """
 
     slots = {
@@ -1768,8 +1878,13 @@ def _slots_from_rows(rows, quantities=()):
         "x": None,
     }
 
+    tables = list(tables)
+
     seen = set()
-    known = set(quantities)
+    known = set(BIAS_QUANTITIES) | set(SIZING_QUANTITIES)
+
+    for lut in tables:
+        known.update(lut.available_quantities)
 
     for row in rows or []:
         variable = (row.get("var") or "").strip()
@@ -1825,6 +1940,12 @@ def _slots_from_rows(rows, quantities=()):
             slots["x"] = (variable, value)
 
         else:
+            for lut in tables:
+                missing = _missing(lut, variable)
+
+                if missing is not None:
+                    raise missing
+
             raise ValueError(
                 f"'{variable}' is not something a row can set."
             )
@@ -2186,6 +2307,11 @@ def _given_from_rows(rows, lut):
 
     Returns (given, varied): given is a list of (name, value) in SI
     units, varied is (name, [values]) or None.
+
+    A row naming a quantity that a table can carry but this one doesn't
+    raises MissingQuantity naming the table, and so does an expression
+    reading one, while a name that is not a quantity at all raises a
+    plain ValueError.
     """
 
     known = (
@@ -2204,8 +2330,31 @@ def _given_from_rows(rows, lut):
         if not variable or kind == "empty":
             continue
 
-        if not plotting.is_expression(variable) and variable not in known:
+        if plotting.is_expression(variable):
+            expression = variable[1:].strip()
+
+            for used in plotting.expression_names(variable):
+                if used in known or used.lower() in lowered:
+                    continue
+
+                missing = _missing(
+                    lut, used, purpose=f"the expression {expression}"
+                )
+
+                if missing is not None:
+                    raise missing
+
+                raise ValueError(
+                    f"'{used}' in '{expression}' is not a quantity."
+                )
+
+        elif variable not in known:
             if variable.lower() not in lowered:
+                missing = _missing(lut, variable)
+
+                if missing is not None:
+                    raise missing
+
                 raise ValueError(
                     f"'{variable}' is not something a row can set."
                 )
@@ -2252,8 +2401,8 @@ def _calculate_cases(kit, device, rows, *, use_valid=False):
     """
     One calculation per device and per value of the listed row.
 
-    Returns a list of cases, each {"heading", "lut", "result",
-    "given"}, in column order.
+    Returns a list of cases, each {"heading", "device", "lut",
+    "result", "given"}, in column order.
     """
 
     devices = _devices_for(kit, device or "nfet")
@@ -2281,7 +2430,9 @@ def _calculate_cases(kit, device, rows, *, use_valid=False):
                     lut, facts, use_valid=use_valid
                 )
 
-            except calculator.ConstraintError:
+            except (calculator.ConstraintError, MissingQuantity):
+                # A missing array names its table already, and no other
+                # value in the list would do any better.
                 raise
 
             except ValueError as error:
@@ -2292,6 +2443,7 @@ def _calculate_cases(kit, device, rows, *, use_valid=False):
 
             cases.append({
                 "heading": heading,
+                "device": label,
                 "lut": lut,
                 "result": result,
                 "given": {_row_key(name) for name, _ in facts},
@@ -2318,8 +2470,17 @@ _CALC_LAYOUT = (
         "independent of width",
     ),
     ("Headroom", ("vth", "vov", "vdsat", "vdseff"), False, None),
-    ("Capacitance", ("cgg", "cgs", "cgd", "cdb", "csb"), False, None),
+    # Each of these shows its total in place of the intrinsic term when
+    # the table has one. cgb_tot has no intrinsic row of its own, as on
+    # a table with the matrix the bare cgb stays in the matrix fold.
+    (
+        "Capacitance",
+        ("cgg", "cgs", "cgd", "cgb_tot", "cdb", "csb"),
+        False,
+        None,
+    ),
     ("Speed", ("ft", "ft_est"), False, None),
+    ("Noise", ("sth", "sfl"), False, None),
     (
         "Intrinsic charge matrix",
         tuple(f"c{row}{column}" for row in "gdsb" for column in "gdsb"),
@@ -2340,13 +2501,92 @@ _CALC_LAYOUT = (
 _CALC_HIDDEN = frozenset({"id", "W_char"})
 
 
+# What the Capacitance section holds for one table, by kind: the note
+# when every column is of that kind, and the phrase for one device when
+# the columns differ.
+_CAPACITANCE_NOTES = {
+    "parts": (
+        "physical: intrinsic plus overlap or junction",
+        "physical, intrinsic plus overlap or junction",
+    ),
+    "stored": (
+        "physical: stored as totals, overlap and junction included",
+        "physical, stored as totals",
+    ),
+    "intrinsic": (
+        "intrinsic only; this database has no overlap terms",
+        "intrinsic only, without the overlap terms",
+    ),
+    None: (None, "none in its table"),
+}
+
+# The sections a table may have nothing at all for, with what it would
+# have to carry for each, so that the report can say why one is empty
+# rather than leave it out without a word.
+_LEFT_OUT = {
+    "Headroom": "vth, vov, vdsat or vdseff",
+    "Capacitance": "capacitance",
+    "Speed": "cgg or cgg_tot",
+}
+
+_INTRINSIC_PAIRS = ("cgg", "cgs", "cgd", "cdb", "csb")
+
+
+def _spoken(names):
+    """["a", "b", "c"] -> "a, b and c"."""
+
+    names = list(names)
+
+    if len(names) <= 1:
+        return "".join(names)
+
+    return f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+def _layout_keys(title, keys):
+    """Every key a section can show, the totals of the pairs included."""
+
+    if title != "Capacitance":
+        return tuple(keys)
+
+    return tuple(
+        name
+        for key in keys
+        for name in ((key,) if key.endswith("_tot") else (f"{key}_tot", key))
+    )
+
+
+def _tables(cases):
+    """Each distinct table among the cases, as (device, lut, op)."""
+
+    seen = set()
+    tables = []
+
+    for case in cases:
+        if id(case["lut"]) in seen:
+            continue
+
+        seen.add(id(case["lut"]))
+        tables.append((case["device"], case["lut"], case["result"]["op"]))
+
+    return tables
+
+
 def _physical_capacitance(op, terminal):
-    """Intrinsic plus overlap or junction, from an already-sized op."""
+    """
+    The capacitance a column shows for one terminal pair, from an
+    already-sized op. That is the total when the op carries one, else
+    the intrinsic term plus its overlap or junction partner when that
+    is there, or None when the op has neither.
+    """
 
     total = f"{terminal}_tot"
 
     if total in op:
         return abs(op[total])
+
+    if terminal not in op:
+        return None
 
     value = abs(op[terminal])
     partner = _CAPACITANCE_PARTNER.get(terminal)
@@ -2357,14 +2597,122 @@ def _physical_capacitance(op, terminal):
     return value
 
 
-def _expression_value(expression, op):
-    try:
-        return plotting.evaluate_expression("=" + expression, op)
-    except (KeyError, ValueError):
-        raise ValueError(
-            f"'{expression}' names something this database does not "
-            f"carry."
-        ) from None
+def _capacitance_kind(lut, op):
+    """
+    What the Capacitance section holds for one table, which is "stored"
+    totals, totals assembled from "parts", the "intrinsic" terms only,
+    or None when there is no capacitance at all.
+    """
+
+    totals = [
+        parts
+        for name, parts in lut.available_totals.items()
+        if name in op
+    ]
+
+    if any(parts is None for parts in totals):
+        return "stored"
+
+    if totals:
+        return "parts"
+
+    if any(key in op for key in _INTRINSIC_PAIRS):
+        return "intrinsic"
+
+    return None
+
+
+def _capacitance_note(cases):
+    """
+    The note under the Capacitance section. We decide it for each
+    table, so that with both devices on unequal tables each column is
+    described by its own table.
+    """
+
+    kinds = [
+        (device, _capacitance_kind(lut, op))
+        for device, lut, op in _tables(cases)
+    ]
+
+    if len({kind for _, kind in kinds}) == 1:
+        return _CAPACITANCE_NOTES[kinds[0][1]][0]
+
+    return ". ".join(
+        f"{device}: {_CAPACITANCE_NOTES[kind][1]}" for device, kind in kinds
+    )
+
+
+def _left_out_notes(cases):
+    """
+    One note for each table that has nothing to show in one of the
+    sections of _LEFT_OUT, naming the table and what it lacks.
+    """
+
+    layout = {
+        title: _layout_keys(title, keys)
+        for title, keys, _, _ in _CALC_LAYOUT
+    }
+
+    notes = []
+
+    for _, lut, op in _tables(cases):
+        empty = [
+            title for title in _LEFT_OUT
+            if not any(key in op for key in layout[title])
+        ]
+
+        if not empty:
+            continue
+
+        # Without any capacitance there is no fT either, so we don't
+        # name the gate capacitance a second time.
+        reasons = [
+            _LEFT_OUT[title] for title in empty
+            if not (title == "Speed" and "Capacitance" in empty)
+        ]
+
+        notes.append(
+            f"The {html.escape(lut.label, quote=False)} table carries no "
+            f"{' and no '.join(reasons)}, so it has nothing to show under "
+            f"{_spoken(empty)}."
+        )
+
+    return notes
+
+
+def _expression_value(expression, op, lut):
+    """
+    One "Also report" expression at one operating point, as (value,
+    problem).
+
+    The rest of the report is right whatever the expression reads, so
+    a name the expression can't be given doesn't fail the calculation.
+    It gives NaN, and `problem` says why for the report to show beside
+    the row: the MissingQuantity message, naming the table, for a name
+    that a table can carry but this one doesn't, and a plain sentence
+    for a name that is not a quantity at all.
+    """
+
+    lowered = {key.lower() for key in op}
+
+    for name in plotting.expression_names("=" + expression):
+        if name in op or name.lower() in lowered:
+            continue
+
+        missing = _missing(
+            lut, name, purpose=f"the expression {expression}"
+        )
+
+        if missing is not None:
+            return np.nan, str(missing)
+
+        if not lut.knows(name):
+            return (
+                np.nan,
+                f"'{name}' in '{expression}' is not a quantity.",
+            )
+
+    return plotting.evaluate_expression("=" + expression, op), None
 
 
 def _calculation_report(cases, expressions=()):
@@ -2373,6 +2721,11 @@ def _calculation_report(cases, expressions=()):
 
     A row says whether it was given or solved for. With the NFET and
     the PFET side by side and nothing listed, an N/P column follows.
+
+    A row is shown when any column has its quantity, and a column whose
+    table lacks it shows "-". The capacitances are decided for each
+    column, so a column with a total shows it on the total's row and
+    one with only the intrinsic term shows that on the intrinsic row.
     """
 
     ratio = (
@@ -2385,10 +2738,17 @@ def _calculation_report(cases, expressions=()):
     solved = set().union(*(case["result"]["solved"] for case in cases))
     width_given = cases[0]["result"]["width_given"]
 
-    totals = any(f"{t}_tot" in ops[0] for t in ("cgd", "cgs"))
+    def carried(key):
+        return any(key in op for op in ops)
 
     def value_of(op, key, section):
         if section == "Capacitance" and not key.endswith("_tot"):
+            # A column with the total has it on the total's row, so we
+            # leave it blank here rather than show a second, smaller
+            # number for the same pair.
+            if f"{key}_tot" in op:
+                return None
+
             return _physical_capacitance(op, key)
 
         return op.get(key)
@@ -2446,12 +2806,26 @@ def _calculation_report(cases, expressions=()):
 
     for title, keys, collapsed, note in _CALC_LAYOUT:
         if title == "Capacitance":
-            keys = tuple(
-                f"{key}_tot" if f"{key}_tot" in ops[0] else key
-                for key in keys
-            )
+            present = []
 
-        present = [key for key in keys if key in ops[0]]
+            for key in keys:
+                if key.endswith("_tot"):
+                    if carried(key):
+                        present.append(key)
+
+                    continue
+
+                total = f"{key}_tot"
+
+                if carried(total):
+                    present.append(total)
+
+                if any(total not in op and key in op for op in ops):
+                    present.append(key)
+
+        else:
+            present = [key for key in keys if carried(key)]
+
         shown.update(present)
 
         if not present:
@@ -2460,11 +2834,7 @@ def _calculation_report(cases, expressions=()):
         extensive = any(_width_power(key) for key in present)
 
         if title == "Capacitance":
-            note = (
-                "physical: intrinsic plus overlap or junction"
-                if totals
-                else "intrinsic only; this database has no overlap terms"
-            )
+            note = _capacitance_note(cases)
 
         if extensive and not width_given and title != "Geometry":
             note = f"{note}; {at_char}" if note else at_char
@@ -2482,10 +2852,16 @@ def _calculation_report(cases, expressions=()):
             )
         )
 
-    leftover = [
-        key for key in ops[0]
-        if key not in shown and isinstance(ops[0][key], float)
-    ]
+    leftover = []
+
+    for op in ops:
+        for key, value in op.items():
+            if (
+                key not in shown
+                and key not in leftover
+                and isinstance(value, float)
+            ):
+                leftover.append(key)
 
     if leftover:
         rows = [row(key) for key in sorted(leftover)]
@@ -2502,16 +2878,35 @@ def _calculation_report(cases, expressions=()):
         )
 
     if expressions:
-        rows = [
-            row(
-                expression,
-                label=html.escape(expression),
-                values=[_expression_value(expression, op) for op in ops],
-            )
-            for expression in expressions
-        ]
+        rows = []
+        problems = []
 
-        sections.insert(0, section("Expressions", rows))
+        for expression in expressions:
+            values = []
+
+            for case, op in zip(cases, ops):
+                value, problem = _expression_value(
+                    expression, op, case["lut"]
+                )
+
+                values.append(value)
+
+                if problem is not None and problem not in problems:
+                    problems.append(problem)
+
+            rows.append(
+                row(expression, label=html.escape(expression), values=values)
+            )
+
+        # The note quotes what was typed, and the page sets it as markup.
+        why = " ".join(
+            html.escape(problem, quote=False) for problem in problems
+        )
+
+        sections.insert(
+            0,
+            section("Expressions", rows, note=why or None),
+        )
 
     notes = []
 
@@ -2523,6 +2918,8 @@ def _calculation_report(cases, expressions=()):
             f"r<sub>o</sub> with 1/W. Ratios, densities, voltages and "
             f"f<sub>T</sub> do not depend on it."
         )
+
+    notes.extend(_left_out_notes(cases))
 
     for case in cases:
         for note in case["result"]["notes"]:
@@ -2724,6 +3121,10 @@ class Api:
                     f"{error} (L is supplied by the sweep.)"
                 ) from error
 
+            except MissingQuantity:
+                # The table lacks it at every length, not just this one.
+                raise
+
             except ValueError:
                 continue
 
@@ -2735,6 +3136,10 @@ class Api:
                     kit, device=device, gm_id=op["gm_id"],
                     W=op["W"], L=float(L),
                 )
+
+            except MissingQuantity:
+                raise
+
             except ValueError:
                 continue
 
@@ -2908,6 +3313,18 @@ class Api:
             for chart in charts
             for row in chart.get("rows") or []
         ):
+            # The report shows everything the table has, so a trace
+            # naming something it lacks would otherwise just not be
+            # there. The expressions are checked in the report itself.
+            for chart in charts:
+                plain = [
+                    name for name in chart.get("quantities") or []
+                    if name and not plotting.is_expression(name)
+                ]
+
+                for _, one in _devices_for(kit, chart.get("device") or "nfet"):
+                    _check_quantities(one, plain)
+
             return {
                 "values": [
                     _calculation_report(
@@ -2941,13 +3358,14 @@ class Api:
                     f"quantity, or type an expression."
                 )
 
-            nominal = kit.device("nfet")
-            names = (
-                set(nominal.available_quantities)
-                | set(BIAS_QUANTITIES) | set(SIZING_QUANTITIES)
-            )
+            # A row may put on the x axis whatever the chart's own
+            # devices carry, rather than what the NFET carries.
+            tables = [
+                one
+                for _, one in _devices_for(kit, chart.get("device") or "nfet")
+            ]
 
-            slots = _slots_from_rows(chart.get("rows"), names)
+            slots = _slots_from_rows(chart.get("rows"), tables)
             plan = _plan_chart(kit, slots, chart.get("device"))
 
             for _, one in plan["devices"]:
