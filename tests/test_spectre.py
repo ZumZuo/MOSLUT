@@ -552,3 +552,16 @@ def test_the_read_command_reports_a_problem_plainly(profile, tmp_path, capsys):
 
     assert status == 1
     assert "moslut spectre read:" in capsys.readouterr().err
+
+
+def test_a_plot_that_is_not_ours_is_passed_over(profile, tmp_path):
+    folder = _deck(profile, tmp_path / "deck")
+    values, expected = _spectre_values("nfet")
+    _fabricate(folder, values, "nfet")
+
+    plots = _length_plots(values, 1, "nfet")
+    extra = ("DC Analysis `dcOp'", ["dummy", "d"], ["dummy", "V"], np.zeros((1, 2)))
+    nutbin.write(folder / spectre.RESULTS / "L001.raw.gz", [extra] + plots)
+
+    path = spectre.read(folder, profile, "nfet_03v3", dtype="float64")
+    _assert_table(path, expected, "nfet")

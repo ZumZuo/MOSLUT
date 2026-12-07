@@ -582,6 +582,14 @@ def _read_length(path, device, device_path, index):
 
     plots = nutbin.read(path)
 
+    # Spectre may add plots of its own (an operating point, say), so we
+    # keep those of our VGS sweep when they can be told apart.
+    ours = [
+        plot for plot in plots
+        if plot.variables[0] == _GS or f"{_SWEEPS[2]}'" in plot.name
+    ]
+    plots = ours or plots
+
     if len(plots) != n_vsb * n_vds:
         raise ValueError(
             f"{path.name} has {len(plots)} plots, but the grid has "
