@@ -37,6 +37,8 @@ from itertools import product
 import numpy as np
 from scipy.optimize import brentq
 
+from .lut import MissingQuantity
+
 
 # ----------------------------------------------------------------------
 # Result table
@@ -233,6 +235,11 @@ class DesignTable:
         finite = np.isfinite(values)
 
         if not finite.any():
+            if not callable(objective) and self.n_evaluated and not (
+                _reported(self.results, objective)
+            ):
+                raise ValueError(f"No row reports {objective}.")
+
             raise ValueError(
                 "No row has a finite objective value."
             )
@@ -284,6 +291,19 @@ class DesignTable:
 # ----------------------------------------------------------------------
 # Constraint helpers
 # ----------------------------------------------------------------------
+
+def _reported(results, key):
+    """
+    Whether any evaluated row has `key` at all. A block leaves a metric
+    out when its table can't give it, and then no row reports it, which
+    is worth saying rather than counting every row as failing.
+    """
+
+    return any(
+        result is not None and key in result
+        for result in results
+    )
+
 
 def _within(value, bounds):
     if value is None:
@@ -343,6 +363,8 @@ def _objective_values(results, objective):
         if callable(objective):
             try:
                 value = objective(result)
+            except MissingQuantity:
+                raise
             except (KeyError, TypeError, ValueError, ZeroDivisionError):
                 value = np.nan
         else:
@@ -401,6 +423,9 @@ def sweep_design(
         the unreachable region. "skip" drops the row and breaks
         grid(). "raise" propagates.
 
+        A MissingQuantity always propagates, as the table lacks that
+        array at every point and not only at this one.
+
     Returns
     -------
     DesignTable
@@ -441,6 +466,9 @@ def sweep_design(
 
         try:
             result = evaluate(**point)
+
+        except MissingQuantity:
+            raise
 
         except ValueError:
             if on_error == "raise":
@@ -520,8 +548,9 @@ def optimise(
 
     if len(feasible) == 0:
         details = ", ".join(
-            f"{text} passes "
-            f"{report[key]}/{report['__points__']}"
+            f"no row reports {key}"
+            if report["__evaluated__"] and not _reported(table.results, key)
+            else f"{text} passes {report[key]}/{report['__points__']}"
             for key, text in zip(
                 (constraints or {}),
                 _describe_constraints(constraints),
@@ -574,6 +603,12 @@ def _refine(evaluate, outcome, refine):
         if name != variable
     }
 
+    if key not in outcome["best"]:
+        raise ValueError(
+            f"The best design does not report {key}, so it can't be "
+            f"refined to {key} = {target:g}."
+        )
+
     bracket = refine.get("bracket")
 
     if bracket is None:
@@ -594,6 +629,9 @@ def _refine(evaluate, outcome, refine):
             bracket=bracket,
             fixed=fixed,
         )
+
+    except MissingQuantity:
+        raise
 
     except ValueError:
         return {"refined": False}
@@ -635,10 +673,19 @@ def solve_for(
 
     low, high = bracket
 
+    def reading(result, value):
+        if key not in result:
+            raise ValueError(
+                f"The result at {variable} = {value:g} does not report "
+                f"{key}."
+            )
+
+        return result[key]
+
     def residual(value):
         result = evaluate(**{**fixed, variable: value})
 
-        return result[key] - target
+        return reading(result, value) - target
 
     residual_low = residual(low)
     residual_high = residual(high)
@@ -665,7 +712,7 @@ def solve_for(
     return {
         "value": value,
         "result": result,
-        "residual": float(result[key] - target),
+        "residual": float(reading(result, value) - target),
     }
 
 
@@ -749,6 +796,17 @@ def pareto_front(table, objectives):
         )
 
     keys = list(objectives)
+
+    # Without this a key that no row reports leaves every row out, and
+    # the front comes back empty without saying why.
+    if table.n_evaluated:
+        for key in keys:
+            if key not in table.variables and not _reported(
+                table.results, key
+            ):
+                raise ValueError(
+                    f"No row reports {key}, so there is no front on it."
+                )
 
     values = np.column_stack(
         [table.column(key) for key in keys]

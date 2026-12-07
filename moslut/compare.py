@@ -10,6 +10,8 @@ visible rather than inferred.
 
 import numpy as np
 
+from .lut import MissingQuantity
+
 
 DEFAULT_QUANTITIES = (
     "id_w",
@@ -21,6 +23,90 @@ DEFAULT_QUANTITIES = (
     "gmb_gm",
     "gds_id",
 )
+
+# An operating point carries the bias as well as the table's quantities,
+# and every table gives these.
+_BIAS_KEYS = frozenset({"L", "VSB", "VDS", "VGS"})
+
+
+def _defaults(kit):
+    """
+    The default quantities that both tables can give, so that a reduced
+    table gives a shorter comparison rather than failing on cgg_w.
+    """
+
+    return tuple(
+        quantity
+        for quantity in DEFAULT_QUANTITIES
+        if quantity in _BIAS_KEYS
+        or all(kit.device(name).has(quantity) for name in ("nfet", "pfet"))
+    )
+
+
+def _require(kit, quantities):
+    """
+    Raise MissingQuantity for a quantity that was asked for by name and
+    that either table can't give, before anything is solved.
+    """
+
+    for name in ("nfet", "pfet"):
+        kit.device(name).require(
+            *(quantity for quantity in quantities
+              if quantity not in _BIAS_KEYS)
+        )
+
+
+def _gate_ratios(kit, n, p):
+    """
+    cgg_ratio and ft_ratio of two sized devices, with a warning in place
+    of them when the tables can't give them alike.
+
+    We keep the intrinsic cgg and ft_est when both tables carry cgg, as
+    the package always has, and otherwise we take the total gate
+    capacitance and ft, which is what a table of totals gives.
+    """
+
+    luts = [kit.device(name) for name in ("nfet", "pfet")]
+
+    if all(lut.has("cgg") for lut in luts):
+        return {
+            "cgg_ratio": float(
+                p["cgg_w"] * p["W_eff"] / (n["cgg_w"] * n["W_eff"])
+            ),
+            "ft_ratio": float(p["ft_est"] / n["ft_est"]),
+        }, []
+
+    if all(lut.has("cgg_tot") for lut in luts):
+        # size() leaves the capacitances at the characterisation width,
+        # so each one is taken per unit width and then to its own sized
+        # width, which is what cgg_w * W_eff does above.
+        return {
+            "cgg_ratio": float(
+                p["cgg_tot"] / p["W_char_eff"] * p["W_eff"]
+                / (n["cgg_tot"] / n["W_char_eff"] * n["W_eff"])
+            ),
+            "ft_ratio": float(p["ft"] / n["ft"]),
+        }, []
+
+    lacking = [
+        lut.label for lut in luts
+        if not (lut.has("cgg") or lut.has("cgg_tot"))
+    ]
+
+    if len(lacking) == 2:
+        reason = (
+            f"the {lacking[0]} and {lacking[1]} tables carry neither cgg "
+            f"nor cgg_tot"
+        )
+    elif lacking:
+        reason = f"the {lacking[0]} table carries neither cgg nor cgg_tot"
+    else:
+        reason = (
+            "one table carries only the intrinsic cgg and the other only "
+            "the total cgg_tot, which are not the same capacitance"
+        )
+
+    return {}, [f"cgg_ratio and ft_ratio are left out, as {reason}."]
 
 
 def compare_by_gmid(
@@ -38,6 +124,9 @@ def compare_by_gmid(
     """
     Sweep one quantity against gm/ID for both devices.
 
+    A quantity that either table can't give raises MissingQuantity
+    before the sweep starts.
+
     Returns
     -------
     dict
@@ -46,6 +135,8 @@ def compare_by_gmid(
         "ratio"        : nfet / pfet
         plus the bias the sweep was taken at
     """
+
+    _require(kit, [quantity])
 
     gm_id_values = np.linspace(
         gm_id_min,
@@ -69,6 +160,9 @@ def compare_by_gmid(
                     VSB=VSB,
                     use_valid=use_valid,
                 )
+
+            except MissingQuantity:
+                raise
 
             except ValueError:
                 values.append(np.nan)
@@ -106,6 +200,10 @@ def compare_at(
     """
     Both devices at one design point, quantity by quantity.
 
+    By default these are the DEFAULT_QUANTITIES that both tables can
+    give. A quantity named in `quantities` that either table can't give
+    raises MissingQuantity.
+
     Returns
     -------
     dict
@@ -114,7 +212,10 @@ def compare_at(
     """
 
     if quantities is None:
-        quantities = DEFAULT_QUANTITIES
+        quantities = _defaults(kit)
+    else:
+        quantities = tuple(quantities)
+        _require(kit, quantities)
 
     operating_points = {
         name: kit.device(name).lookup_by_gmid(
@@ -184,6 +285,11 @@ def matched_current(
         "W_ratio"        : drawn W_pfet / W_nfet
         "W_ratio_eff"    : effective ratio, equals the id_w ratio
         "cgg_ratio", "ft_ratio", "gain_ratio", "area_ratio"
+        "warnings"       : what was left out and why
+
+        cgg_ratio and ft_ratio come from the intrinsic cgg when both
+        tables carry it, otherwise from cgg_tot and ft, and they are
+        left out with a warning when the tables can give neither.
     """
 
     sized = {
@@ -201,6 +307,8 @@ def matched_current(
     n = sized["nfet"]
     p = sized["pfet"]
 
+    gate, warnings = _gate_ratios(kit, n, p)
+
     return {
         "nfet": n,
         "pfet": p,
@@ -217,12 +325,10 @@ def matched_current(
         # have opposite width offsets, so the effective ratio is the
         # one that equals the current-density ratio.
         "W_ratio_eff": float(p["W_eff"] / n["W_eff"]),
-        "cgg_ratio": float(
-            p["cgg_w"] * p["W_eff"] / (n["cgg_w"] * n["W_eff"])
-        ),
-        "ft_ratio": float(p["ft_est"] / n["ft_est"]),
+        **gate,
         "gain_ratio": float(p["gm_gds"] / n["gm_gds"]),
         "area_ratio": float(p["W"] / n["W"]),
+        "warnings": warnings,
     }
 
 
@@ -268,10 +374,17 @@ def compare_table(
 ):
     """
     A printable row per gm/ID, each holding both devices and the ratio.
+
+    The quantities are chosen as in compare_at(), and one that was named
+    but that either table can't give raises MissingQuantity rather than
+    leaving every row out.
     """
 
     if quantities is None:
-        quantities = DEFAULT_QUANTITIES
+        quantities = _defaults(kit)
+    else:
+        quantities = tuple(quantities)
+        _require(kit, quantities)
 
     rows = []
 
@@ -286,6 +399,9 @@ def compare_table(
                 quantities=quantities,
                 use_valid=use_valid,
             )
+
+        except MissingQuantity:
+            raise
 
         except ValueError:
             continue

@@ -23,12 +23,16 @@ ID together are gm/ID.
 import numpy as np
 
 from . import plotting
+from .lut import MissingQuantity, OperatingPoint
 
 
 # Conductances and currents. Capacitances and terminal charges are
 # recognised by name, so a database carrying more of them needs no
-# change here.
-_WIDTH_PROPORTIONAL = frozenset({"gm", "gds", "gmb", "id", "isub"})
+# change here. The noise densities sth and sfl are in A^2/Hz and, like a
+# current, they scale with the width at a fixed bias.
+_WIDTH_PROPORTIONAL = frozenset(
+    {"gm", "gds", "gmb", "id", "isub", "sth", "sfl"}
+)
 
 # What the page calls the gate quantities, and their table names.
 _ALIASES = {"gm/ID": "gm_id", "V*": "vstar"}
@@ -42,6 +46,41 @@ class ConstraintError(ValueError):
     values: too few, too many, or one that is not a fact about the
     device. Distinct from a value that merely cannot be reached.
     """
+
+
+class MissingFact(ConstraintError, MissingQuantity):
+    """
+    A fact needs something the table doesn't carry, such as gmb on a
+    table without the body effect.
+
+    It is a ConstraintError, as no value of the fact would do any
+    better, so the page shows it as it shows the other refusals, and it
+    is also a MissingQuantity, so a handler that lets those through
+    lets this one through as well.
+    """
+
+    @classmethod
+    def from_missing(cls, error):
+        return cls(
+            error.quantity,
+            missing=error.missing,
+            table=error.table,
+            purpose=error.purpose,
+            hint=error.hint,
+        )
+
+    def __reduce__(self):
+        return (
+            _rebuild_missing_fact,
+            (self.quantity, self.missing, self.table, self.purpose,
+             self.hint),
+        )
+
+
+def _rebuild_missing_fact(quantity, missing, table, purpose, hint):
+    return MissingFact(
+        quantity, missing=missing, table=table, purpose=purpose, hint=hint
+    )
 
 
 def width_exponent(quantity):
@@ -138,7 +177,7 @@ def _reader(lut, *, L, VDS, VSB, VGS=None, op=None):
         if bias == "VGS":
             return op["VGS"] if op is not None else VGS
 
-        if name == "W_eff":
+        if name.lower() == "w_eff":
             return lut.W_eff
 
         if op is not None:
@@ -172,6 +211,10 @@ class _Fact:
     def residual(self, read):
         try:
             value = float(self.evaluate(read))
+        except MissingQuantity:
+            # The table lacks it at every point and not only at this
+            # one, so we let it through rather than call it unreached.
+            raise
         except (ValueError, KeyError, ZeroDivisionError, OverflowError):
             return np.nan
 
@@ -211,6 +254,33 @@ def _ratio(name, power, anchor, anchor_power):
 # Classifying what was given
 # ----------------------------------------------------------------------
 
+def _refuse_missing(lut, names, *, quantity=None, purpose=None):
+    """
+    Raise MissingFact when the table can't give one of `names`, naming
+    every array it lacks for them rather than only the first.
+    """
+
+    missing = []
+    hint = None
+
+    for name in names:
+        try:
+            lut.require(name)
+        except MissingQuantity as error:
+            missing += [array for array in error.missing
+                        if array not in missing]
+            hint = hint or error.hint
+
+    if missing:
+        raise MissingFact(
+            quantity or str(names[0]).lower(),
+            missing=missing,
+            table=lut.label,
+            purpose=purpose,
+            hint=hint,
+        )
+
+
 def _resolve_name(lut, name):
     """The table's spelling of a quantity named on the page."""
 
@@ -225,9 +295,49 @@ def _resolve_name(lut, name):
     if name.lower() in lowered:
         return lowered[name.lower()]
 
+    # A quantity the package knows but this table can't give is refused
+    # with the arrays it lacks, and only a name no table could carry
+    # gets the plain message.
+    if lut.knows(name):
+        _refuse_missing(lut, [name])
+
     raise ConstraintError(
         f"'{name}' is not a quantity this database carries."
     )
+
+
+def _check_expression(lut, expression):
+    """
+    Refuse an expression that reads something the table can't give,
+    before any solve, as no gate or length would make it readable.
+    """
+
+    text = expression[1:].strip()
+    table_names = []
+
+    for name in plotting.expression_names(expression):
+        lowered = name.lower()
+
+        if lowered in _BIAS_NAMES or lowered == "w_eff":
+            continue
+
+        if lowered == "w":
+            raise ConstraintError(
+                f"{text} reads the drawn width W, which does not scale "
+                f"in proportion with the device as the width offset is "
+                f"fixed. Write W_eff, the effective width, in its place."
+            )
+
+        if not lut.knows(name):
+            raise ConstraintError(
+                f"'{name}' in {text} is not a quantity this database "
+                f"carries."
+            )
+
+        table_names.append(name)
+
+    _refuse_missing(lut, table_names, quantity=text,
+                    purpose=f"the expression {text}")
 
 
 def _classify(lut, given):
@@ -271,6 +381,8 @@ def _classify(lut, given):
             continue
 
         if plotting.is_expression(name):
+            _check_expression(lut, name)
+
             if depends_on_width(name):
                 raise ConstraintError(
                     f"'{name[1:].strip()}' changes with the device "
@@ -526,8 +638,37 @@ def calculate(lut, given, *, use_valid=False):
         "solved"      : the names worked out rather than given
         "width_given" : False when the device is the characterised one
         "notes"       : remarks on the solve, such as a second root
+
+        "op" holds only what this table can give, and reading a
+        quantity it can't give from it raises MissingQuantity.
+
+    Raises
+    ------
+    MissingFact
+        when a fact needs an array the table doesn't carry, which is
+        checked before any solve. It is a ConstraintError and a
+        MissingQuantity at once.
+    ConstraintError
+        when the facts can't fix a point whatever their values.
+    ValueError
+        when a value is out of the table's reach.
     """
 
+    try:
+        return _calculate(lut, given, use_valid=use_valid)
+
+    except MissingFact:
+        raise
+
+    except MissingQuantity as error:
+        # The facts are checked before the solve, so this is only a
+        # safety net. An array the table lacks is missing at every
+        # point, so no value of the facts would do any better and we
+        # refuse it the same way.
+        raise MissingFact.from_missing(error) from error
+
+
+def _calculate(lut, given, *, use_valid):
     bias, facts, anchor = _classify(lut, given)
     _count_check(bias, facts, anchor)
 
@@ -579,6 +720,8 @@ def calculate(lut, given, *, use_valid=False):
                 point = _solve_gate(lut, inner, L=L, VDS=VDS, VSB=VSB,
                                     use_valid=use_valid, notes=None,
                                     coarse=coarse)
+            except MissingQuantity:
+                raise
             except ValueError:
                 return np.nan
 
@@ -634,7 +777,7 @@ def calculate(lut, given, *, use_valid=False):
     sized["W_char"] = float(lut.W)
 
     return {
-        "op": sized,
+        "op": OperatingPoint(sized, table=lut),
         "solved": solved,
         "width_given": anchor is not None,
         "notes": notes,
@@ -642,7 +785,13 @@ def calculate(lut, given, *, use_valid=False):
 
 
 def _operating_point(lut, point, *, VDS, VSB):
-    """Every quantity the table offers, at a solved point."""
+    """
+    Every quantity the table can give, at a solved point.
+
+    lookup_by_gmid() returns only those, and available_quantities lists
+    only those, so a reduced table gives a shorter report rather than
+    one with gaps in it.
+    """
 
     if point.op is not None:
         return {key: float(value) for key, value in point.op.items()}
