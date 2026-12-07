@@ -4,6 +4,8 @@ import math
 import numpy as np
 import matplotlib.pyplot as plt
 
+from .lut import MissingQuantity
+
 
 # ----------------------------------------------------------------------
 # Expressions
@@ -92,7 +94,10 @@ def evaluate_expression(quantity, values):
 
     Names match the table case-insensitively, so VGS - VTH reads the
     table's vth. A division by zero or a domain error at one point is
-    that point's problem, not the sweep's, so it becomes NaN.
+    that point's problem, not the sweep's, so it becomes NaN. However,
+    a name the table can't give at all is the table's problem rather
+    than the point's, so we let through the MissingQuantity that an
+    operating point raises for it.
     """
 
     _, tree = _parse_expression(quantity)
@@ -103,7 +108,13 @@ def evaluate_expression(quantity, values):
         if name in values:
             return values[name]
 
-        return lowered[name.lower()]
+        if name.lower() in lowered:
+            return lowered[name.lower()]
+
+        # Neither spelling is there, so we ask the point itself, as an
+        # operating point then says which array its table lacks rather
+        # than giving a bare KeyError.
+        return values[name]
 
     def walk(node):
         if isinstance(node, ast.Expression):
@@ -139,6 +150,10 @@ def evaluate_expression(quantity, values):
 
     try:
         result = walk(tree)
+
+    except MissingQuantity:
+        # The array would be missing at every other point as well.
+        raise
 
     except (ZeroDivisionError, ValueError, OverflowError, KeyError):
         return np.nan
@@ -241,6 +256,12 @@ _FIXED = {
     "Av_ideal_load": (1.0, "V/V"),
     "Av_db": (1.0, "dB"),
     "PM_est": (1.0, "deg"),
+
+    # A prefix glued onto A^2 would read as the square of the prefixed
+    # unit (1 pA^2 is 1e-24 A^2 and not 1e-12 A^2), so we leave the
+    # noise densities in SI and let the axis give the power of ten.
+    "sth": (1.0, "A$^2$/Hz"),
+    "sfl": (1.0, "A$^2$/Hz"),
 }
 
 _SYMBOLS = {
@@ -308,7 +329,7 @@ _CAPACITANCES = (
     "csg", "csd", "css", "csb",
     "cbg", "cbd", "cbs", "cbb",
     "cgdo", "cgso", "capbd", "capbs",
-    "cgg_tot", "cgd_tot", "cgs_tot", "cdb_tot", "csb_tot",
+    "cgg_tot", "cgd_tot", "cgs_tot", "cgb_tot", "cdb_tot", "csb_tot",
 )
 
 _CHARGES = ("qg", "qd", "qs", "qb", "qinv")
@@ -362,6 +383,8 @@ _SYMBOLS.update({
     "gmb": "$g_{mb}$",
     "id": "$I_D$",
     "isub": "$I_{sub}$",
+    "sth": "$S_{th}$",
+    "sfl": "$S_{fl}$",
 })
 
 
@@ -586,6 +609,9 @@ def _reading(op, quantity):
     try:
         value = _op_value(op, quantity)
 
+    except MissingQuantity:
+        raise
+
     except (KeyError, ValueError, ZeroDivisionError):
         return np.nan
 
@@ -669,6 +695,59 @@ def _device_list(devices):
             listed.append((entry[0], entry[1]))
 
     return listed
+
+
+# The bias an operating point is read at, and the current and width of
+# the device it describes. A sweep knows these without asking the table,
+# as the bias is what it holds or sweeps and the size comes from the
+# device, so no table has to carry them.
+_BIAS_QUANTITIES = ("VGS", "VDS", "VSB", "L")
+_SIZING_QUANTITIES = ("ID", "W", "W_eff")
+
+_NOT_FROM_THE_TABLE = {
+    name.lower() for name in _BIAS_QUANTITIES + _SIZING_QUANTITIES
+}
+
+
+def _require_quantities(devices, quantities):
+    """
+    Raise MissingQuantity when a device's table can't give something
+    the plot is about to read.
+
+    We check every name the plot reads, which includes the names inside
+    an expression and the quantity on the x axis, against every device
+    in (name, LUT) form, and we do it before a figure is made. Without
+    this, a quantity the table lacks would read as NaN at every point
+    and the plot would come back with an empty trace and nothing to say
+    why. Expressions match names case-insensitively, so we do the same
+    here. A name that no table could carry is left alone, as a sized
+    device may put names of its own on a point and the expression
+    engine already turns an unknown name into NaN.
+    """
+
+    for _, lut in devices:
+        for quantity in quantities:
+            if quantity is None:
+                continue
+
+            expression = is_expression(quantity)
+
+            for name in (
+                expression_names(quantity) if expression else [quantity]
+            ):
+                if name.lower() in _NOT_FROM_THE_TABLE:
+                    continue
+
+                if not lut.knows(name) or lut.has(name):
+                    continue
+
+                lut.require(
+                    name,
+                    purpose=(
+                        f"the expression {quantity[1:].strip()}"
+                        if expression else None
+                    ),
+                )
 
 
 def _sweep_curves(
@@ -837,7 +916,7 @@ def _sweep_curves(
 
             # The characterised table has no sized quantities to look
             # up; they are filled in below from the device it is.
-            if name in ("ID", "W", "W_eff") and not hasattr(lut, "_ratio_at"):
+            if name in _SIZING_QUANTITIES and not hasattr(lut, "_ratio_at"):
                 continue
 
             try:
@@ -845,12 +924,17 @@ def _sweep_curves(
                     name, L=L, VSB=VSB, VDS=VDS, VGS=VGS
                 )
 
+            except MissingQuantity:
+                raise
+
             except (ValueError, ZeroDivisionError, KeyError):
                 point[name] = np.nan
 
         if "ID" in wanted_names and "ID" not in point:
             try:
                 point["id"] = lut.lookup("id", L=L, VSB=VSB, VDS=VDS, VGS=VGS)
+            except MissingQuantity:
+                raise
             except (ValueError, ZeroDivisionError, KeyError):
                 point["id"] = np.nan
 
@@ -877,6 +961,10 @@ def _sweep_curves(
         for value in x_values:
             try:
                 got = at(value)
+
+            except MissingQuantity:
+                # No other point would do any better.
+                raise
 
             except (ValueError, ZeroDivisionError):
                 # No operating point here at all.
@@ -1428,6 +1516,10 @@ def plot_panels(
         if not panel_devices:
             raise ValueError("Every panel needs at least one device.")
 
+        # No figure exists yet, so a table that lacks something this
+        # panel reads stops the plot here and leaves nothing open.
+        _require_quantities(panel_devices, quantities + [on_x])
+
         specs.append({
             "quantities": quantities,
             "x_quantity": on_x,
@@ -1849,7 +1941,12 @@ def plot_gmid_length_map(
     map shows measured points rather than interpolation artefacts. The
     length axis is drawn logarithmically because the L grid is
     geometric.
+
+    The quantity may be an expression such as "=gm/cgd", which is read
+    in SI at every point as on the other plots.
     """
+
+    _require_quantities([(None, lut)], [quantity])
 
     if L_values is None:
         L_values = lut.L
@@ -1876,12 +1973,19 @@ def plot_gmid_length_map(
                     use_valid=use_valid,
                 )
 
+            except MissingQuantity:
+                raise
+
             except ValueError:
                 # Unreachable here; nan leaves a visible hole, which
                 # is itself the useful part of the map.
                 continue
 
-            value = _op_value(op, quantity)
+            value = (
+                evaluate_expression(quantity, op)
+                if is_expression(quantity)
+                else _op_value(op, quantity)
+            )
 
             if np.isfinite(value):
                 surface[row, column] = _display_value(
@@ -1954,6 +2058,13 @@ def plot_device_comparison(
     """
 
     from .compare import compare_by_gmid
+
+    # compare_by_gmid() reads op[quantity] off both devices, so we
+    # check both tables here before it sweeps or a figure is made.
+    _require_quantities(
+        [(name, kit.device(name)) for name in ("nfet", "pfet")],
+        [quantity],
+    )
 
     data = compare_by_gmid(
         kit,
