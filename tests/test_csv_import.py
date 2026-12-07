@@ -153,6 +153,9 @@ def _assert_matches(table, names, *, vsb=VSB):
         ("0.4A", 0.4),
         ("1e-3m", 1e-6),
         ("  -4.2e-1m ", -4.2e-4),
+        ("15.7a", 15.7e-18),
+        ("15.7aA", 15.7e-18),
+        ("15.7 aF", 15.7e-18),
     ],
 )
 def test_numbers_are_read_as_spice_writes_them(text, value):
@@ -193,6 +196,12 @@ def test_nan_and_infinity_are_read_as_they_are():
         ("Id(M1)", "Id", None),
         ('OP("/I0/M0" "gm")', "gm", None),
         ("v(g)", "v", None),
+        ('OP("/M0" "id") (A)', "id", "A"),
+        ('getData("/M0:gm" ?result "dcOpInfo")', "gm", None),
+        ('v("/vgs" ?result "dc")', "vgs", None),
+        ("/vgs", "vgs", None),
+        ("gm/id", "gm/id", None),
+        ("gm/Id (1/V)", "gm/Id", None),
     ],
 )
 def test_headers_are_stripped_of_instances_and_units(header, name, unit):
@@ -1159,3 +1168,217 @@ def test_moslut_import_csv_with_a_missing_file(tmp_path, capsys):
     assert capsys.readouterr().err == (
         f"moslut import: No file at {tmp_path / 'none.csv'}.\n"
     )
+
+
+# ----------------------------------------------------------------------
+# More of the shapes that tools export
+# ----------------------------------------------------------------------
+
+def _suffix(value):
+    """A number in the suffix notation of OCEAN, such as 15.7a or 2.3m."""
+
+    if value == 0:
+        return "0"
+
+    for suffix, scale in (
+        ("", 1.0), ("m", 1e-3), ("u", 1e-6), ("n", 1e-9), ("p", 1e-12),
+        ("f", 1e-15), ("a", 1e-18),
+    ):
+        if abs(value) >= scale:
+            return f"{value / scale:.9g}{suffix}"
+
+    return f"{value:.9e}"
+
+
+def test_an_ocnprint_file_with_expressions_in_its_header(tmp_path):
+    names = ["ID", "GM", "GDS", "CGD_TOT", "CGB_TOT"]
+
+    header = [
+        "L (m)", "vsb (V)", "vds (V)", "vgs (V)",
+        'OP("/M0" "id") (A)', 'OP("/M0" "gm") (S)', 'OP("/M0" "gds") (S)',
+        'OP("/M0" "cgd_tot") (F)', 'getData("/M0:cgb_tot" ?result "dc")',
+    ]
+
+    path = tmp_path / "ocean.txt"
+    lines = ["".join(f"{text:<40}" for text in header)]
+
+    for row in _rows(names):
+        lines.append("".join(
+            f"{_suffix(row[key]):<40}"
+            for key in ["L", "VSB", "VDS", "VGS", *names]
+        ))
+
+    path.write_text("\n".join(lines) + "\n")
+
+    # Some of the currents and capacitances are below 1e-15, so the
+    # file has values in atto, which must not be read as amperes.
+    assert any(cell.endswith("a") for cell in path.read_text().split())
+
+    result = import_csv(path, meta=NFET, output=tmp_path / "ocean.npz")
+
+    _assert_matches(result.path, names)
+    assert result.grid.delimiter == "whitespace-separated"
+
+
+def test_lines_above_the_header_and_repeated_headers_are_skipped(tmp_path):
+    names = ["ID", "GM", "GDS"]
+    rows = _rows(names)
+
+    header = "length          sb      ds      gs      id      gm      gds"
+    body = [
+        "  ".join(
+            f"{row[key]:.9e}"
+            for key in ["L", "VSB", "VDS", "VGS", *names]
+        )
+        for row in rows
+    ]
+
+    # This is the preamble of Spectre's MDL with -tab, and the header is
+    # written again above the second half of the rows, as a tool that
+    # writes one block per length might.
+    half = len(body) // 2
+    text = [
+        "Exported variables from PSF results directory:  char.raw",
+        "",
+        "Measurement Name   :  op",
+        "Analysis Type      :  dc",
+        header,
+        *body[:half],
+        header,
+        *body[half:],
+    ]
+
+    path = tmp_path / "mdl.txt"
+    path.write_text("\n".join(text) + "\n")
+
+    result = import_csv(
+        path,
+        columns={"L": "length", "VSB": "sb", "VDS": "ds", "VGS": "gs"},
+        meta=NFET,
+        output=tmp_path / "mdl.npz",
+    )
+
+    _assert_matches(result.path, names)
+
+    assert result.grid.rows == len(rows)
+    assert "Lines 1 to 4, above the header, were skipped." in (
+        result.grid.remarks
+    )
+    assert "The header was repeated on 1 line, which was skipped." in (
+        result.grid.remarks
+    )
+
+
+def test_a_ratio_such_as_gm_over_id_is_not_read_as_id(tmp_path):
+    names = ["ID", "GM", "GDS"]
+
+    def transform(row):
+        return {
+            **row,
+            "gm/id": row["GM"] / max(row["ID"], 1e-30),
+            "gm/gds": row["GM"] / row["GDS"],
+        }
+
+    path = _write(
+        tmp_path / "ratios.csv",
+        ["L", "VSB", "VDS", "VGS", "id", "gm", "gds", "gm/id", "gm/gds"],
+        _rows(names, transform=transform),
+        ["L", "VSB", "VDS", "VGS", *names, "gm/id", "gm/gds"],
+    )
+
+    result = import_csv(path, meta=NFET, output=tmp_path / "ratios.npz")
+
+    _assert_matches(result.path, names)
+
+    assert ("gm/id", "not a moslut name") in result.grid.ignored
+    assert ("gm/gds", "not a moslut name") in result.grid.ignored
+
+
+def test_excel_unicode_text_with_a_separator_line(tmp_path):
+    names = ["ID", "GM", "GDS"]
+
+    path = _write(
+        tmp_path / "plain.txt",
+        ["L", "VSB", "VDS", "VGS", "Id", "gm", "gds"],
+        _rows(names),
+        ["L", "VSB", "VDS", "VGS", *names],
+        delimiter="\t",
+    )
+
+    # Excel saves "Unicode text" as UTF-16 with a byte-order mark and
+    # Windows line endings, and some exports start with a "sep=" line.
+    text = "sep=\t\n" + path.read_text()
+    unicode_path = tmp_path / "unicode.txt"
+    unicode_path.write_bytes(text.replace("\n", "\r\n").encode("utf-16"))
+
+    result = import_csv(
+        unicode_path, meta=NFET, output=tmp_path / "unicode.npz",
+    )
+
+    _assert_matches(result.path, names)
+    assert result.grid.delimiter == "tab-separated"
+    assert "Line 1, above the header, was skipped." in result.grid.remarks
+
+
+def test_a_comma_in_a_whitespace_header_is_not_the_delimiter(tmp_path):
+    names = ["ID", "GM", "GDS"]
+
+    path = _write(
+        tmp_path / "wrdata.txt",
+        ["L", "VSB", "VDS", "VGS", "id", "gm", "gds", "v(d,s)"],
+        _rows(names, transform=lambda row: {**row, "vds2": row["VDS"]}),
+        ["L", "VSB", "VDS", "VGS", *names, "vds2"],
+        delimiter="   ",
+    )
+
+    result = import_csv(path, meta=NFET, output=tmp_path / "wrdata.npz")
+
+    _assert_matches(result.path, names)
+    assert result.grid.delimiter == "whitespace-separated"
+
+
+def test_a_delimiter_at_the_end_of_the_header_only(tmp_path):
+    names = ["ID", "GM", "GDS"]
+
+    path = _basic(tmp_path)
+    lines = path.read_text().splitlines()
+    lines[0] += ","
+    path.write_text("\n".join(lines) + "\n")
+
+    result = import_csv(path, meta=NFET, output=tmp_path / "x.npz")
+
+    _assert_matches(result.path, names)
+
+
+def test_rows_are_read_in_chunks_without_losing_their_place(
+    tmp_path, monkeypatch,
+):
+    # A chunk of seven rows doesn't divide the grid, so the rows of the
+    # last chunk and the line numbers in a message both have to carry
+    # over from one chunk to the next.
+    monkeypatch.setattr(csv_import, "_CHUNK", 7)
+
+    names = ["ID", "GM", "GDS", "GMB", "VTH"]
+
+    path = _write(
+        tmp_path / "chunks.csv",
+        ["L", "VSB", "VDS", "VGS", "id", "gm", "gds", "gmb", "vth"],
+        _rows(names),
+        ["L", "VSB", "VDS", "VGS", *names],
+        shuffle=True,
+    )
+
+    result = import_csv(path, meta=NFET, output=tmp_path / "chunks.npz")
+
+    _assert_matches(result.path, names)
+
+    lines = path.read_text().splitlines()
+    cells = lines[100].split(",")
+    cells[5] = "n/a"
+    lines[100] = ",".join(cells)
+    path.write_text("\n".join(lines) + "\n")
+
+    with pytest.raises(ValueError) as error:
+        import_csv(path, meta=NFET, output=tmp_path / "chunks.npz")
+
+    assert str(error.value) == "Line 101, column 'gm': 'n/a' is not a number."

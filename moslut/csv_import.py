@@ -9,15 +9,25 @@ docs/importing.md.
 
 The file
 --------
-The first line that is not blank and not a comment (a line starting
-with "#" or "*") is the header, and every line after it is one bias
-point, which is what we call the long format. When that first line
-holds only numbers, the comment just above it is taken as the header,
-as numpy.savetxt() writes it ("# L,VSB,VDS,VGS,..."). The delimiter
-is found from the header and the first row when it isn't given, among
-a comma, a semicolon, a tab and whitespace. With whitespace, a unit in
-brackets that follows a name after a space ("gm (S)") is kept with
-that name.
+Blank lines and comments (lines starting with "#" or "*") are skipped.
+The header is the first line that has names where the line after it
+has numbers in the same number of columns, and every line after it is
+one bias point, which is what we call the long format. The lines above
+the header, such as the preamble of Spectre's MDL ("Analysis Type :
+dc") or the "sep=;" line of Excel, are skipped and reported, and so is
+a line further down that repeats the header, as a tool that writes one
+block per sweep value may do. When the first line holds only numbers,
+the comment just above it is taken as the header, as numpy.savetxt()
+writes it ("# L,VSB,VDS,VGS,..."). The delimiter is found from the
+header and the first row when it isn't given, among a comma, a
+semicolon, a tab and whitespace. With whitespace, a unit in brackets
+that follows a name after a space ("gm (S)") is kept with that name,
+and so is an expression with spaces in it until its brackets and
+quotes are closed (OP("/M0" "gm") as ocnPrint writes it). The file may
+be in UTF-8 (with or without a byte-order mark), in UTF-16 with a
+byte-order mark (as Excel saves "Unicode text") or in Latin-1, and it
+is read in chunks, so a file of millions of rows is held as numbers
+rather than as text.
 
 The four axes L, VSB, VDS and VGS are columns, where VSB may be left
 out, in which case it is a single point at 0 V, and L and VDS may be
@@ -58,10 +68,13 @@ header names a moslut quantity. To find the name, we take the text
 inside the brackets of an ngspice vector ("@m.xm1.m0[gm]") or the last
 quoted string of an expression (OP("/M0" "gm")), and otherwise we remove
 a unit or an instance name in brackets at the end ("gm (S)", "id [A]",
-"Id(M1)") and an instance prefix up to the last ":" or "/" ("M0:gm",
-"/I0/M1:gm", "XM1.M0:gm"). What is left is compared with the moslut
-names without regard to case, and on top of those names the aliases we
-know are
+"Id(M1)") and an instance prefix up to the last ":" ("M0:gm",
+"/I0/M1:gm", "XM1.M0:gm"). A slash ends an instance path only when the
+header starts with one ("/vgs", as ADE names a net), so that a ratio
+such as "gm/id" is not read as id, and the keyword arguments of an
+expression are left out, so getData("/M0:gm" ?result "dcOpInfo") is
+read as gm. What is left is compared with the moslut names without
+regard to case, and on top of those names the aliases we know are
 
     ids        ID, which in Spectre is the channel current alone
     vt         VTH
@@ -86,16 +99,19 @@ A cell is a plain number ("0.0012", "1.2e-3") or a number with a scale
 factor as SPICE writes it, which is one of
 
     t 1e12    g 1e9    meg 1e6    k 1e3    m 1e-3    mil 25.4e-6
-    u 1e-6    (also µ)    n 1e-9    p 1e-12    f 1e-15
+    u 1e-6    (also µ)    n 1e-9    p 1e-12    f 1e-15    a 1e-18
 
-without regard to case, so "M" is milli and "MEG" is mega as they are
-in SPICE (in Spectre and in the suffix notation of OCEAN, "M" is mega,
-but no quantity in a table comes near 1e6, so this doesn't arise).
-Letters after the scale factor are a unit and are ignored, so "12.3mS"
-and "1.2uA" are read as 12.3e-3 and 1.2e-6, while "1.5V" is 1.5, and as
-in SPICE the first letter is a scale factor whenever it is one, so
-"3F" is 3e-15. When the delimiter isn't a comma, a comma in a cell that
-has no point is taken as the decimal point ("1,5e-3"). "nan" and "inf"
+without regard to case apart from "a", so "M" is milli and "MEG" is
+mega as they are in SPICE (in Spectre and in the suffix notation of
+OCEAN, "M" is mega, but no quantity in a table comes near 1e6, so this
+doesn't arise). Letters after the scale factor are a unit and are
+ignored, so "12.3mS" and "1.2uA" are read as 12.3e-3 and 1.2e-6, while
+"1.5V" is 1.5, and as in SPICE the first letter is a scale factor
+whenever it is one, so "3F" is 3e-15. The atto is only read in lower
+case, as Spectre and the suffix notation of OCEAN write it ("15.7a" or
+"15.7aA" is 15.7e-18), while a capital "A" after a number is taken as
+amperes ("0.4A" is 0.4). When the delimiter isn't a comma, a comma in a
+cell that has no point is taken as the decimal point ("1,5e-3"). "nan" and "inf"
 are read as they are, and check() then reports them. A cell that is not
 a number is an error which gives its line and its column.
 
@@ -119,7 +135,9 @@ table's "notes".
 
 from __future__ import annotations
 
+import codecs
 import csv
+import itertools
 import re
 import sys
 from dataclasses import dataclass, field
@@ -226,6 +244,9 @@ SCALE_FACTORS = {
     "f": 1e-15,
 }
 
+# This one is read only in lower case, as parse_number() explains.
+_ATTO = 1e-18
+
 _NUMBER = re.compile(
     r"^([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)"
     "\\s*([A-Za-z\u00b5\u03bc][A-Za-z0-9\u00b5\u03bc\u03a9/^*\u00b2]*)?$"
@@ -278,6 +299,12 @@ def parse_number(text, *, decimal_comma=False):
     # digits, rather than a unit.
     if low[0] == "e":
         raise ValueError(f"'{cell}' is not a number")
+
+    # A lower-case a is atto, as Spectre and the suffix notation of
+    # OCEAN write it ("15.7a", "15.7aA"), while a capital A on its own is
+    # the unit of a current ("1.2A").
+    if letters[0] == "a":
+        return value * _ATTO
 
     if low.startswith("meg"):
         return value * SCALE_FACTORS["meg"]
@@ -373,6 +400,7 @@ def _scale_for(name, unit, where):
 _NGSPICE_VECTOR = re.compile(r"^@.*\[([^\[\]]+)\]$")
 _TRAILING_BRACKET = re.compile(r"^(.*?)\s*[(\[]([^()\[\]]*)[)\]]$")
 _QUOTED = re.compile(r"""["']([^"']+)["']""")
+_KEYWORD = re.compile(r"""\?\w+\s*(?:"[^"]*"|'[^']*'|[^\s()]+)""")
 
 
 def _split_header(header):
@@ -391,25 +419,37 @@ def _split_header(header):
     unit = None
     match = _TRAILING_BRACKET.match(text)
 
-    if match and match.group(1).strip():
-        inside = match.group(2).strip()
-        quoted = _QUOTED.findall(inside)
-
-        if quoted:
-            # An expression such as OP("/I0/M0" "gm") names the
-            # quantity last.
-            return quoted[-1].strip(), None
-
+    if match and match.group(1).strip() and not _QUOTED.search(
+        match.group(2)
+    ) and _parse_unit(match.group(2)) is not None:
+        unit = match.group(2).strip()
         text = match.group(1).strip()
 
-        if _parse_unit(inside) is not None:
-            unit = inside
+    if text.endswith(")"):
+        # An expression such as OP("/I0/M0" "gm") or
+        # getData("/M0:gm" ?result "dcOpInfo") names the quantity in its
+        # last quoted string, once the keyword arguments are left out.
+        quoted = _QUOTED.findall(_KEYWORD.sub("", text))
 
-    text = text.strip("\"'").strip()
+        if quoted:
+            text = quoted[-1]
+        else:
+            # An instance name in brackets, as in Id(M1).
+            match = _TRAILING_BRACKET.match(text)
 
-    for separator in (":", "/"):
-        if separator in text:
-            text = text.rsplit(separator, 1)[1]
+            if match and match.group(1).strip():
+                text = match.group(1)
+
+    text = text.strip().strip("\"'").strip()
+
+    # An instance prefix ends in a colon ("/I0/M1:gm"), while a slash is
+    # taken as the end of a path only when the header starts with one
+    # ("/vgs", as ADE names a net), so that a ratio such as gm/id is not
+    # read as id.
+    if ":" in text:
+        text = text.rsplit(":", 1)[1]
+    elif text.startswith("/"):
+        text = text.rsplit("/", 1)[1]
 
     return text.strip(), unit
 
@@ -606,17 +646,68 @@ _DESCRIBED = {
     None: "whitespace-separated",
 }
 
+# How many lines of content we look through for the header, and how
+# many rows are turned into numbers at a time.
+_LOOK_AHEAD = 200
+_CHUNK = 1 << 16
 
-def _text_lines(path):
-    raw = Path(path).read_bytes()
 
-    try:
-        text = raw.decode("utf-8-sig")
+def _count(number, noun):
+    return f"{number:,} {noun}" if number == 1 else f"{number:,} {noun}s"
 
-    except UnicodeDecodeError:
-        text = raw.decode("latin-1")
 
-    return text.splitlines()
+def _encoding(path):
+    """
+    The encoding of a file, which is UTF-16 when it starts with that
+    byte-order mark (as Excel saves "Unicode text"), UTF-8 when the whole
+    file reads as UTF-8 and Latin-1 otherwise. The file is read in blocks
+    so that a large one is never held in memory.
+    """
+
+    with open(path, "rb") as handle:
+        if handle.read(2) in (b"\xff\xfe", b"\xfe\xff"):
+            return "utf-16"
+
+        handle.seek(0)
+        decoder = codecs.getincrementaldecoder("utf-8")()
+
+        try:
+            for block in iter(lambda: handle.read(1 << 22), b""):
+                decoder.decode(block)
+
+            decoder.decode(b"", final=True)
+
+        except UnicodeDecodeError:
+            return "latin-1"
+
+    return "utf-8-sig"
+
+
+def _content(numbered):
+    """
+    Yield (line number, line) for each line that is not blank and not a
+    comment, from an iterator over the lines of a file.
+    """
+
+    for number, line in numbered:
+        line = line.rstrip("\r\n")
+
+        if line.strip() and not line.lstrip().startswith(("#", "*")):
+            yield number, line
+
+
+def _chunks(items, size):
+    chunk = []
+
+    for item in items:
+        chunk.append(item)
+
+        if len(chunk) == size:
+            yield chunk
+            chunk = []
+
+    if chunk:
+        yield chunk
 
 
 def _split(line, delimiter):
@@ -628,16 +719,31 @@ def _split(line, delimiter):
     return [cell.strip() for cell in cells]
 
 
+def _unclosed(text):
+    """Whether a header has a bracket or a quote that it hasn't closed."""
+
+    return (
+        text.count("(") > text.count(")")
+        or text.count("[") > text.count("]")
+        or text.count('"') % 2 == 1
+    )
+
+
 def _split_whitespace_header(line):
     """
     Split a whitespace-separated header, keeping a unit in brackets with
-    the name before it, so "gm (S)" stays one header.
+    the name before it, so "gm (S)" stays one header, and keeping an
+    expression whole until its brackets and quotes are closed, as in the
+    header OP("/M0" "gm") (S) that ocnPrint writes.
     """
 
     fields = []
 
     for token in line.split():
-        if fields and token[:1] in "([" and token[-1:] in ")]":
+        if fields and (
+            _unclosed(fields[-1])
+            or (token[:1] in "([" and token[-1:] in ")]")
+        ):
             fields[-1] = f"{fields[-1]} {token}"
         else:
             fields.append(token)
@@ -657,41 +763,114 @@ def _detect(header, first):
         if count and len(_split(first, mark)) == len(_split(header, mark)):
             return mark
 
-    if counts[0][0]:
-        return counts[0][1]
+    # A mark that only the header has (as in the ngspice vector v(d,s))
+    # doesn't separate the rows, so it can't be the delimiter.
+    in_row = sorted(
+        ((first.count(mark), mark) for mark in (",", ";", "\t")),
+        reverse=True,
+    )
+
+    if in_row[0][0]:
+        return in_row[0][1]
 
     return None
 
 
-def _header_line(first, comments, delimiter):
+def _share_of_numbers(cells, delimiter):
+    """The fraction of the cells that are numbers."""
+
+    count = 0
+
+    for cell in cells:
+        try:
+            parse_number(cell, decimal_comma=delimiter != ",")
+            count += 1
+
+        except ValueError:
+            pass
+
+    return count / len(cells) if cells else 0.0
+
+
+def _trimmed(cells):
+    """The cells without the empty ones that a delimiter at the end gives."""
+
+    end = len(cells)
+
+    while end and not cells[end - 1]:
+        end -= 1
+
+    return cells[:end]
+
+
+def _header_cells(line, delimiter):
+    if delimiter is None:
+        return _split_whitespace_header(line)
+
+    return _split(line, delimiter)
+
+
+def _find_header(lines, comments, delimiter, given):
     """
-    Return the header as (line number, text). When the first line that
-    isn't a comment holds only numbers, the header is the comment just
-    above it, as numpy.savetxt() writes it ("# L,VSB,..."), and without
-    such a comment the file has no header.
+    Return (index of the header in `lines`, the header as (line number,
+    text), the delimiter), where `lines` are the first lines of the file
+    that aren't blank or comments.
+
+    The header is the first line that has names where the line after it
+    has numbers in the same number of columns, so that the lines a tool
+    writes above the header ("Analysis Type : dc" from Spectre's MDL, or
+    "sep=;" from Excel) are skipped. When the first line holds only
+    numbers, the header is the comment just above it, as numpy.savetxt()
+    writes it ("# L,VSB,..."), and without such a comment the file has
+    no header. When no line looks like a header, it is the first line,
+    and what is wrong with the file is found later.
     """
 
-    number, line = first
-    fields = _split(line, delimiter)
+    def delimiter_of(index):
+        if given:
+            return delimiter
 
-    try:
-        for cell in fields:
-            parse_number(cell)
+        return _detect(lines[index][1], lines[min(index + 1, len(lines) - 1)][1])
 
-    except ValueError:
-        return first
+    number, line = lines[0]
+    found = delimiter_of(0)
+    fields = _split(line, found)
 
-    if comments:
-        text = comments[-1].lstrip().lstrip("#*").strip()
+    if _share_of_numbers(fields, found) == 1.0:
+        if comments:
+            text = comments[-1].lstrip().lstrip("#*").strip()
 
-        if len(_split(text, delimiter)) == len(fields):
-            return number, text
+            if len(_header_cells(text, found)) == len(fields):
+                return -1, (number, text), found
 
-    raise ValueError(
-        f"Line {number} holds numbers rather than the names of the "
-        f"columns. The first line that isn't a comment has to be a "
-        f"header, such as L,VSB,VDS,VGS,ID,GM,GDS."
-    )
+        raise ValueError(
+            f"Line {number} holds numbers rather than the names of the "
+            f"columns. The first line that isn't a comment has to be a "
+            f"header, such as L,VSB,VDS,VGS,ID,GM,GDS."
+        )
+
+    for index in range(len(lines) - 1):
+        mark = delimiter_of(index)
+        head = _trimmed(_header_cells(lines[index][1], mark))
+        row = _trimmed(_split(lines[index + 1][1], mark))
+
+        if len(head) != len(row) or len(row) < 2:
+            continue
+
+        if (
+            _share_of_numbers(head, mark) >= 0.5
+            or _share_of_numbers(row, mark) <= 0.5
+        ):
+            continue
+
+        if index + 2 < len(lines) and len(
+            _trimmed(_split(lines[index + 2][1], mark))
+        ) != len(row):
+            continue
+
+        return index, lines[index], mark
+
+    return 0, lines[0], found
 
 
 def _numbers(cells, lines, header, *, decimal_comma):
@@ -1081,23 +1260,9 @@ def read_csv_grid(
     if not path.is_file():
         raise FileNotFoundError(f"No file at {path}.")
 
-    lines = []
-    comments = []
+    given = delimiter is not None
 
-    for number, line in enumerate(_text_lines(path), start=1):
-        if not line.strip():
-            continue
-
-        if line.lstrip().startswith(("#", "*")):
-            if not lines:
-                comments.append(line)
-        else:
-            lines.append((number, line))
-
-    if not lines:
-        raise ValueError(f"{path.name} has no header and no rows.")
-
-    if delimiter is not None:
+    if given:
         key = delimiter if delimiter in _DELIMITER_NAMES else (
             str(delimiter).strip().lower()
         )
@@ -1109,91 +1274,167 @@ def read_csv_grid(
             )
 
         delimiter = _DELIMITER_NAMES[key]
-    else:
-        delimiter = _detect(lines[0][1], lines[min(1, len(lines) - 1)][1])
-
-    header = _header_line(lines[0], comments, delimiter)
-
-    if header is not lines[0]:
-        lines.insert(0, header)
-
-    if len(lines) < 2:
-        raise ValueError(f"{path.name} has a header but no rows.")
-
-    if delimiter is None:
-        headers = _split_whitespace_header(lines[0][1])
-    else:
-        headers = _split(lines[0][1], delimiter)
-
-    headers = [header.strip() for header in headers]
-    width = len(headers)
-
-    rows = []
-    numbers = [number for number, _ in lines[1:]]
-
-    if delimiter is None:
-        split = (line.split() for _, line in lines[1:])
-    else:
-        split = csv.reader(
-            (line for _, line in lines[1:]),
-            delimiter=delimiter,
-        )
-
-    for number, cells in zip(numbers, split):
-        if delimiter is not None:
-            cells = [cell.strip() for cell in cells]
-
-        # A delimiter at the end of the line gives empty cells, which we
-        # let go.
-        if len(cells) > width and not any(cells[width:]):
-            cells = cells[:width]
-
-        if len(cells) != width:
-            raise ValueError(
-                f"Line {number} has {len(cells)} fields, while the header "
-                f"has {width}."
-            )
-
-        rows.append(cells)
-
-    matched, ignored = _match_columns(headers, spec, device_type)
-
-    for name in database.AXES:
-        if name in matched and name in fixed:
-            raise ValueError(
-                f"{name} is both a column ('{headers[matched[name][0]]}') "
-                f"and a single value in meta, so we can't tell which one "
-                f"to use."
-            )
-
-    if "VGS" not in matched:
-        raise ValueError(
-            "No column was found for VGS. Map the column that holds it, "
-            "as in VGS = \"v(g)\". A file with one column per sweep "
-            "value has to be turned into one row per point first, as in "
-            "docs/importing.md."
-        )
-
-    for name in ("L", "VDS"):
-        if name not in matched and name not in fixed:
-            raise ValueError(
-                f"No column was found for {name}. Map the column that holds "
-                f"it, or give a single value in meta (such as "
-                f"{'L=1u' if name == 'L' else 'VDS=1.2'})."
-            )
-
-    missing = [name for name in database.REQUIRED if name not in matched]
-
-    if missing:
-        raise ValueError(
-            f"No column was found for {', '.join(missing)}, which a table "
-            f"needs. The columns are: "
-            + ", ".join(f"'{header}'" for header in headers)
-            + ". Map them, as in GM = \"M0:gm\"."
-        )
 
     changes = []
     remarks = []
+
+    with open(path, encoding=_encoding(path), newline=None) as handle:
+        numbered = enumerate(handle, start=1)
+
+        # The comments above the first line of content, one of which may
+        # be the header, and the first lines of content, among which we
+        # look for the header.
+        comments = []
+        lines = []
+
+        for number, line in numbered:
+            line = line.rstrip("\r\n")
+
+            if not line.strip():
+                continue
+
+            if line.lstrip().startswith(("#", "*")):
+                if not lines:
+                    comments.append(line)
+
+                continue
+
+            lines.append((number, line))
+
+            if len(lines) == _LOOK_AHEAD:
+                break
+
+        if not lines:
+            raise ValueError(f"{path.name} has no header and no rows.")
+
+        index, header_line, delimiter = _find_header(
+            lines, comments, delimiter, given,
+        )
+
+        if index == 1:
+            remarks.append(
+                f"Line {lines[0][0]}, above the header, was skipped."
+            )
+        elif index > 1:
+            remarks.append(
+                f"Lines {lines[0][0]} to {lines[index - 1][0]}, above the "
+                f"header, were skipped."
+            )
+
+        # A delimiter at the end of the header gives empty names, which
+        # we let go as we do for the rows.
+        headers = _trimmed([
+            header.strip()
+            for header in _header_cells(header_line[1], delimiter)
+        ])
+
+        width = len(headers)
+
+        matched, ignored = _match_columns(headers, spec, device_type)
+
+        for name in database.AXES:
+            if name in matched and name in fixed:
+                raise ValueError(
+                    f"{name} is both a column "
+                    f"('{headers[matched[name][0]]}') and a single value "
+                    f"in meta, so we can't tell which one to use."
+                )
+
+        if "VGS" not in matched:
+            raise ValueError(
+                "No column was found for VGS. Map the column that holds "
+                "it, as in VGS = \"v(g)\". A file with one column per "
+                "sweep value has to be turned into one row per point "
+                "first, as in docs/importing.md."
+            )
+
+        for name in ("L", "VDS"):
+            if name not in matched and name not in fixed:
+                raise ValueError(
+                    f"No column was found for {name}. Map the column that "
+                    f"holds it, or give a single value in meta (such as "
+                    f"{'L=1u' if name == 'L' else 'VDS=1.2'})."
+                )
+
+        missing = [name for name in database.REQUIRED if name not in matched]
+
+        if missing:
+            raise ValueError(
+                f"No column was found for {', '.join(missing)}, which a "
+                f"table needs. The columns are: "
+                + ", ".join(f"'{header}'" for header in headers)
+                + ". Map them, as in GM = \"M0:gm\"."
+            )
+
+        # The rows are read in chunks and each chunk is turned into
+        # numbers straight away, so that a file of millions of rows is
+        # held as floats rather than as text.
+        wanted = sorted({entry[0] for entry in matched.values()})
+        parts = {column: [] for column in wanted}
+        line_numbers = []
+        repeats = 0
+        header_text = header_line[1].strip()
+
+        rest = itertools.chain(lines[index + 1:], _content(numbered))
+
+        for chunk in _chunks(rest, _CHUNK):
+            numbers = []
+            texts = []
+
+            for number, line in chunk:
+                # A tool that writes one block per sweep value may repeat
+                # the header above each block.
+                if line.strip() == header_text:
+                    repeats += 1
+                else:
+                    numbers.append(number)
+                    texts.append(line)
+
+            if delimiter is None:
+                split = [line.split() for line in texts]
+            else:
+                split = [
+                    [cell.strip() for cell in cells]
+                    for cells in csv.reader(texts, delimiter=delimiter)
+                ]
+
+            for number, cells in zip(numbers, split):
+                if len(cells) != width:
+                    # A delimiter at the end of the line gives empty
+                    # cells, which we let go.
+                    if len(cells) < width or any(cells[width:]):
+                        raise ValueError(
+                            f"Line {number} has {len(cells)} fields, while "
+                            f"the header has {width}."
+                        )
+
+            for column in wanted:
+                parts[column].append(
+                    _numbers(
+                        [cells[column] for cells in split],
+                        numbers,
+                        headers[column],
+                        decimal_comma=delimiter != ",",
+                    )
+                )
+
+            line_numbers.extend(numbers)
+
+    if not line_numbers:
+        raise ValueError(f"{path.name} has a header but no rows.")
+
+    if repeats:
+        remarks.append(
+            f"The header was repeated on {_count(repeats, 'line')}, which "
+            f"{'was' if repeats == 1 else 'were'} skipped."
+        )
+
+    numbers = line_numbers
+    columns_read = {
+        column: np.concatenate(parts[column]) for column in wanted
+    }
+    del parts
+
     described = []
     values = {}
 
@@ -1204,14 +1445,7 @@ def read_csv_grid(
         index, how, scale, sign = matched[name]
         header = headers[index]
 
-        column = _numbers(
-            [row[index] for row in rows],
-            numbers,
-            header,
-            decimal_comma=delimiter != ",",
-        )
-
-        column = column * scale
+        column = columns_read.pop(index) * scale
 
         if sign == "abs":
             column = np.abs(column)
@@ -1231,7 +1465,7 @@ def read_csv_grid(
 
     axes = {}
     labels = []
-    count = len(rows)
+    count = len(numbers)
 
     for name in database.AXES:
         if name in values:
@@ -1331,9 +1565,11 @@ def read_csv_grid(
     arrays = {}
     per_length = {}
 
-    for name, column in values.items():
+    for name in list(values):
         if name in database.AXES:
             continue
+
+        column = values.pop(name)
 
         if name in database.PER_LENGTH:
             by_length = np.empty(shape[0])
