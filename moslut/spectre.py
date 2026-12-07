@@ -171,8 +171,19 @@ def _device_and_setup(profile, device):
 
 
 def _body(profile, device, setup, corner, pdk_root):
-    needs_root = any("{pdk_root}" in line for line in setup.library)
+    needs_root = any(
+        "{pdk_root}" in line for line in setup.library + setup.options
+    )
     root = profile.root(pdk_root) if needs_root else ""
+
+    # Any other lines the profile gives go in after the library, with
+    # the same two placeholders filled in.
+    options = [
+        line.replace("{pdk_root}", str(root)).replace(
+            "{section}", setup.section(corner)
+        )
+        for line in setup.options
+    ]
 
     sign = 1 if device.type == "nfet" else -1
     flip = "" if sign == 1 else "-"
@@ -206,7 +217,7 @@ def _body(profile, device, setup, corner, pdk_root):
         "",
         "// The PDK's models at this corner",
         *setup.library_lines(corner, root),
-        *setup.options,
+        *options,
         "",
         f"parameters {_GS}=0 {_DS}=0 {_SB}=0",
         "",
@@ -437,7 +448,9 @@ def write_deck(profile, device, corner=None, pdk_root=None):
 
     files["run.sh"] = run
 
-    needs_root = any("{pdk_root}" in line for line in setup.library)
+    needs_root = any(
+        "{pdk_root}" in line for line in setup.library + setup.options
+    )
     root = profile.root(pdk_root) if needs_root else ""
 
     files["README.txt"] = _README.format(
@@ -449,7 +462,7 @@ def write_deck(profile, device, corner=None, pdk_root=None):
         libraries="\n".join(
             "    " + line for line in setup.library_lines(corner, root)
         ),
-        folder=f"{profile.name}_{device.name}_{corner}",
+        folder="@FOLDER@",
         count=len(names),
         points=len(device.VSB) * len(device.VDS) * len(device.VGS),
         table=profile.table_name(device, corner),
@@ -485,7 +498,9 @@ def save_deck(files, folder):
 
     for name, text in files.items():
         path = folder / name
-        path.write_text(text)
+
+        # The README names the folder, which only we know here.
+        path.write_text(text.replace("@FOLDER@", folder.resolve().name))
 
         if name.endswith(".sh"):
             path.chmod(0o755)
@@ -527,6 +542,9 @@ def spectre_version(folder):
         for line in log.read_text(errors="replace").splitlines()[:40]:
             if re.search(r"spectre.*version|version.*spectre", line, re.I):
                 return line.strip()
+
+            if re.match(r"\s*Version\s+\d", line):
+                return f"spectre {line.strip()}"
 
     return "spectre"
 
