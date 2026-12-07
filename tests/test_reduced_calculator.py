@@ -15,7 +15,7 @@ import pickle
 import numpy as np
 import pytest
 
-from conftest import reduced_arrays
+from conftest import REAL_LUTS, real_luts_available, reduced_arrays
 from moslut import compare, database, search
 from moslut.calculator import (
     ConstraintError,
@@ -497,6 +497,11 @@ def test_calculator_scales_a_stored_noise_density(tmp_path):
 # The comparison
 # ----------------------------------------------------------------------
 
+def _quantities(comparison):
+    return [key for key in comparison
+            if not key.startswith("_") and key != "warnings"]
+
+
 def test_compare_at_leaves_out_the_defaults_a_table_cant_give(
     minimal_kit, totals_kit, extended_kit
 ):
@@ -506,31 +511,104 @@ def test_compare_at_leaves_out_the_defaults_a_table_cant_give(
     minimal = compare.compare_at(minimal_kit, **point)
     totals = compare.compare_at(totals_kit, **point)
 
-    def quantities(comparison):
-        return [key for key in comparison
-                if not key.startswith("_") and key != "warnings"]
+    assert _quantities(reference) == list(compare.DEFAULT_QUANTITIES)
+    assert _quantities(minimal) == ["id_w", "gm_gds", "VGS", "vstar",
+                                    "gds_id"]
 
-    assert quantities(reference) == list(compare.DEFAULT_QUANTITIES)
-    assert quantities(minimal) == ["id_w", "gm_gds", "VGS", "vstar",
-                                   "gds_id"]
-    assert quantities(totals) == ["id_w", "gm_gds", "VGS", "vstar",
-                                  "gmb_gm", "gds_id"]
+    # A table of totals gives the total gate capacitance and ft, which
+    # are the defaults, so it leaves nothing out.
+    assert _quantities(totals) == list(compare.DEFAULT_QUANTITIES)
 
     # What was left out is said, with the array and the tables.
     tables = f"the {_TABLE} and synthetic_pfet (typical) tables"
 
     assert reference["warnings"] == []
+    assert totals["warnings"] == []
     assert minimal["warnings"] == [
-        f"cgg_w and ft_est are left out, as {tables} do not carry cgg.",
+        f"cgg_tot_w and ft are left out, as {tables} carry neither cgg "
+        f"nor cgg_tot.",
         f"gmb_gm is left out, as {tables} do not carry gmb.",
-    ]
-    assert totals["warnings"] == [
-        f"cgg_w and ft_est are left out, as {tables} do not carry cgg.",
     ]
 
     for comparison in (minimal, totals):
-        for quantity in quantities(comparison):
-            assert comparison[quantity] == reference[quantity], quantity
+        for quantity in _quantities(comparison):
+            # The stored totals and the assembled ones are interpolated
+            # apart, so they agree to rounding.
+            for key in ("nfet", "pfet", "ratio"):
+                assert comparison[quantity][key] == pytest.approx(
+                    reference[quantity][key], rel=1e-12
+                ), quantity
+
+
+def test_compare_at_gives_the_total_gate_capacitance_and_ft(extended_kit):
+    point = dict(gm_id=12.0, L=5.4e-7, VDS=1.2)
+
+    comparison = compare.compare_at(extended_kit, **point)
+
+    for name, lut in (("nfet", extended_kit.nmos),
+                      ("pfet", extended_kit.pmos)):
+        op = comparison[f"_op_{name}"]
+
+        assert comparison["cgg_tot_w"][name] == op["cgg_tot"] / lut.W_eff
+        assert comparison["ft"][name] == op["ft"]
+
+    # cgg_w and ft_est can still be asked for by name.
+    intrinsic = compare.compare_at(extended_kit, quantities=["cgg_w",
+                                                             "ft_est"],
+                                   **point)
+
+    assert intrinsic["ft_est"]["nfet"] > comparison["ft"]["nfet"]
+    assert intrinsic["warnings"] == []
+
+
+def test_compare_at_on_intrinsic_tables_says_ft_est_is_optimistic(kit):
+    """
+    The plain fixture carries the intrinsic cgg but no overlaps, so the
+    comparison gives cgg_w and ft_est in place of the totals and says
+    so.
+    """
+
+    comparison = compare.compare_at(kit, gm_id=12.0, L=kit.nmos.L[1],
+                                    VDS=1.2)
+
+    assert _quantities(comparison) == [
+        "id_w", "gm_gds", "VGS", "vstar", "cgg_w", "ft_est", "gmb_gm",
+        "gds_id",
+    ]
+
+    missing = kit.nmos.missing_for("cgg_tot")
+    assert missing
+
+    assert comparison["warnings"] == [
+        f"cgg_w and ft_est are given in place of cgg_tot_w and ft, as the "
+        f"{kit.nmos.label} and {kit.pmos.label} tables do not carry "
+        f"{' and '.join(missing)}. They leave out the overlap "
+        f"capacitances, so ft_est is optimistic."
+    ]
+
+    matched = compare.matched_current(kit, ID=50e-6, gm_id=12.0,
+                                      L=kit.nmos.L[1], VDS=1.2)
+    n, p = matched["nfet"], matched["pfet"]
+
+    assert matched["ft_ratio"] == pytest.approx(p["ft_est"] / n["ft_est"],
+                                                rel=1e-12)
+    assert matched["warnings"] == [
+        f"cgg_ratio and ft_ratio are taken from the intrinsic cgg, as the "
+        f"{kit.nmos.label} and {kit.pmos.label} tables do not carry "
+        f"{' and '.join(missing)}, so they leave out the overlap "
+        f"capacitances."
+    ]
+
+
+def test_compare_refuses_the_total_per_width_on_a_minimal_kit(minimal_kit):
+    with pytest.raises(MissingQuantity) as excinfo:
+        compare.compare_at(minimal_kit, gm_id=12.0, L=5.4e-7, VDS=1.2,
+                           quantities=["cgg_tot_w"])
+
+    assert str(excinfo.value) == (
+        f"cgg_tot_w needs cgg, cgso and cgdo, which the {_TABLE} table "
+        f"does not carry."
+    )
 
 
 @pytest.mark.parametrize(
@@ -582,17 +660,17 @@ def test_compare_table_on_a_reduced_kit(reduced_kit, extended_kit):
     assert len(rows) == len(reference) == 3
 
     for row, expected in zip(rows, reference):
-        assert set(row) < set(expected) | {"warnings"}
+        assert set(row) <= set(expected)
         assert expected["warnings"] == []
 
         # Each row says what was left out, as compare_at() does.
         assert row["warnings"] == compare.compare_at(
             reduced_kit, gm_id=row["gm_id"], L=5.4e-7, VDS=1.2,
-        )["warnings"] != []
+        )["warnings"]
 
         for key, value in row.items():
             if key != "warnings":
-                assert value == expected[key], key
+                assert value == pytest.approx(expected[key], rel=1e-12), key
 
 
 def test_compare_table_refuses_rather_than_skipping_every_row(minimal_kit):
@@ -650,22 +728,52 @@ def test_matched_current_on_a_totals_kit_uses_the_totals(
                 "gain_ratio", "area_ratio"):
         assert matched[key] == reference[key], key
 
-    # The extended kit keeps the intrinsic cgg, as it always has. The
-    # totals kit takes the total gate capacitance at each sized width,
-    # which the extended kit assembles from the same parts.
-    n, p = reference["nfet"], reference["pfet"]
+    # Both kits take the total gate capacitance at each sized width,
+    # which the totals kit stores and the extended kit assembles from
+    # the same parts, and ft.
+    for result in (matched, reference):
+        n, p = result["nfet"], result["pfet"]
 
-    assert reference["cgg_ratio"] == pytest.approx(
-        p["cgg"] * p["W_eff"] / p["W_char_eff"]
-        / (n["cgg"] * n["W_eff"] / n["W_char_eff"]),
-        rel=1e-12,
-    )
-    assert matched["cgg_ratio"] == pytest.approx(
-        p["cgg_tot"] * p["W_eff"] / p["W_char_eff"]
-        / (n["cgg_tot"] * n["W_eff"] / n["W_char_eff"]),
-        rel=1e-12,
-    )
-    assert matched["ft_ratio"] == pytest.approx(p["ft"] / n["ft"], rel=1e-12)
+        assert result["cgg_ratio"] == pytest.approx(
+            p["cgg_tot"] * p["W_eff"] / p["W_char_eff"]
+            / (n["cgg_tot"] * n["W_eff"] / n["W_char_eff"]),
+            rel=1e-12,
+        )
+        assert result["ft_ratio"] == pytest.approx(p["ft"] / n["ft"],
+                                                   rel=1e-12)
+
+    assert matched["cgg_ratio"] == pytest.approx(reference["cgg_ratio"],
+                                                 rel=1e-12)
+    assert matched["ft_ratio"] == pytest.approx(reference["ft_ratio"],
+                                                rel=1e-12)
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(not real_luts_available(),
+                    reason="data/*.npz not present")
+def test_the_comparison_of_the_gf180_tables_takes_the_totals():
+    """
+    The synthetic NFET and PFET share one law, so their ratios are the
+    same whichever capacitance is taken. On GF180 at the bias of
+    examples/compare_devices.py they are not.
+    """
+
+    kit = DesignKit(nmos=MOSLUT.load(REAL_LUTS["nfet"]),
+                    pmos=MOSLUT.load(REAL_LUTS["pfet"]), VDD=3.3)
+    point = dict(gm_id=10.0, L=1.0e-6, VDS=1.2)
+
+    comparison = compare.compare_at(kit, **point)
+
+    assert comparison["warnings"] == []
+    assert comparison["ft"]["ratio"] == pytest.approx(4.93646, rel=1e-5)
+    assert comparison["cgg_tot_w"]["ratio"] == pytest.approx(0.870943,
+                                                             rel=1e-5)
+
+    matched = compare.matched_current(kit, ID=50e-6, **point)
+
+    assert matched["warnings"] == []
+    assert matched["cgg_ratio"] == pytest.approx(4.93646, rel=1e-5)
+    assert matched["ft_ratio"] == pytest.approx(0.202575, rel=1e-5)
 
 
 def test_matched_current_on_a_minimal_kit_says_what_it_left_out(

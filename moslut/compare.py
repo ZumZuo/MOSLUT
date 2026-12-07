@@ -10,16 +10,19 @@ visible rather than inferred.
 
 import numpy as np
 
-from .lut import _spoken_list
+from .lut import MissingQuantity, _spoken_list
 
 
+# The gate capacitance and fT are the total ones, overlaps included, as
+# a designer sizes against those. A table with only the intrinsic cgg
+# gives cgg_w and ft_est in their place, with a warning.
 DEFAULT_QUANTITIES = (
     "id_w",
     "gm_gds",
     "VGS",
     "vstar",
-    "cgg_w",
-    "ft_est",
+    "cgg_tot_w",
+    "ft",
     "gmb_gm",
     "gds_id",
 )
@@ -27,6 +30,80 @@ DEFAULT_QUANTITIES = (
 # An operating point carries the bias as well as the table's quantities,
 # and every table gives these.
 _BIAS_KEYS = frozenset({"L", "VSB", "VDS", "VGS"})
+
+# Quantities per unit effective width that the comparison gives besides
+# the table's own, each from the total it divides. A table gives the
+# total at its characterisation width, so cgg_tot_w is to cgg_tot what
+# cgg_w is to cgg.
+_PER_WIDTH = {"cgg_tot_w": "cgg_tot"}
+
+
+def _value(lut, op, quantity):
+    """One quantity of an operating point at the characterisation width."""
+
+    if quantity in _PER_WIDTH:
+        return op[_PER_WIDTH[quantity]] / lut.W_eff
+
+    return op[quantity]
+
+
+def _tables(luts):
+    """'the X table' or 'the X and Y tables', for a message."""
+
+    labels = [lut.label for lut in luts]
+
+    if len(labels) == 1:
+        return f"the {labels[0]} table"
+
+    return f"the {_spoken_list(labels)} tables"
+
+
+def _gate(kit):
+    """
+    How both tables can give the gate capacitance and fT alike, which
+    is "total" when both give cgg_tot, "intrinsic" when both carry the
+    intrinsic cgg but one of them can't give cgg_tot, and None when
+    they can't give either alike, with the reason it is not the total.
+    """
+
+    luts = [kit.device(name) for name in ("nfet", "pfet")]
+
+    if all(lut.has("cgg_tot") for lut in luts):
+        return "total", None
+
+    if all(lut.has("cgg") for lut in luts):
+        lacking = [lut for lut in luts if not lut.has("cgg_tot")]
+        missing = []
+
+        for lut in lacking:
+            missing += [
+                array for array in lut.missing_for("cgg_tot")
+                if array not in missing
+            ]
+
+        verb = "does" if len(lacking) == 1 else "do"
+
+        return "intrinsic", (
+            f"as {_tables(lacking)} {verb} not carry "
+            f"{_spoken_list(missing)}"
+        )
+
+    neither = [
+        lut for lut in luts
+        if not (lut.has("cgg") or lut.has("cgg_tot"))
+    ]
+
+    if neither:
+        verb = "carries" if len(neither) == 1 else "carry"
+
+        return None, (
+            f"as {_tables(neither)} {verb} neither cgg nor cgg_tot"
+        )
+
+    return None, (
+        "as one table carries only the intrinsic cgg and the other only "
+        "the total cgg_tot, which are not the same capacitance"
+    )
 
 
 def _defaults(kit):
@@ -38,11 +115,24 @@ def _defaults(kit):
     """
 
     luts = [kit.device(name) for name in ("nfet", "pfet")]
+    form, why = _gate(kit)
 
     chosen = []
     reasons = {}
+    warnings = []
 
     for quantity in DEFAULT_QUANTITIES:
+        if quantity in ("cgg_tot_w", "ft"):
+            # Both come from the gate capacitance, so they are chosen
+            # together and said in one warning, below.
+            if form is not None:
+                chosen.append(
+                    quantity if form == "total"
+                    else {"cgg_tot_w": "cgg_w", "ft": "ft_est"}[quantity]
+                )
+
+            continue
+
         lacking = [
             lut for lut in luts
             if quantity not in _BIAS_KEYS and not lut.has(quantity)
@@ -63,7 +153,15 @@ def _defaults(kit):
         key = (tuple(lut.label for lut in lacking), tuple(missing))
         reasons.setdefault(key, []).append(quantity)
 
-    warnings = []
+    if form == "intrinsic":
+        warnings.append(
+            f"cgg_w and ft_est are given in place of cgg_tot_w and ft, "
+            f"{why}. They leave out the overlap capacitances, so ft_est "
+            f"is optimistic."
+        )
+
+    elif form is None:
+        warnings.append(f"cgg_tot_w and ft are left out, {why}.")
 
     for (labels, missing), names in reasons.items():
         tables = (
@@ -91,15 +189,29 @@ def _require(kit, quantities):
 
     for name in ("nfet", "pfet"):
         lut = kit.device(name)
-        available = list(lut.available_quantities) + sorted(_BIAS_KEYS)
+        available = (
+            list(lut.available_quantities)
+            + sorted(_BIAS_KEYS)
+            + [
+                quantity for quantity, total in _PER_WIDTH.items()
+                if lut.has(total)
+            ]
+        )
         lowered = {}
 
-        for known in available:
+        for known in available + list(_PER_WIDTH):
             lowered.setdefault(known.lower(), known)
 
         for quantity in quantities:
             if quantity in available:
                 continue
+
+            if quantity in _PER_WIDTH:
+                raise MissingQuantity(
+                    quantity,
+                    missing=lut.missing_for(_PER_WIDTH[quantity]),
+                    table=lut.label,
+                )
 
             if lut.knows(quantity):
                 lut.require(quantity)
@@ -115,28 +227,20 @@ def _require(kit, quantities):
 
 def _gate_ratios(kit, n, p):
     """
-    cgg_ratio and ft_ratio of two sized devices, with a warning in place
-    of them when the tables can't give them alike.
+    cgg_ratio and ft_ratio of two sized devices, with a warning when
+    they can't be given from the totals.
 
-    We keep the intrinsic cgg and ft_est when both tables carry cgg, as
-    the package always has, and otherwise we take the total gate
-    capacitance and ft, which is what a table of totals gives.
+    We take the total gate capacitance and ft when both tables can give
+    cgg_tot, and otherwise the intrinsic cgg and ft_est when both carry
+    cgg, which leave out the overlaps and so are said in a warning.
     """
 
-    luts = [kit.device(name) for name in ("nfet", "pfet")]
+    form, why = _gate(kit)
 
-    if all(lut.has("cgg") for lut in luts):
-        return {
-            "cgg_ratio": float(
-                p["cgg_w"] * p["W_eff"] / (n["cgg_w"] * n["W_eff"])
-            ),
-            "ft_ratio": float(p["ft_est"] / n["ft_est"]),
-        }, []
-
-    if all(lut.has("cgg_tot") for lut in luts):
+    if form == "total":
         # size() leaves the capacitances at the characterisation width,
         # so each one is taken per unit width and then to its own sized
-        # width, which is what cgg_w * W_eff does above.
+        # width.
         return {
             "cgg_ratio": float(
                 p["cgg_tot"] / p["W_char_eff"] * p["W_eff"]
@@ -145,25 +249,18 @@ def _gate_ratios(kit, n, p):
             "ft_ratio": float(p["ft"] / n["ft"]),
         }, []
 
-    lacking = [
-        lut.label for lut in luts
-        if not (lut.has("cgg") or lut.has("cgg_tot"))
-    ]
+    if form == "intrinsic":
+        return {
+            "cgg_ratio": float(
+                p["cgg_w"] * p["W_eff"] / (n["cgg_w"] * n["W_eff"])
+            ),
+            "ft_ratio": float(p["ft_est"] / n["ft_est"]),
+        }, [
+            f"cgg_ratio and ft_ratio are taken from the intrinsic cgg, "
+            f"{why}, so they leave out the overlap capacitances."
+        ]
 
-    if len(lacking) == 2:
-        reason = (
-            f"the {lacking[0]} and {lacking[1]} tables carry neither cgg "
-            f"nor cgg_tot"
-        )
-    elif lacking:
-        reason = f"the {lacking[0]} table carries neither cgg nor cgg_tot"
-    else:
-        reason = (
-            "one table carries only the intrinsic cgg and the other only "
-            "the total cgg_tot, which are not the same capacitance"
-        )
-
-    return {}, [f"cgg_ratio and ft_ratio are left out, as {reason}."]
+    return {}, [f"cgg_ratio and ft_ratio are left out, {why}."]
 
 
 def compare_by_gmid(
@@ -225,7 +322,7 @@ def compare_by_gmid(
                 values.append(np.nan)
                 continue
 
-            values.append(float(op[quantity]))
+            values.append(float(_value(lut, op, quantity)))
 
         curves[name] = np.array(values, dtype=float)
 
@@ -259,7 +356,9 @@ def compare_at(
 
     By default these are the DEFAULT_QUANTITIES that both tables can
     give, and "warnings" says which of them were left out and which
-    array of which table they needed. A quantity named in `quantities`
+    array of which table they needed. The gate capacitance and fT are
+    the totals, cgg_tot_w and ft, and on tables that carry only the
+    intrinsic cgg we give cgg_w and ft_est in their place and say so. A quantity named in `quantities`
     that either table can't give raises MissingQuantity.
 
     Returns
@@ -291,8 +390,10 @@ def compare_at(
     comparison = {}
 
     for quantity in quantities:
-        n_value = float(operating_points["nfet"][quantity])
-        p_value = float(operating_points["pfet"][quantity])
+        n_value, p_value = (
+            float(_value(kit.device(name), operating_points[name], quantity))
+            for name in ("nfet", "pfet")
+        )
 
         with np.errstate(divide="ignore", invalid="ignore"):
             ratio = (
@@ -348,9 +449,11 @@ def matched_current(
         "cgg_ratio", "ft_ratio", "gain_ratio", "area_ratio"
         "warnings"       : what was left out and why
 
-        cgg_ratio and ft_ratio come from the intrinsic cgg when both
-        tables carry it, otherwise from cgg_tot and ft, and they are
-        left out with a warning when the tables can give neither.
+        cgg_ratio and ft_ratio come from the total gate capacitance and
+        ft when both tables can give cgg_tot, otherwise from the
+        intrinsic cgg and ft_est with a warning that they leave out the
+        overlaps, and they are left out with a warning when the tables
+        can give neither alike.
     """
 
     sized = {
