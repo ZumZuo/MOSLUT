@@ -106,7 +106,9 @@ class DesignTable:
         One result key across all rows, np.nan where unavailable.
 
         Variable names resolve too, so a sweep variable can be plotted
-        against a metric without special-casing.
+        against a metric without special-casing. A key that no
+        evaluated row reports raises ValueError, as a column of NaN
+        would plot as nothing and say nothing.
         """
 
         if key in self.variables:
@@ -114,6 +116,8 @@ class DesignTable:
                 [point[key] for point in self.points],
                 dtype=float,
             )
+
+        self.require_reported(key)
 
         values = []
 
@@ -186,8 +190,6 @@ class DesignTable:
                 f"table also varies {sorted(extra)}. Filter the "
                 f"table down or sweep only two variables."
             )
-
-        self.require_reported(key)
 
         x_values = np.asarray(self.variables[x], dtype=float)
         y_values = np.asarray(self.variables[y], dtype=float)

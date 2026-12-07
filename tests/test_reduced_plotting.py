@@ -832,10 +832,15 @@ def test_the_search_plots_refuse_a_key_no_row_reports(minimal_kit):
         "nor cgg_tot."
     )
 
-    with pytest.raises(ValueError) as caught:
-        table.grid("ft_ratio", x="gm_id", y="L")
+    for read in (lambda: table.grid("ft_ratio", x="gm_id", y="L"),
+                 lambda: table.column("ft_ratio")):
+        with pytest.raises(ValueError) as caught:
+            read()
 
-    assert str(caught.value) == f"No row reports ft_ratio. {reason}"
+        assert str(caught.value) == f"No row reports ft_ratio. {reason}"
+
+    # A key that the rows report reads as it always has.
+    assert np.isfinite(table.column("W_ratio")).all()
 
     for call, kwargs in (
         (plot_design_table, dict(x="gm_id", y="ft_ratio", curves="L")),
@@ -943,3 +948,29 @@ def test_an_expression_names_every_array_it_lacks(minimal_lut):
     )
     assert error.quantity == "gmb/cgg"
     assert error.missing == ("cgg", "gmb")
+
+
+def test_device_comparison_draws_the_total_gate_capacitance_per_width(
+    extended_kit, minimal_kit,
+):
+    L, VDS = extended_kit.nmos.L[1], extended_kit.nmos.VDS[2]
+
+    fig, ax = plot_device_comparison(extended_kit, "cgg_tot_w", L=L,
+                                     VDS=VDS, points=11)
+    data = compare.compare_by_gmid(extended_kit, "cgg_tot_w", L=L, VDS=VDS,
+                                   points=11)
+
+    # Read per micron, in fF.
+    assert ax.get_ylabel() == "$C_{gg,tot}/W$ [$\\mathrm{fF/\\mu m}$]"
+    np.testing.assert_allclose(ax.get_lines()[0].get_ydata(),
+                               data["nfet"] * 1e-6 * 1e15, rtol=1e-12)
+
+    plt.close(fig)
+
+    error = refused(plot_device_comparison, minimal_kit, "cgg_tot_w",
+                    L=L, VDS=VDS)
+
+    assert str(error) == (
+        f"cgg_tot_w needs cgg, cgso and cgdo, which the {NFET} table does "
+        f"not carry."
+    )

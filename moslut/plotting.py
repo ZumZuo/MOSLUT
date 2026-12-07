@@ -241,6 +241,7 @@ _PER_MICRON = {
     "gm_w": "S",
     "gds_w": "S",
     "cgg_w": "F",
+    "cgg_tot_w": "F",
 }
 
 # Fixed scale and unit, written as a finished label fragment.
@@ -273,6 +274,7 @@ _SYMBOLS = {
     "gm_w": "$g_m/W$",
     "gds_w": "$g_{ds}/W$",
     "cgg_w": "$C_{gg}/W$",
+    "cgg_tot_w": "$C_{gg,tot}/W$",
     "ro": "$r_o$",
     "vstar": "$V^*$",
     "vov": "$V_{ov}$",
@@ -2134,14 +2136,19 @@ def plot_device_comparison(
     which is usually the number a designer is really after.
     """
 
-    from .compare import compare_by_gmid
+    from .compare import _PER_WIDTH, _require, compare_by_gmid
 
     # compare_by_gmid() reads op[quantity] off both devices, so we
-    # check both tables here before it sweeps or a figure is made.
-    _require_quantities(
-        [(name, kit.device(name)) for name in ("nfet", "pfet")],
-        [quantity],
-    )
+    # check both tables here before it sweeps or a figure is made. The
+    # comparison's own cgg_tot_w is checked by the comparison.
+    if quantity in _PER_WIDTH:
+        _require(kit, [quantity])
+
+    else:
+        _require_quantities(
+            [(name, kit.device(name)) for name in ("nfet", "pfet")],
+            [quantity],
+        )
 
     data = compare_by_gmid(
         kit,
@@ -2312,9 +2319,6 @@ def plot_design_table(
             f"'{curves}' is not a swept variable. "
             f"Available: {list(table.variables)}."
         )
-
-    for key in (x, y):
-        table.require_reported(key)
 
     x_values = table.column(x)
     y_values = table.column(y)
