@@ -80,7 +80,7 @@ def test_total_capacitance_lookup_matches_the_array(extended_lut):
     assert extended_lut.lookup("cdb_tot", **point) == pytest.approx(
         abs(extended_lut.lookup("cdb", **point))
         + abs(extended_lut.lookup("capbd", **point)),
-        rel=1e-12,
+        rel=1e-12, abs=0,
     )
 
 
@@ -115,7 +115,7 @@ def test_cap_adds_the_overlap_partner(extended_lut):
 
     assert physical == pytest.approx(
         intrinsic + abs(cap(sized, "cgdo", intrinsic_only=True)),
-        rel=1e-12,
+        rel=1e-12, abs=0,
     )
 
 
@@ -620,7 +620,7 @@ def test_densities_use_the_effective_width(lut):
 
     assert lut.lookup("id_w", **point) == pytest.approx(
         current / lut.W_eff,
-        rel=1e-12,
+        rel=1e-12, abs=0,
     )
 
     # And that is measurably different from the drawn-width answer.
@@ -635,15 +635,15 @@ def test_lookup_by_gmid_densities_use_the_effective_width(lut):
 
     assert op["id_w"] == pytest.approx(
         op["id"] / lut.W_eff,
-        rel=1e-12,
+        rel=1e-12, abs=0,
     )
     assert op["gm_w"] == pytest.approx(
         op["gm"] / lut.W_eff,
-        rel=1e-12,
+        rel=1e-12, abs=0,
     )
     assert op["cgg_w"] == pytest.approx(
         op["cgg"] / lut.W_eff,
-        rel=1e-12,
+        rel=1e-12, abs=0,
     )
 
 
@@ -660,13 +660,13 @@ def test_size_reports_drawn_and_effective_widths(lut):
     # The current density solves for the effective width...
     assert sized["W_eff"] * sized["id_w"] == pytest.approx(
         ID,
-        rel=1e-12,
+        rel=1e-12, abs=0,
     )
 
     # ...and the drawn width is that plus the process offset.
     assert sized["W"] == pytest.approx(
         sized["W_eff"] + lut.dW,
-        rel=1e-12,
+        rel=1e-12, abs=0,
     )
 
     assert sized["W_char_eff"] == pytest.approx(lut.W_eff)
@@ -682,12 +682,12 @@ def test_scale_to_width_uses_the_effective_ratio(lut):
 
     assert scale_to_width(sized, "cgg") == pytest.approx(
         sized["cgg_w"] * sized["W_eff"],
-        rel=1e-12,
+        rel=1e-12, abs=0,
     )
 
     assert scale_to_width(sized, "cgg") == pytest.approx(
         sized["cgg"] * sized["W_eff"] / lut.W_eff,
-        rel=1e-12,
+        rel=1e-12, abs=0,
     )
 
 
@@ -749,7 +749,7 @@ def test_totals_travel_with_the_gmid_result(extended_lut):
 
     assert op["cgd_tot"] == pytest.approx(
         abs(op["cgd"]) + abs(op["cgdo"]),
-        rel=1e-12,
+        rel=1e-12, abs=0,
     )
 
 
@@ -767,7 +767,7 @@ def test_transit_frequency_with_overlap_is_below_the_intrinsic_estimate(
 
     assert op["ft"] == pytest.approx(
         op["gm"] / (2.0 * np.pi * op["cgg_tot"]),
-        rel=1e-12,
+        rel=1e-12, abs=0,
     )
 
 
@@ -828,7 +828,7 @@ def test_kit_overlap_is_not_counted_twice_on_an_extended_database(
     a = stage(without)
     b = stage(with_kit_value)
 
-    assert b["C_in"] == pytest.approx(a["C_in"], rel=1e-12)
+    assert b["C_in"] == pytest.approx(a["C_in"], rel=1e-12, abs=0)
     assert any("ignored" in w for w in b["warnings"])
 
 
@@ -849,9 +849,9 @@ def test_mirror_output_device_ratios_belong_to_its_own_bias(extended_kit):
 
     m2 = mirror["devices"]["M2"]
 
-    assert m2["gm_gds"] == pytest.approx(m2["gm"] / m2["gds"], rel=1e-12)
-    assert m2["vstar"] == pytest.approx(2.0 * m2["ID"] / m2["gm"], rel=1e-12)
-    assert m2["id_w"] == pytest.approx(m2["ID"] / m2["W_eff"], rel=1e-12)
+    assert m2["gm_gds"] == pytest.approx(m2["gm"] / m2["gds"], rel=1e-12, abs=0)
+    assert m2["vstar"] == pytest.approx(2.0 * m2["ID"] / m2["gm"], rel=1e-12, abs=0)
+    assert m2["id_w"] == pytest.approx(m2["ID"] / m2["W_eff"], rel=1e-12, abs=0)
 
 
 def test_ota_input_pair_defaults_to_the_tail_body_bias(extended_kit):

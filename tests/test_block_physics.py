@@ -1,0 +1,313 @@
+"""
+The circuit blocks on tables that carry some of the capacitances and
+not others, the notes they give, and the formulas checked by hand.
+
+A block computes each capacitance metric from only the capacitances it
+reads, so a table that lacks one of them costs only the metrics that
+need it, and the warning names only those. The tables here are written
+from the same analytic law as the extended fixture, so a metric a block
+keeps can be compared with the extended table's number.
+"""
+
+import pytest
+
+import conftest
+from conftest import TOTALS_ARRAYS, write_reduced_lut
+
+from moslut import MOSLUT, blocks
+from moslut.design import DesignKit, cap, scale_to_width
+
+from test_reduced_blocks import CASES, _cs, _mirror, _ota
+
+
+def _without(*arrays):
+    return tuple(name for name in TOTALS_ARRAYS if name not in arrays)
+
+
+def _kit(tmp_path, keep, keep_p=None):
+    nmos = write_reduced_lut(tmp_path / "n.npz", keep=keep)
+    pmos = write_reduced_lut(
+        tmp_path / "p.npz", keep=keep_p or keep, device_type="pfet",
+    )
+
+    return DesignKit(
+        nmos=MOSLUT.load(nmos), pmos=MOSLUT.load(pmos), VDD=3.3,
+    )
+
+
+def _left_out(result):
+    return [w for w in result["warnings"] if "left out, as" in w]
+
+
+# ----------------------------------------------------------------------
+# Each capacitance metric needs only its own capacitances
+# ----------------------------------------------------------------------
+
+@pytest.mark.parametrize("load", ["resistive", "current_source", "diode"])
+def test_common_source_keeps_c_in_without_cdb(load, tmp_path, extended_kit):
+    kit = _kit(tmp_path, _without("CDB_TOT"))
+
+    result = _cs(load)(kit, "n")
+    full = _cs(load)(extended_kit, "n")
+
+    # C_in reads only the driver's gate capacitances, which this table
+    # has, so it is the extended table's number.
+    assert result["C_in"] == pytest.approx(full["C_in"], rel=1e-12, abs=0)
+
+    for metric in ("C_out", "f_3db", "GBW"):
+        assert metric not in result
+
+    (warning,) = _left_out(result)
+
+    assert warning.startswith("C_out, f_3db and GBW are left out, as")
+    assert "C_in" not in warning
+    assert "cdb_tot" in warning
+
+
+@pytest.mark.parametrize("missing", ["CGB_TOT", "CGS_TOT"])
+def test_common_source_keeps_c_out_without_the_gate_capacitances(
+    missing, tmp_path, extended_kit,
+):
+    kit = _kit(tmp_path, _without(missing))
+
+    result = _cs("current_source")(kit, "n")
+    full = _cs("current_source")(extended_kit, "n")
+
+    for metric in ("C_out", "f_3db", "GBW"):
+        assert result[metric] == pytest.approx(full[metric], rel=1e-12, abs=0)
+
+    assert "C_in" not in result
+
+    (warning,) = _left_out(result)
+
+    assert warning == (
+        f"C_in is left out, as the synthetic_nfet (typical) table lacks "
+        f"{missing.lower()}, with no intrinsic terms to stand in for them"
+    )
+
+    # What was kept still has its notes.
+    assert any("Miller effect is modelled" in a for a in result["assumptions"])
+    assert any("single dominant pole" in a for a in result["assumptions"])
+
+
+def test_common_source_keeps_c_in_when_only_the_load_table_is_minimal(
+    extended_nfet_path, minimal_pfet_path, extended_kit,
+):
+    kit = DesignKit(
+        nmos=MOSLUT.load(extended_nfet_path),
+        pmos=MOSLUT.load(minimal_pfet_path),
+        VDD=3.3,
+    )
+
+    result = _cs("current_source")(kit, "n")
+    full = _cs("current_source")(extended_kit, "n")
+
+    assert result["C_in"] == full["C_in"]
+    assert "C_out" not in result
+
+    (warning,) = _left_out(result)
+
+    assert warning.startswith("C_out, f_3db and GBW are left out")
+    assert "synthetic_nfet" not in warning
+
+
+def test_ota_without_the_load_cgs_keeps_the_output_node(
+    tmp_path, extended_kit,
+):
+    kit = _kit(tmp_path, TOTALS_ARRAYS, keep_p=_without("CGS_TOT"))
+
+    result = _ota(kit, "n")
+    full = _ota(extended_kit, "n")
+
+    for metric in ("C_out", "GBW", "f_3db", "SR"):
+        assert result[metric] == pytest.approx(full[metric], rel=1e-12, abs=0)
+
+    for metric in ("C_mirror", "f_p_mirror", "PM_est"):
+        assert metric not in result
+
+    (warning,) = _left_out(result)
+
+    assert warning == (
+        "C_mirror, f_p_mirror and PM_est are left out, as the "
+        "synthetic_pfet (typical) table lacks cgs_tot, with no intrinsic "
+        "terms to stand in for them"
+    )
+
+    # Without PM_est there is nothing for its note to describe.
+    assert not any("PM_est" in a for a in result["assumptions"])
+
+
+# ----------------------------------------------------------------------
+# Which way an intrinsic-only table moves each metric
+# ----------------------------------------------------------------------
+
+def test_intrinsic_ota_says_the_phase_margin_can_move_either_way(kit):
+    result = _ota(kit, "n")
+
+    (warning,) = [w for w in result["warnings"] if "optimistic" in w]
+
+    assert warning.endswith(
+        "so C_out, GBW, f_3db, SR, C_mirror and f_p_mirror are optimistic, "
+        "and PM_est can come out either way"
+    )
+
+
+@pytest.mark.parametrize("cl", [0.0, 10e-15])
+def test_intrinsic_phase_margin_moves_both_ways(cl, kit, extended_kit):
+    # GBW / f_p_mirror is (Gm / gm3)(C_mirror / C_out), and leaving out
+    # the overlap and junction terms shrinks C_out more than C_mirror
+    # when CL is small, so PM_est falls, while with a larger CL it rises.
+    def margin(design_kit):
+        lut = design_kit.device("n")
+        other = design_kit.complement("n")
+
+        return blocks.ota_5t(
+            design_kit, input_device="n", ID_tail=20e-6, CL=cl,
+            gm_id_in=15.0, L_in=lut.L[1], gm_id_load=10.0,
+            L_load=other.L[1], gm_id_tail=10.0, L_tail=lut.L[2],
+            V_tail=0.30,
+        )["PM_est"]
+
+    if cl == 0.0:
+        assert margin(kit) < margin(extended_kit)
+    else:
+        assert margin(kit) > margin(extended_kit)
+
+
+# ----------------------------------------------------------------------
+# What the mirror leaves out
+# ----------------------------------------------------------------------
+
+def test_mirror_says_it_leaves_out_vov(minimal_kit):
+    result = _mirror(minimal_kit, "n")
+
+    assert "vov" not in result
+    assert result["warnings"] == [
+        "vov is left out, as the synthetic_nfet (typical) table carries "
+        "no vov",
+    ]
+
+
+# ----------------------------------------------------------------------
+# A stored total wins over its parts
+# ----------------------------------------------------------------------
+
+@pytest.fixture
+def doubled_cgd_kit(tmp_path, monkeypatch):
+    """
+    A table that stores CGD_TOT at twice the sum of the parts it also
+    carries, so that we can tell which of the two a result took.
+    """
+
+    original = conftest.reduced_arrays
+
+    def doubled(**grid):
+        arrays = original(**grid)
+        arrays["CGD_TOT"] = 2.0 * arrays["CGD_TOT"]
+
+        return arrays
+
+    monkeypatch.setattr(conftest, "reduced_arrays", doubled)
+
+    return _kit(tmp_path, TOTALS_ARRAYS + ("CGD", "CGDO"))
+
+
+def test_cap_takes_a_stored_total_over_its_parts(doubled_cgd_kit):
+    lut = doubled_cgd_kit.device("n")
+    sized = lut.size(ID=50e-6, gm_id=12.0, L=lut.L[1], VDS=lut.VDS[2])
+
+    parts = (
+        abs(scale_to_width(sized, "cgd")) + scale_to_width(sized, "cgdo")
+    )
+
+    assert cap(sized, "cgd") == scale_to_width(sized, "cgd_tot")
+    assert cap(sized, "cgd") == pytest.approx(2.0 * parts, rel=1e-12, abs=0)
+
+
+def test_block_takes_a_stored_total_over_its_parts(doubled_cgd_kit):
+    result = _cs("resistive")(doubled_cgd_kit, "n")
+
+    m1 = result["devices"]["M1"]
+    gain = -result["Av"]
+
+    assert result["C_in"] == pytest.approx(
+        scale_to_width(m1, "cgs_tot")
+        + scale_to_width(m1, "cgb_tot")
+        + scale_to_width(m1, "cgd_tot") * (1.0 + gain),
+        rel=1e-12, abs=0,
+    )
+
+
+# ----------------------------------------------------------------------
+# The body effect on a table with capacitances but no gmb
+# ----------------------------------------------------------------------
+
+# What each block says when the table has every capacitance but no gmb,
+# with {own} the device's table and {other} its complement's.
+BODY_WARNINGS = {
+    "current_mirror": [],
+    "diode_load": [
+        "the diode's body effect is left out, as the {own} table carries "
+        "no gmb, so g_out comes out low and r_out high, and gmb is not "
+        "given",
+    ],
+    "common_source_resistive": [],
+    "common_source_current_source": [],
+    "common_source_diode": [
+        "the load's body effect is left out, as the {other} table carries "
+        "no gmb, so the gain, Rout, vn_out and C_in come out high and "
+        "f_3db low",
+    ],
+    "source_follower": [
+        "the follower's body effect is left out, as the {own} table "
+        "carries no gmb, so Av and Rout come out high and f_3db low, and "
+        "gmb, gmb_gm and body_effect_loss are not given",
+    ],
+    "source_follower_bulk_to_source": [],
+    "source_follower_mos_tail": [
+        "the follower's body effect is left out, as the {own} table "
+        "carries no gmb, so Av and Rout come out high and f_3db low, and "
+        "gmb, gmb_gm and body_effect_loss are not given",
+    ],
+    "differential_pair": [],
+    "cascode_stage": [
+        "the cascode's body effect is left out, as the {own} table "
+        "carries no gmb, so gain_boost, Rout, |Av_ideal_load| and f_p2 "
+        "come out low and f_3db high, and gmb_cas is not given",
+    ],
+    "ota_5t": [
+        "the mirror load's body effect is left out, as the {other} table "
+        "carries no gmb, so f_p_mirror and PM_est come out low",
+    ],
+    "telescopic_ota": [
+        "the input cascode's body effect is left out, as the {own} table "
+        "carries no gmb, so R_down, Rout and Av come out low and f_3db "
+        "high",
+        "the load cascode's body effect is left out, as the {other} table "
+        "carries no gmb, so R_up, Rout and Av come out low and f_3db high",
+    ],
+}
+
+
+@pytest.fixture(scope="module")
+def no_gmb_kit(tmp_path_factory):
+    directory = tmp_path_factory.mktemp("no_gmb")
+
+    return _kit(directory, _without("GMB"))
+
+
+@pytest.mark.parametrize("device", ["n", "p"])
+@pytest.mark.parametrize("name", sorted(CASES))
+def test_body_effect_warnings_on_a_table_with_capacitances(
+    name, device, no_gmb_kit,
+):
+    result = CASES[name][0](no_gmb_kit, device)
+
+    labels = {
+        "own": no_gmb_kit.device(device).label,
+        "other": no_gmb_kit.complement(device).label,
+    }
+
+    assert [w for w in result["warnings"] if "body effect" in w] == [
+        warning.format(**labels) for warning in BODY_WARNINGS[name]
+    ]

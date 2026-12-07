@@ -432,9 +432,10 @@ def cap(device, terminal_pair, *, intrinsic_only=False):
     whichever it has.
 
     The first is a total such as cgd_tot, which is positive and already
-    includes the overlap and junction terms. A table imported from
-    another simulator often carries only these, and we take a stored
-    total as it is.
+    includes the overlap and junction terms. A table may carry only
+    these (one exported from a simulator as a CSV, for example), and we
+    take a stored total as it is, even when the table also has the
+    parts.
 
     The second is the intrinsic term from the charge-model matrix plus
     its overlap or junction partner (cgd plus cgdo, cgs plus cgso, cdb

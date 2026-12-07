@@ -431,7 +431,7 @@ def test_block_on_the_totals_table_matches_the_extended_table(
         if key in capacitance:
             # The stored totals were assembled from the same parts, so
             # they agree to rounding but are not always the same bits.
-            assert value == pytest.approx(full[key], rel=1e-12), key
+            assert value == pytest.approx(full[key], rel=1e-12, abs=0), key
 
         elif key == "ft_in":
             # Without the intrinsic cgg we take fT from cgg_tot.
@@ -439,15 +439,26 @@ def test_block_on_the_totals_table_matches_the_extended_table(
 
             assert value == m1["ft"]
             assert value == pytest.approx(
-                full_result["devices"]["M1"]["ft"], rel=1e-12,
+                full_result["devices"]["M1"]["ft"], rel=1e-12, abs=0,
             )
 
         else:
             assert value == full[key], key
 
     # The same notes as on the extended table, so no "optimistic"
-    # warning, and the Miller effect is modelled.
-    assert totals_result["warnings"] == full_result["warnings"]
+    # warning, and the Miller effect is modelled. The mirror also says
+    # that it leaves out vov.
+    warnings = totals_result["warnings"]
+
+    if name == "current_mirror":
+        assert warnings[0] == (
+            f"vov is left out, as the {totals_kit.device(device).label} "
+            f"table carries no vov"
+        )
+
+        warnings = warnings[1:]
+
+    assert warnings == full_result["warnings"]
     assert totals_result["assumptions"] == full_result["assumptions"]
     assert not any("optimistic" in w for w in totals_result["warnings"])
 
@@ -525,7 +536,7 @@ def test_intrinsic_load_table_makes_the_result_optimistic(
     # The driver's table is complete, but the load's has only the
     # intrinsic matrix, and the load's drain capacitance is part of
     # C_out, so the result is still optimistic and the note says which
-    # table is to blame.
+    # table is to blame. C_in reads only the driver, so it is not named.
     kit = DesignKit(
         nmos=MOSLUT.load(extended_nfet_path),
         pmos=MOSLUT.load(synthetic_pfet_path),
@@ -537,19 +548,20 @@ def test_intrinsic_load_table_makes_the_result_optimistic(
     (warning,) = [w for w in result["warnings"] if "optimistic" in w]
 
     assert warning == (
-        "the overlap and junction terms of cdb are missing from the "
-        "synthetic_pfet (typical) table and kit.cgdo_p is zero, so C_out, "
-        "C_in, f_3db and GBW are optimistic"
+        "the junction term of cdb is missing from the synthetic_pfet "
+        "(typical) table and kit.cgdo_p is zero, so C_out, f_3db and GBW "
+        "are optimistic"
     )
     assert not any(
         "Miller effect is modelled" in a for a in result["assumptions"]
     )
 
 
-def test_table_with_the_overlaps_but_no_junctions(tmp_path):
+def test_table_with_the_overlaps_but_no_junctions(tmp_path, extended_kit):
     # The gate overlaps make cgd_tot and cgs_tot whole, so the kit's
     # stand-in is not added, while cdb is still only intrinsic and the
-    # note names it alone.
+    # note names it alone, with only the metrics that read it. C_in is
+    # then the extended table's number exactly.
     keep = (
         "ID", "GM", "GDS", "GMB", "VTH",
         "CGG", "CGD", "CGS", "CGB", "CDB", "CSB", "CGDO", "CGSO",
@@ -572,13 +584,14 @@ def test_table_with_the_overlaps_but_no_junctions(tmp_path):
     assert with_kit_value["C_in"] == plain["C_in"]
     assert with_kit_value["C_out"] == plain["C_out"]
 
+    assert plain["C_in"] == _cs("current_source")(extended_kit, "n")["C_in"]
+
     (optimistic,) = [w for w in plain["warnings"] if "optimistic" in w]
 
     assert optimistic == (
-        "the overlap and junction terms of cdb are missing from the "
-        "synthetic_nfet (typical) table and of cdb from the "
-        "synthetic_pfet (typical) table, so C_out, C_in, f_3db and GBW "
-        "are optimistic"
+        "the junction term of cdb is missing from the synthetic_nfet "
+        "(typical) and synthetic_pfet (typical) tables, so C_out, f_3db "
+        "and GBW are optimistic"
     )
 
     assert any("ignored" in w for w in with_kit_value["warnings"])
@@ -632,7 +645,7 @@ def test_cap_on_a_totals_table_takes_the_stored_totals(
     for pair in PAIRS + ("cgg",):
         assert cap(sized, pair) == scale_to_width(sized, f"{pair}_tot")
 
-        assert cap(sized, pair) == pytest.approx(cap(full, pair), rel=1e-12)
+        assert cap(sized, pair) == pytest.approx(cap(full, pair), rel=1e-12, abs=0)
 
 
 @pytest.mark.parametrize("pair", PAIRS + ("cgg",))
@@ -740,7 +753,7 @@ def test_totals_and_noise_scale_with_the_effective_width(
     assert scale_to_width(sized, "cgd_tot") == scaled(sized["cgd_tot"])
 
     assert scale_to_width(sized, "cgd_tot") == pytest.approx(
-        scale_to_width(_sized(extended_lut), "cgd_tot"), rel=1e-12,
+        scale_to_width(_sized(extended_lut), "cgd_tot"), rel=1e-12, abs=0,
     )
 
     # A noise density in A^2/Hz grows with the width like a current.

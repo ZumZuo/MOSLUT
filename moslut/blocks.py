@@ -22,7 +22,9 @@ total capacitances when it has them and otherwise the intrinsic terms
 plus their overlap and junction partners. On a table with only the
 intrinsic terms the bandwidths are optimistic unless kit.cgdo_* or the
 C_*_extra arguments make up the difference, and on a table with
-neither a block leaves its capacitance and bandwidth metrics out. In
+neither a block leaves out only the capacitance and bandwidth metrics
+that read the missing terms (C_in needs only the input device, for
+example, and C_out only the devices on the output node). In
 the same way, a table without gmb leaves the body effect out of the
 gain and output resistance, and one without vth leaves out the
 common-mode limit that needs it. Each result records the
@@ -116,38 +118,6 @@ def _ft_in(result, device):
     return {}
 
 
-def _capacitance_kind(lut, pair):
-    """
-    How a table gives one terminal capacitance to cap().
-
-    It is "physical" when the table can give the total, stored or
-    assembled from the intrinsic term and its overlap or junction
-    partner, "intrinsic" when it has only the charge-model term, and
-    None when it has neither. The intrinsic cgb counts as physical, as
-    the table has no gate-bulk overlap to add to it.
-    """
-
-    if lut.has(f"{pair}_tot"):
-        return "physical"
-
-    if lut.has(pair):
-        return "physical" if pair == "cgb" else "intrinsic"
-
-    return None
-
-
-def _gives_physical_capacitance(lut, pairs):
-    """
-    True when the table gives every one of the terminal capacitances
-    `pairs` with its overlap and junction terms included.
-    """
-
-    return all(
-        _capacitance_kind(lut, pair) == "physical"
-        for pair in pairs
-    )
-
-
 def _capacitance_sources(kit, needs):
     """
     What each table gives of the terminal capacitances a block reads.
@@ -155,7 +125,8 @@ def _capacitance_sources(kit, needs):
     `needs` holds one (device type, terminal pairs, stand-in) entry per
     table, where stand-in says whether the block adds the kit's cgdo
     for that device type through _overlap(). Each source we return
-    also lists the pairs that its table can't give at all.
+    also lists the pairs that its table can't give at all, as
+    lut.capacitance_form() judges them.
     """
 
     sources = []
@@ -172,7 +143,7 @@ def _capacitance_sources(kit, needs):
                 "missing": [
                     pair
                     for pair in pairs
-                    if _capacitance_kind(lut, pair) is None
+                    if lut.capacitance_form(pair) is None
                 ],
             }
         )
@@ -186,6 +157,32 @@ def _capacitance_complete(sources):
     return not any(source["missing"] for source in sources)
 
 
+def _capacitance_groups(kit, groups):
+    """
+    What the tables give of the capacitances behind each group of
+    metrics in a block.
+
+    `groups` maps a name to (metrics, needs), where `needs` is as for
+    _capacitance_sources() and holds only what those metrics read. We
+    compute a group when its tables give every capacitance it reads, so
+    a table that lacks one of them costs only the metrics that need it.
+    """
+
+    return {
+        name: {
+            "metrics": tuple(metrics),
+            "sources": _capacitance_sources(kit, needs),
+        }
+        for name, (metrics, needs) in groups.items()
+    }
+
+
+def _given(groups, name):
+    """True when the tables give every capacitance of group `name`."""
+
+    return _capacitance_complete(groups[name]["sources"])
+
+
 def _overlap(kit, which, W):
     """
     Gate-drain overlap capacitance NOT already supplied by the LUT.
@@ -197,7 +194,7 @@ def _overlap(kit, which, W):
     overlap twice and double C_in.
     """
 
-    if _gives_physical_capacitance(kit.device(which), ("cgd",)):
+    if kit.device(which).gives_physical_capacitance("cgd"):
         return 0.0
 
     return kit.constants(which)["cgdo"] * W
@@ -304,44 +301,156 @@ def _pair_body_bias(result, lut, V_tail, VSB_in, name):
     return VSB_in
 
 
-def _note_capacitance_source(result, kit, sources, metrics):
+# The term a table adds to each intrinsic capacitance to make it whole.
+_PARTNER_TERM = {
+    "cgg": "overlap",
+    "cgd": "overlap",
+    "cgs": "overlap",
+    "cdb": "junction",
+    "csb": "junction",
+}
+
+
+def _partner_terms(pairs):
+    """
+    Name the terms that `pairs` lack, as in "the overlap term of cgd and
+    the junction terms of cdb and csb".
+    """
+
+    phrases = []
+
+    for term in ("overlap", "junction"):
+        named = [pair for pair in pairs if _PARTNER_TERM.get(pair) == term]
+
+        if named:
+            phrases.append(
+                f"the {term} term{'s' if len(named) > 1 else ''} of "
+                f"{_spoken_list(named)}"
+            )
+
+    return " and ".join(phrases)
+
+
+def _lacking(groups):
+    """
+    The capacitances that the tables behind `groups` can't give, as
+    (table label, missing pairs) per table, in the order they are read.
+    """
+
+    tables = {}
+
+    for group in groups:
+        for source in group["sources"]:
+            label, missing = tables.setdefault(
+                source["which"], (source["lut"].label, []),
+            )
+
+            missing.extend(
+                pair for pair in source["missing"] if pair not in missing
+            )
+
+    return tuple(
+        (label, tuple(missing))
+        for label, missing in tables.values()
+        if missing
+    )
+
+
+def _note_capacitance_source(result, kit, groups, metrics, either=()):
     """
     Say where the capacitance in this result came from.
 
-    We look at every table the block's capacitances come from, as
-    `sources` from _capacitance_sources() lists them, and there are
-    three cases. When every table gives the terminal capacitances with
-    their overlap and junction terms, the Miller multiplication and the
-    junction loading are modelled. When a table gives only the
-    intrinsic charge-model terms, whose gate-drain part falls to about
-    zero in saturation, the capacitances and bandwidths in `metrics`
-    are optimistic, unless the kit's cgdo stands in for the overlap.
-    When a table gives neither, the block has left `metrics` out, and
-    we say which arrays were missing from which table.
+    `groups` is what _capacitance_groups() gave, and `metrics` lists the
+    block's capacitance metrics in the order the notes name them. For
+    each group of metrics there are three cases. When every table gives
+    the terminal capacitances the group reads with their overlap and
+    junction terms, the Miller multiplication and the junction loading
+    are modelled. When a table gives only the intrinsic charge-model
+    terms, whose gate-drain part falls to about zero in saturation, the
+    group's capacitances come out low and its bandwidths high, unless
+    the kit's cgdo stands in for the overlap, and we call those metrics
+    optimistic. A metric in `either`, such as a phase margin, which
+    depends on the ratio of two of them, can move either way, and we
+    say that instead. When a table gives neither, the block has left the
+    group out, and we say which arrays were missing from which table.
     """
 
-    lacking = [source for source in sources if source["missing"]]
+    def ordered(names):
+        names = set(names)
 
-    if lacking:
+        return [metric for metric in metrics if metric in names]
+
+    def verb(names):
+        return "is" if len(names) == 1 else "are"
+
+    left_out = [
+        group
+        for group in groups.values()
+        if not _capacitance_complete(group["sources"])
+    ]
+
+    computed = [
+        group
+        for group in groups.values()
+        if _capacitance_complete(group["sources"])
+    ]
+
+    # When nothing could be given we say so in one warning, and
+    # otherwise one per set of missing arrays, so that each warning
+    # names only the metrics that need what it names.
+    if left_out and not computed:
+        batches = [left_out]
+    else:
+        batches = {}
+
+        for group in left_out:
+            batches.setdefault(_lacking([group]), []).append(group)
+
+        batches = list(batches.values())
+
+    for batch in batches:
+        names = ordered(
+            metric for group in batch for metric in group["metrics"]
+        )
+
         tables = ", and ".join(
-            f"the {source['lut'].label} table lacks "
-            + _spoken_list([f"{pair}_tot" for pair in source["missing"]])
-            for source in lacking
+            f"the {label} table lacks "
+            + _spoken_list([f"{pair}_tot" for pair in missing])
+            for label, missing in _lacking(batch)
         )
 
         warn(
             result,
-            f"{_spoken_list(metrics)} "
-            f"{'is' if len(metrics) == 1 else 'are'} left out, as "
-            f"{tables}, with no intrinsic terms to stand in for them",
+            f"{_spoken_list(names)} {verb(names)} left out, as {tables}, "
+            f"with no intrinsic terms to stand in for them",
         )
 
+    if not computed:
         return
+
+    def physical(source):
+        return source["lut"].gives_physical_capacitance(*source["pairs"])
+
+    def overlap_given(source):
+        return source["lut"].gives_physical_capacitance("cgd")
+
+    def unsupplied(source):
+        # A table whose overlap the kit's cgdo stands in for still lacks
+        # its junction terms, which the assumption below says, but only
+        # the ones with nothing standing in get the warning, as before.
+        # The stand-in applies only where _overlap() adds it, which is
+        # for a table that can't give cgd_tot.
+        return not physical(source) and (
+            not source["standin"]
+            or kit.constants(source["which"])["cgdo"] == 0.0
+            or overlap_given(source)
+        )
 
     intrinsic = [
         source
-        for source in sources
-        if not _gives_physical_capacitance(source["lut"], source["pairs"])
+        for group in computed
+        for source in group["sources"]
+        if not physical(source)
     ]
 
     if not intrinsic:
@@ -352,62 +461,88 @@ def _note_capacitance_source(result, kit, sources, metrics):
         )
 
     else:
-        # A table whose overlap the kit's cgdo stands in for still lacks
-        # its junction terms, which the assumption below says, but only
-        # the ones with nothing standing in get the warning, as before.
-        # The stand-in applies only where _overlap() adds it, which is
-        # for a table that can't give cgd_tot.
-        unsupplied = [
-            source
-            for source in intrinsic
-            if not source["standin"]
-            or kit.constants(source["which"])["cgdo"] == 0.0
-            or _gives_physical_capacitance(source["lut"], ("cgd",))
+        optimistic = [
+            group
+            for group in computed
+            if any(unsupplied(source) for source in group["sources"])
         ]
 
-        if unsupplied:
-            clauses = []
+        if optimistic:
+            # What each table lacks, over the groups it makes optimistic.
+            tables = {}
 
-            for source in unsupplied:
-                pairs = _spoken_list(
-                    [
-                        pair
-                        for pair in source["pairs"]
-                        if _capacitance_kind(source["lut"], pair)
-                        == "intrinsic"
-                    ]
-                )
+            for group in optimistic:
+                for source in group["sources"]:
+                    if not unsupplied(source):
+                        continue
 
-                label = source["lut"].label
-
-                if clauses:
-                    clauses.append(f"of {pairs} from the {label} table")
-                else:
-                    clauses.append(
-                        f"the overlap and junction terms of {pairs} are "
-                        f"missing from the {label} table"
+                    entry = tables.setdefault(
+                        source["which"], {"source": source, "pairs": []},
                     )
 
-            text = " and ".join(clauses)
+                    entry["pairs"].extend(
+                        pair
+                        for pair in source["pairs"]
+                        if source["lut"].capacitance_form(pair)
+                        == "intrinsic"
+                        and pair not in entry["pairs"]
+                    )
+
+            # Tables that lack the same terms are named together.
+            clauses = {}
+
+            for entry in tables.values():
+                clauses.setdefault(tuple(entry["pairs"]), []).append(
+                    entry["source"]["lut"].label
+                )
+
+            texts = []
+
+            for pairs, labels in clauses.items():
+                tables_text = (
+                    f"the {labels[0]} table" if len(labels) == 1
+                    else f"the {_spoken_list(labels)} tables"
+                )
+
+                if texts:
+                    texts.append(f"{_partner_terms(pairs)} from {tables_text}")
+                else:
+                    texts.append(
+                        f"{_partner_terms(pairs)} "
+                        f"{'is' if len(pairs) == 1 else 'are'} missing "
+                        f"from {tables_text}"
+                    )
+
+            text = " and ".join(texts)
 
             zero = [
-                f"kit.cgdo_{source['which']}"
-                for source in unsupplied
-                if source["standin"]
-                and not _gives_physical_capacitance(source["lut"], ("cgd",))
+                f"kit.cgdo_{entry['source']['which']}"
+                for entry in tables.values()
+                if entry["source"]["standin"]
+                and not overlap_given(entry["source"])
             ]
 
             if zero:
                 text += (
-                    f"{',' if len(clauses) > 1 else ''} and "
-                    f"{_spoken_list(zero)} "
-                    f"{'is' if len(zero) == 1 else 'are'} zero"
+                    f"{',' if len(texts) > 1 else ''} and "
+                    f"{_spoken_list(zero)} {verb(zero)} zero"
                 )
 
-            warn(
-                result,
-                f"{text}, so {_spoken_list(metrics)} are optimistic",
-            )
+            moved = [
+                metric for group in optimistic for metric in group["metrics"]
+            ]
+
+            names = ordered(metric for metric in moved if metric not in either)
+            both = ordered(metric for metric in moved if metric in either)
+
+            text += f", so {_spoken_list(names)} {verb(names)} optimistic"
+
+            if both:
+                text += (
+                    f", and {_spoken_list(both)} can come out either way"
+                )
+
+            warn(result, text)
 
         if any(source["standin"] for source in intrinsic):
             supplied = "kit.cgdo_* or C_*_extra"
@@ -420,13 +555,18 @@ def _note_capacitance_source(result, kit, sources, metrics):
             f"capacitance unless supplied via {supplied}",
         )
 
-    ignored = [
-        source
-        for source in sources
-        if source["standin"]
-        and kit.constants(source["which"])["cgdo"] != 0.0
-        and _gives_physical_capacitance(source["lut"], ("cgd",))
-    ]
+    ignored = {}
+
+    for group in computed:
+        for source in group["sources"]:
+            if (
+                source["standin"]
+                and kit.constants(source["which"])["cgdo"] != 0.0
+                and overlap_given(source)
+            ):
+                ignored.setdefault(source["which"], source)
+
+    ignored = list(ignored.values())
 
     if ignored:
         names = _spoken_list([f"kit.cgdo_{s['which']}" for s in ignored])
@@ -672,6 +812,9 @@ def current_mirror(
         }
     )
 
+    if "vov" not in m_in:
+        warn(result, f"vov is left out, as {_table_name(m_in)} carries no vov")
+
     if abs(result["bias_residual"]) > 1e-4:
         warn(
             result,
@@ -911,13 +1054,20 @@ def common_source(
 
     which_load = "p" if kit._normalise(device) == "n" else "n"
 
-    needs = [(device, ("cgd", "cdb", "cgs", "cgb"), True)]
+    # C_in reads only the driver, while C_out, and the bandwidths that
+    # follow from it, read the driver's drain and the load.
+    output_needs = [(device, ("cgd", "cdb"), True)]
 
     if m_load is not None:
-        needs.append((which_load, ("cdb",), True))
+        output_needs.append((which_load, ("cdb",), True))
 
-    capacitance = _capacitance_sources(kit, needs)
-    complete = _capacitance_complete(capacitance)
+    capacitance = _capacitance_groups(
+        kit,
+        {
+            "output": (("C_out", "f_3db", "GBW"), output_needs),
+            "input": (("C_in",), [(device, ("cgd", "cgs", "cgb"), True)]),
+        },
+    )
 
     # ------------------------------------------------------------------
     # Gain, in LUT-native ratio form
@@ -937,13 +1087,16 @@ def common_source(
         G_out = m1["gds"] + m_load["gds"]
 
     else:
+        high = ["the gain", "Rout", "vn_out"] + (
+            ["C_in"] if _given(capacitance, "input") else []
+        )
+
         gmb_load_ratio = _gmb_gm(
             result,
             m_load,
             "the load's",
-            "the gain, Rout, vn_out and C_in come out high and f_3db low"
-            if complete
-            else "the gain, Rout and vn_out come out high",
+            f"{_spoken_list(high)} come out high"
+            + (" and f_3db low" if _given(capacitance, "output") else ""),
         )
 
         gain_magnitude = gm_id / (
@@ -970,7 +1123,7 @@ def common_source(
     # _note_capacitance_source() says which arrays were missing.
     bandwidth = {}
 
-    if complete:
+    if _given(capacitance, "output"):
         cgd_in = cap(m1, "cgd") + _overlap(kit, device, m1["W"])
 
         C_out = (
@@ -987,6 +1140,11 @@ def common_source(
                 m_load["W"],
             )
 
+        bandwidth["C_out"] = float(C_out)
+
+    if _given(capacitance, "input"):
+        cgd_in = cap(m1, "cgd") + _overlap(kit, device, m1["W"])
+
         C_in = (
             cap(m1, "cgs")
             + cap(m1, "cgb")
@@ -994,12 +1152,11 @@ def common_source(
             + C_in_extra
         )
 
-        bandwidth = {
-            "C_out": float(C_out),
-            "C_in": float(C_in),
-            "f_3db": float(1.0 / (TWO_PI * Rout * C_out)),
-            "GBW": float(m1["gm"] / (TWO_PI * C_out)),
-        }
+        bandwidth["C_in"] = float(C_in)
+
+    if "C_out" in bandwidth:
+        bandwidth["f_3db"] = float(1.0 / (TWO_PI * Rout * C_out))
+        bandwidth["GBW"] = float(m1["gm"] / (TWO_PI * C_out))
 
     if m_load is None and load == "resistive":
         assume(
@@ -1092,7 +1249,7 @@ def common_source(
         result, kit, capacitance, ("C_out", "C_in", "f_3db", "GBW"),
     )
 
-    if bandwidth:
+    if "C_out" in bandwidth:
         _single_pole_note(result)
 
     return result
@@ -1151,9 +1308,14 @@ def source_follower(
     # A MOS tail is sized on the same table, so one look covers both.
     mos_tail = R_load is None and gm_id_tail is not None and L_tail is not None
 
-    capacitance = _capacitance_sources(
+    capacitance = _capacitance_groups(
         kit,
-        [(device, ("csb", "cdb") if mos_tail else ("csb",), False)],
+        {
+            "output": (
+                ("C_out", "f_3db"),
+                [(device, ("csb", "cdb") if mos_tail else ("csb",), False)],
+            ),
+        },
     )
 
     if bulk_to_source:
@@ -1165,7 +1327,7 @@ def source_follower(
             "the follower's",
             (
                 "Av and Rout come out high and f_3db low"
-                if _capacitance_complete(capacitance)
+                if _given(capacitance, "output")
                 else "Av and Rout come out high"
             )
             + ", and gmb, gmb_gm and body_effect_loss are not given",
@@ -1242,7 +1404,7 @@ def source_follower(
 
     bandwidth = {}
 
-    if _capacitance_complete(capacitance):
+    if _given(capacitance, "output"):
         C_out = (
             CL
             + cap(m1, "csb")
@@ -1504,16 +1666,17 @@ def cascode_stage(
 
     has_gmb = "gmb_gm" in m_cas
 
-    capacitance = _capacitance_sources(
+    capacitance = _capacitance_groups(
         kit,
-        [(device, ("cgs", "cdb", "csb"), False)],
+        {"node": (("C_x", "f_p2"), [(device, ("cgs", "cdb", "csb"), False)])},
     )
 
-    complete = _capacitance_complete(capacitance)
+    complete = _given(capacitance, "node")
 
     # The body effect raises the cascode's effective transconductance,
     # so leaving it out makes the cascode look worse than it is.
-    low = ["gain_boost", "Rout", "Av_ideal_load"] + (
+    # Av_ideal_load is negative, so it is its magnitude that falls.
+    low = ["gain_boost", "Rout", "|Av_ideal_load|"] + (
         ["f_p2"] if complete else []
     )
 
@@ -1744,17 +1907,39 @@ def ota_5t(
     # Ratio form; equals Gm*Rout because both devices carry ID_branch.
     Av = gm_id_in / (m1["gds_id"] + m3["gds_id"])
 
-    capacitance = _capacitance_sources(
+    # The output node reads the drains of the pair and the load, and
+    # the mirror node the load's gate as well, so a table without the
+    # load's cgs costs only the mirror pole and the phase margin. The
+    # kit's cgdo stands in for both tables' overlap wherever it applies,
+    # so every group carries the stand-in flag.
+    output_needs = [
+        (input_device, ("cgd", "cdb"), True),
+        (load_device, ("cgd", "cdb"), True),
+    ]
+
+    mirror_needs = [
+        (input_device, ("cdb",), True),
+        (load_device, ("cdb", "cgs"), True),
+    ]
+
+    capacitance = _capacitance_groups(
         kit,
-        [
-            (input_device, ("cgd", "cdb"), True),
-            (load_device, ("cgd", "cdb", "cgs"), True),
-        ],
+        {
+            "output": (("C_out", "GBW", "f_3db", "SR"), output_needs),
+            "mirror": (("C_mirror", "f_p_mirror"), mirror_needs),
+            "margin": (
+                ("PM_est",),
+                [
+                    (input_device, ("cgd", "cdb"), True),
+                    (load_device, ("cgd", "cdb", "cgs"), True),
+                ],
+            ),
+        },
     )
 
     bandwidth = {}
 
-    if _capacitance_complete(capacitance):
+    if _given(capacitance, "output"):
         cgd_in = cap(m1, "cgd") + _overlap(kit, input_device, m1["W"])
         cgd_load = cap(m3, "cgd") + _overlap(kit, load_device, m3["W"])
 
@@ -1769,6 +1954,15 @@ def ota_5t(
 
         GBW = Gm / (TWO_PI * C_out)
 
+        bandwidth.update(
+            {
+                "C_out": float(C_out),
+                "GBW": float(GBW),
+                "f_3db": float(GBW / Av),
+            }
+        )
+
+    if _given(capacitance, "mirror"):
         # Mirror pole at the diode-connected node.
         C_mirror = (
             2.0 * cap(m3, "cgs")
@@ -1780,24 +1974,29 @@ def ota_5t(
             result,
             m3,
             "the mirror load's",
-            "f_p_mirror and PM_est come out low",
+            "f_p_mirror and PM_est come out low"
+            if _given(capacitance, "margin")
+            else "f_p_mirror comes out low",
         )
 
         f_p_mirror = (m3["gm"] + gmb3) / (TWO_PI * C_mirror)
 
+        bandwidth.update(
+            {
+                "C_mirror": float(C_mirror),
+                "f_p_mirror": float(f_p_mirror),
+            }
+        )
+
+    if _given(capacitance, "margin"):
         PM_est = 90.0 - np.degrees(
             np.arctan(GBW / f_p_mirror)
         )
 
-        bandwidth = {
-            "C_out": float(C_out),
-            "GBW": float(GBW),
-            "f_3db": float(GBW / Av),
-            "C_mirror": float(C_mirror),
-            "f_p_mirror": float(f_p_mirror),
-            "PM_est": float(PM_est),
-            "SR": float(ID_tail / C_out),
-        }
+        bandwidth["PM_est"] = float(PM_est)
+
+    if "C_out" in bandwidth:
+        bandwidth["SR"] = float(ID_tail / C_out)
 
     # ------------------------------------------------------------------
     # Headroom and ranges, as source-referenced magnitudes
@@ -1906,7 +2105,7 @@ def ota_5t(
     check_saturation(result, m1, VDS_in, "M1")
     check_saturation(result, m5, V_tail, "M5")
 
-    if bandwidth and PM_est < 45.0:
+    if "PM_est" in bandwidth and PM_est < 45.0:
         warn(
             result,
             f"estimated phase margin is {PM_est:.1f} deg; increase "
@@ -1919,7 +2118,7 @@ def ota_5t(
         "only at the balanced zero-input operating point",
     )
 
-    if bandwidth:
+    if "PM_est" in bandwidth:
         assume(
             result,
             "PM_est includes the mirror pole only: no RHP zero, no "
@@ -1938,9 +2137,10 @@ def ota_5t(
         kit,
         capacitance,
         ("C_out", "GBW", "f_3db", "SR", "C_mirror", "f_p_mirror", "PM_est"),
+        either=("PM_est",),
     )
 
-    if bandwidth:
+    if "C_out" in bandwidth:
         _single_pole_note(result)
 
     _mismatch_note(result)
@@ -2136,15 +2336,20 @@ def telescopic_ota(
     # Two boosted stacks in parallel
     # ------------------------------------------------------------------
 
-    capacitance = _capacitance_sources(
+    capacitance = _capacitance_groups(
         kit,
-        [
-            (input_device, ("cdb", "cgd"), True),
-            (load_device, ("cdb", "cgd"), True),
-        ],
+        {
+            "output": (
+                ("C_out", "GBW", "f_3db", "SR"),
+                [
+                    (input_device, ("cdb", "cgd"), True),
+                    (load_device, ("cdb", "cgd"), True),
+                ],
+            ),
+        },
     )
 
-    complete = _capacitance_complete(capacitance)
+    complete = _given(capacitance, "output")
 
     # The body effect raises each cascode's effective transconductance,
     # so leaving it out makes the stacks look worse than they are.

@@ -97,7 +97,7 @@ def test_pelgrom_scales_with_inverse_root_mismatch_area(kit):
         / mismatch_area(kit, W=1e-6, L=1e-6)
     )
 
-    assert large == pytest.approx(small / ratio, rel=1e-12)
+    assert large == pytest.approx(small / ratio, rel=1e-12, abs=0)
 
     # The offsets matter: the naive drawn-area answer would be 2.0.
     assert 1.9 < ratio < 1.99
@@ -108,7 +108,7 @@ def test_mismatch_area_uses_the_pdk_offsets(kit):
 
     assert mismatch_area(kit, W=W, L=L) == pytest.approx(
         (L - kit.mismatch_dl) * (W - kit.mismatch_dw),
-        rel=1e-12,
+        rel=1e-12, abs=0,
     )
 
     # Drawn area overstates the effective area at short L.
@@ -138,10 +138,10 @@ def test_mismatch_area_rejects_length_below_the_offset(kit):
 
 def test_pdk_constants_are_the_extracted_values(kit):
     # A_VT = 0.7071 * par_vth * 1e-6, straight from the fets_mm section.
-    assert kit.avt_n == pytest.approx(0.7071 * 0.007148e-6, rel=1e-12)
-    assert kit.avt_p == pytest.approx(0.7071 * 0.006660e-6, rel=1e-12)
-    assert kit.abeta_n == pytest.approx(0.7071 * 0.007008e-6, rel=1e-12)
-    assert kit.abeta_p == pytest.approx(0.7071 * 0.002833e-6, rel=1e-12)
+    assert kit.avt_n == pytest.approx(0.7071 * 0.007148e-6, rel=1e-12, abs=0)
+    assert kit.avt_p == pytest.approx(0.7071 * 0.006660e-6, rel=1e-12, abs=0)
+    assert kit.abeta_n == pytest.approx(0.7071 * 0.007008e-6, rel=1e-12, abs=0)
+    assert kit.abeta_p == pytest.approx(0.7071 * 0.002833e-6, rel=1e-12, abs=0)
 
     assert kit.mismatch_dl == pytest.approx(1.5e-7)
     assert kit.mismatch_dw == pytest.approx(-1.0e-7)
@@ -151,7 +151,7 @@ def test_multiplicity_improves_matching(kit):
     single = sigma_vth(kit, device="n", W=2e-6, L=1e-6, m=1)
     quad = sigma_vth(kit, device="n", W=2e-6, L=1e-6, m=4)
 
-    assert quad == pytest.approx(single / 2.0, rel=1e-12)
+    assert quad == pytest.approx(single / 2.0, rel=1e-12, abs=0)
 
 
 def test_sigma_id_grows_with_inversion_level(kit):
@@ -192,7 +192,7 @@ def test_noise_falls_with_transconductance(kit):
     low = thermal_noise_density(kit, device="n", gm=1e-4)
     high = thermal_noise_density(kit, device="n", gm=2e-4)
 
-    assert high == pytest.approx(low / 2.0, rel=1e-12)
+    assert high == pytest.approx(low / 2.0, rel=1e-12, abs=0)
 
     with pytest.raises(ValueError, match="must be positive"):
         thermal_noise_density(kit, device="n", gm=0.0)
@@ -486,7 +486,7 @@ def test_ota_5t_gain_and_bias_are_consistent(kit):
     )
 
     assert ota["Gm"] == pytest.approx(15.0 * 10e-6, rel=1e-9)
-    assert ota["SR"] == pytest.approx(20e-6 / ota["C_out"], rel=1e-12)
+    assert ota["SR"] == pytest.approx(20e-6 / ota["C_out"], rel=1e-12, abs=0)
     assert ota["f_3db"] == pytest.approx(ota["GBW"] / ota["Av"])
 
     # The output node sits one diode drop below the load rail.
