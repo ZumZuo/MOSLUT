@@ -8,9 +8,9 @@ dist/
 .pytest_cache/
 .ruff_cache/
 
-# Characterization data. An ngspice RAW sweep is about 2 GB per device
+# Characterisation data. An ngspice RAW sweep is about 2 GB per device
 # and the database built from it about 550 MB; both are regenerable.
-# See "Characterization" in the README.
+# See "Characterisation" in the README.
 /raw/
 /data/
 

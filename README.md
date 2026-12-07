@@ -4,7 +4,7 @@
 
 Disclaimer: Although the lookup table generation was mostly done by Ziad Elgendy, the rest of this utility has been made by ChatGPT+Claude and it's validity on actual designs hasn't been tested yet.
 
-MOS LUT characterizes a transistor once with ngspice and stores the
+MOS LUT characterises a transistor once with ngspice and stores the
 result as a dense multidimensional table. Design then proceeds in the
 g<sub>m</sub>/I<sub>D</sub> coordinate system — by inversion level and
 channel length rather than by gate voltage — with the table supplying
@@ -16,7 +16,7 @@ code.
 
 The method follows Silveira, Flandre and Jespers [1] and the systematic
 treatment in Jespers and Murmann [2]. The implementation is specific to
-GF180MCU in its characterization decks and its process constants, and
+GF180MCU in its characterisation decks and its process constants, and
 general in everything else.
 
 ```python
@@ -48,7 +48,7 @@ ota["Av"], ota["GBW"], ota["PM_est"]
 
 - [Overview](#overview)
 - [Installation](#installation)
-- [Characterization](#characterization)
+- [Characterisation](#characterisation)
 - [The browser interface](#the-browser-interface)
 - [Library](#library)
 - [Accuracy and scope](#accuracy-and-scope)
@@ -111,7 +111,7 @@ install, tell it where they are: `moslut-ui --data path/to/data`.
 
 ---
 
-## Characterization
+## Characterisation
 
 The databases are not in the repository — one is about 550 MB — and
 are built on your own machine from the PDK. That needs ngspice 42 or
@@ -141,14 +141,14 @@ The deck sweeps a single 2.8 µm device: a two-dimensional DC sweep in
 V<sub>GS</sub> and V<sub>DS</sub>, nested inside loops over body bias
 and a geometric ladder of channel lengths, with one binary RAW plot
 appended per combination. The reasoning behind each saved quantity is
-in [DESIGN.md §1](DESIGN.md#1-characterization).
+in [DESIGN.md §1](DESIGN.md#1-characterisation).
 
 A RAW file from the same test bench netlisted elsewhere — from an
 Xschem schematic, say — is converted on its own:
 
 ```bash
-python scripts/characterize_nfet.py --float32 --raw path/to/nfet.raw
-python scripts/characterize_pfet.py --float32 --raw path/to/pfet.raw
+python scripts/characterise_nfet.py --float32 --raw path/to/nfet.raw
+python scripts/characterise_pfet.py --float32 --raw path/to/pfet.raw
 ```
 
 A 2 GB binary sweep becomes a 550 MB database in about thirty seconds.
@@ -195,15 +195,15 @@ another site can use it.
 
 | module | role |
 |---|---|
-| `moslut.lut` | `MOSLUT`: the characterized device, queried by bias or by g<sub>m</sub>/I<sub>D</sub> |
+| `moslut.lut` | `MOSLUT`: the characterised device, queried by bias or by g<sub>m</sub>/I<sub>D</sub> |
 | `moslut.design` | `DesignKit`; width scaling; diode-connected bias; mismatch and noise |
 | `moslut.calculator` | the operating point from whatever facts are known |
 | `moslut.blocks` | closed-form analysis of eight circuit topologies |
-| `moslut.search` | constrained sweeps, optimization and Pareto fronts |
+| `moslut.search` | constrained sweeps, optimisation and Pareto fronts |
 | `moslut.compare` | NFET against PFET at matched bias |
 | `moslut.corners` | process-corner envelopes |
 | `moslut.plotting` | the standard plot set |
-| `moslut.characterize` | RAW sweep to database |
+| `moslut.characterise` | RAW sweep to database |
 | `moslut.ngspice_raw` | reader for ngspice RAW files, binary or ASCII |
 | `moslut.ui` | the browser interface |
 
@@ -248,9 +248,9 @@ instead of a length and the length is solved.
 ### Design-space search
 
 ```python
-from moslut.search import optimize
+from moslut.search import optimise
 
-study = optimize(
+study = optimise(
     evaluate,
     variables={"gm_id_in": np.linspace(5, 25, 21), "L_in": kit.nmos.L},
     constraints={"GBW": (10e6, None), "Av": (200.0, None)},
@@ -282,7 +282,7 @@ examples/plots.py             the plotting helpers one by one
 ```
 
 The examples read the typical-corner databases from `data/`, so they
-run once those are built ([Characterization](#characterization)).
+run once those are built ([Characterisation](#characterisation)).
 
 ---
 
@@ -300,7 +300,7 @@ first-generation database without the overlap terms still loads, and
 blocks built on it report their bandwidth figures as optimistic.
 
 **Effective width.** Current density and every per-width quantity are
-normalized by the effective width, which in this PDK is 20 nm narrower
+normalised by the effective width, which in this PDK is 20 nm narrower
 than the drawn width for the NFET and 20 nm wider for the PFET. Sizing
 returns both widths.
 
@@ -326,7 +326,7 @@ The complete list is in [DESIGN.md §16](DESIGN.md#16-assumptions-collected).
 
 ```
 moslut/         the package
-decks/          ngspice characterization decks, as templates
+decks/          ngspice characterisation decks, as templates
 scripts/        simulate and convert; convert only
 examples/       runnable design examples
 tests/          the test suite
@@ -340,7 +340,7 @@ data/, raw/     databases and RAW sweeps, built locally and not tracked
 ## Documentation
 
 [**DESIGN.md**](DESIGN.md) is the technical reference: the
-characterization procedure, the numerical methods, the conventions the
+characterisation procedure, the numerical methods, the conventions the
 data obeys, the equations of every circuit block, the rationale for the
 search and corner strategies, the testing approach, and every assumption
 in one place.

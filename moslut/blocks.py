@@ -18,7 +18,7 @@ separate code path.
 Shared approximations
 ---------------------
 Read moslut.design.DesignKit for the capacitance caveat. In short: the
-characterized LUT holds only intrinsic charge-based capacitance, so
+characterised LUT holds only intrinsic charge-based capacitance, so
 overlap and junction terms are absent and every bandwidth number here
 is optimistic unless kit.cgdo_* or the C_*_extra arguments supply them.
 Each result records the approximations that applied in
@@ -81,7 +81,7 @@ def _node(kit, which, magnitude):
 def _opposite_rail(kit, which):
     """The rail a load ties to for a given input device type."""
 
-    if kit._normalize(which) == "n":
+    if kit._normalise(which) == "n":
         return kit.VDD
 
     return kit.VSS
@@ -143,7 +143,7 @@ def _pair_body_bias(result, lut, V_tail, VSB_in, name):
     None means "bulk at the rail", which is the common case and gives
     VSB = V_tail. A value means the caller knows better -- typically 0
     for a pair in its own well. Either way the result is clipped to
-    the characterized VSB range with a warning.
+    the characterised VSB range with a warning.
     """
 
     if VSB_in is None:
@@ -161,7 +161,7 @@ def _pair_body_bias(result, lut, V_tail, VSB_in, name):
     if VSB_in > ceiling:
         warn(
             result,
-            f"{name} body bias {VSB_in:.3f} V exceeds the characterized "
+            f"{name} body bias {VSB_in:.3f} V exceeds the characterised "
             f"ceiling of {ceiling:.3f} V; clipped, so the body effect "
             f"is understated",
         )
@@ -311,7 +311,7 @@ def current_mirror(
 
     if VDS_out < lut.VDS[0] or VDS_out > lut.VDS[-1]:
         raise ValueError(
-            f"VDS_out={VDS_out:g} V is outside the characterized "
+            f"VDS_out={VDS_out:g} V is outside the characterised "
             f"range [{lut.VDS[0]:g}, {lut.VDS[-1]:g}] V."
         )
 
@@ -721,7 +721,7 @@ def common_source(
     )
 
     if m_load is not None:
-        which_load = "p" if kit._normalize(device) == "n" else "n"
+        which_load = "p" if kit._normalise(device) == "n" else "n"
 
         C_out += cap(m_load, "cdb") + _overlap(
             kit,
@@ -777,7 +777,7 @@ def common_source(
     if load == "resistive":
         noise_in += kT4 / R / m1["gm"] ** 2
     else:
-        which_load = "p" if kit._normalize(device) == "n" else "n"
+        which_load = "p" if kit._normalise(device) == "n" else "n"
         gamma_load = kit.constants(which_load)["gamma"]
 
         noise_in += kT4 * gamma_load * m_load["gm"] / m1["gm"] ** 2
@@ -1146,7 +1146,7 @@ def cascode_stage(
         warn(
             result,
             f"the cascode source sits at {VSB_cas:.3f} V, above the "
-            f"characterized VSB ceiling of {lut.VSB[-1]:.3f} V; "
+            f"characterised VSB ceiling of {lut.VSB[-1]:.3f} V; "
             f"body effect is held constant above the ceiling",
         )
 
@@ -1304,7 +1304,7 @@ def ota_5t(
     in_lut = kit.device(input_device)
     load_lut = kit.complement(input_device)
 
-    load_device = "p" if kit._normalize(input_device) == "n" else "n"
+    load_device = "p" if kit._normalise(input_device) == "n" else "n"
 
     reference, sign = kit.rail(input_device)
     rail_load = _opposite_rail(kit, input_device)
@@ -1328,7 +1328,7 @@ def ota_5t(
 
     if V_tail < in_lut.VDS[0] or V_tail > in_lut.VDS[-1]:
         raise ValueError(
-            f"V_tail={V_tail:g} V is outside the characterized VDS "
+            f"V_tail={V_tail:g} V is outside the characterised VDS "
             f"range [{in_lut.VDS[0]:g}, {in_lut.VDS[-1]:g}] V, so the "
             f"tail device cannot be sized. The tail only needs about "
             f"V* = {2.0 / gm_id_tail:.3f} V of headroom."
@@ -1596,7 +1596,7 @@ def telescopic_ota(
     in_lut = kit.device(input_device)
     load_lut = kit.complement(input_device)
 
-    load_device = "p" if kit._normalize(input_device) == "n" else "n"
+    load_device = "p" if kit._normalise(input_device) == "n" else "n"
 
     reference, sign = kit.rail(input_device)
 
@@ -1610,7 +1610,7 @@ def telescopic_ota(
     def allocate(gm_id_target, lut, name):
         """
         Give a device V* plus a margin, but never less VDS than the
-        LUT actually characterizes.
+        LUT actually characterises.
 
         At high gm/ID the V* allocation can fall below the deck's
         lowest simulated VDS, and sizing there would extrapolate off
@@ -1682,7 +1682,7 @@ def telescopic_ota(
         warn(
             result,
             f"the input cascode source sits at "
-            f"{V_tail + VDS_in:.3f} V, above the characterized VSB "
+            f"{V_tail + VDS_in:.3f} V, above the characterised VSB "
             f"ceiling of {in_lut.VSB[-1]:.3f} V; body effect is held "
             f"constant above the ceiling",
         )

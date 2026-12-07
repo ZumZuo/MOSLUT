@@ -13,7 +13,7 @@ The width separates out. Every quantity either does not depend on it
 (the ratios, the densities, the voltages, fT) or scales with a power of
 it (currents, conductances, capacitances, charges; r_o inversely). So
 the width-independent facts are solved for the gate and the length
-first, at the characterized width, and the first width-dependent fact
+first, at the characterised width, and the first width-dependent fact
 then scales the device. A second width-dependent fact is not wasted: its
 ratio to the first has no width in it, so it pins the gate or the length
 like any other ratio -- ID and W together are a current density, gm and
@@ -26,7 +26,7 @@ from . import plotting
 
 
 # Conductances and currents. Capacitances and terminal charges are
-# recognized by name, so a database carrying more of them needs no
+# recognised by name, so a database carrying more of them needs no
 # change here.
 _WIDTH_PROPORTIONAL = frozenset({"gm", "gds", "gmb", "id", "isub"})
 
@@ -121,7 +121,7 @@ def _reader(lut, *, L, VDS, VSB, VGS=None, op=None):
     Either a gate voltage is given and the table is read there, one
     name at a time, or a whole operating point already solved at a
     gm/ID is given and read from. The bias voltages, the length and
-    the characterized effective width are answered in both cases.
+    the characterised effective width are answered in both cases.
     """
 
     cache = {}
@@ -471,7 +471,7 @@ def _solve_gate(lut, fact, *, L, VDS, VSB, use_valid, notes, coarse=False):
     if not roots:
         raise ValueError(
             _reach(fact, span, f"at L = {L * 1e6:.4g} µm over the "
-                               f"characterized gate range")
+                               f"characterised gate range")
         )
 
     if len(roots) > 1 and notes is not None:
@@ -524,7 +524,7 @@ def calculate(lut, given, *, use_valid=False):
         "op"          : every quantity, extensive ones at the width the
                         facts imply, plus W, W_eff, ID and area
         "solved"      : the names worked out rather than given
-        "width_given" : False when the device is the characterized one
+        "width_given" : False when the device is the characterised one
         "notes"       : remarks on the solve, such as a second root
     """
 
@@ -556,7 +556,7 @@ def calculate(lut, given, *, use_valid=False):
         L = _solve_length(
             lut, residual,
             lambda span: _reach(fact, span, f"at VGS = {VGS:.3f} V over "
-                                            f"the characterized lengths"),
+                                            f"the characterised lengths"),
             notes, np.asarray(lut.L, dtype=float),
         )
 
@@ -588,7 +588,7 @@ def calculate(lut, given, *, use_valid=False):
             lut, residual,
             lambda span: _reach(outer, span,
                                 f"with {inner.label} = {inner.target:.4g} "
-                                f"at any characterized length"),
+                                f"at any characterised length"),
             notes, grid,
         )
 

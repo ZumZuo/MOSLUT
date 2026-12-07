@@ -3,17 +3,17 @@ gm/ID lookup-table toolkit for analog IC design.
 
 Layers, lowest first:
 
-    lut          MOSLUT: the characterized device, queried by bias or
+    lut          MOSLUT: the characterised device, queried by bias or
                  by gm/ID
     design       DesignKit and the device-level primitives every block
                  shares
     calculator   the operating point from whatever facts are known
     blocks       closed-form analysis of circuit topologies
-    search       constrained sweeps, optimization and Pareto fronts
+    search       constrained sweeps, optimisation and Pareto fronts
     compare      NFET versus PFET
     corners      one design across process corners
     plotting     matplotlib helpers for all of the above
-    characterize building a LUT from an ngspice RAW sweep
+    characterise building a LUT from an ngspice RAW sweep
     ui           the browser interface over all of it
 """
 

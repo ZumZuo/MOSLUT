@@ -94,7 +94,7 @@ class DesignKit:
 
     Every block takes a kit as its first positional argument, because
     almost every block-level metric -- output swing, ICMR, DC node
-    voltages, power -- needs the supply rail, and because centralizing
+    voltages, power -- needs the supply rail, and because centralising
     polarity in rail() is what lets each block support device="p" for
     free.
 
@@ -109,7 +109,7 @@ class DesignKit:
     no noise data, so thermal noise assumes a bias- and
     length-independent excess factor and models no flicker noise.
 
-    cgdo_* default to zero, and that matters: the characterized LUT
+    cgdo_* default to zero, and that matters: the characterised LUT
     contains only intrinsic charge-based capacitances. Measured on the
     GF180 3.3 V data, cgd in saturation is about -1.6e-19 F, i.e.
     numerically zero. Overlap and junction capacitance are absent, so
@@ -178,7 +178,7 @@ class DesignKit:
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _normalize(which):
+    def _normalise(which):
         key = str(which).strip().lower()
 
         if key in _N_ALIASES:
@@ -195,7 +195,7 @@ class DesignKit:
     def device(self, which):
         """The MOSLUT for the requested device type."""
 
-        if self._normalize(which) == "n":
+        if self._normalise(which) == "n":
             return self.nmos
 
         return self.pmos
@@ -203,7 +203,7 @@ class DesignKit:
     def complement(self, which):
         """The MOSLUT for the opposite device type."""
 
-        if self._normalize(which) == "n":
+        if self._normalise(which) == "n":
             return self.pmos
 
         return self.nmos
@@ -218,7 +218,7 @@ class DesignKit:
         where device polarity appears.
         """
 
-        if self._normalize(which) == "n":
+        if self._normalise(which) == "n":
             return self.VSS, 1.0
 
         return self.VDD, -1.0
@@ -226,7 +226,7 @@ class DesignKit:
     def constants(self, which):
         """Process constants for one device type."""
 
-        if self._normalize(which) == "n":
+        if self._normalise(which) == "n":
             return {
                 "avt": self.avt_n,
                 "abeta": self.abeta_n,
@@ -258,7 +258,7 @@ class DesignKit:
 
 def scale_to_width(device, quantity):
     """
-    Rescale a primitive from the characterization width to the sized
+    Rescale a primitive from the characterisation width to the sized
     width of a size() result.
 
     size() scales only ID, gm, gds and ro. Everything else it returns
@@ -286,7 +286,7 @@ def scale_to_width(device, quantity):
         raise ValueError(
             "scale_to_width() needs a MOSLUT.size() result, which "
             "carries 'W' and 'W_char'. A lookup_by_gmid() result is "
-            "already at the characterization width and needs no "
+            "already at the characterisation width and needs no "
             "scaling."
         )
 
@@ -336,7 +336,7 @@ def cap(device, terminal_pair, *, intrinsic_only=False):
 
     First, the LUT preserves the true signs of the capacitance-matrix
     off-diagonals -- measured cgs is about -4.16e-15 F at the
-    characterization width -- while every circuit formula wants the
+    characterisation width -- while every circuit formula wants the
     positive value.
 
     Second, and more importantly, BSIM splits each terminal
@@ -649,7 +649,7 @@ def choose_length_for_matching(
     use_valid=False,
 ):
     """
-    Shortest characterized length meeting a current-matching target.
+    Shortest characterised length meeting a current-matching target.
 
     Sizing at a fixed ID and gm/ID makes W fall out of the LUT, so gate
     area is a function of L alone. Longer devices match better and cost

@@ -32,13 +32,13 @@
 #     WORK_DIR           where the generated decks and the ngspice logs
 #                        go (default: build/corners/)
 #     KEEP_RAW=1         keep the RAW files
-#     EXTRA_BUILD_ARGS   options for moslut.characterize
+#     EXTRA_BUILD_ARGS   options for moslut.characterise
 #                        (default: --float32)
 #
 # A deck of your own can be given as the second argument, before the
 # corners. It needs the placeholders described at the top of the
 # templates, and if it sweeps a different grid, the matching options in
-# EXTRA_BUILD_ARGS (see `python -m moslut.characterize --help`).
+# EXTRA_BUILD_ARGS (see `python -m moslut.characterise --help`).
 
 set -euo pipefail
 
@@ -154,12 +154,12 @@ for corner in $CORNERS; do
     fi
 
     # shellcheck disable=SC2086
-    "$PYTHON" -m moslut.characterize "$DEVICE" \
+    "$PYTHON" -m moslut.characterise "$DEVICE" \
         --raw "$raw" --out "$npz" \
         --corner "$corner" \
         $EXTRA_BUILD_ARGS
 
-    # The RAW files are large and the .npz is the durable artifact.
+    # The RAW files are large and the .npz is the durable artefact.
     if [ "${KEEP_RAW:-0}" != "1" ]; then
         rm -f "$raw"
     fi

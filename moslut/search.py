@@ -6,7 +6,7 @@ that maps a point to a result dict and knows nothing about MOSFETs.
 That means the same machinery drives a block from moslut.blocks, a
 user's own lambda, or MOSLUT.size directly.
 
-Why exhaustive grids rather than a gradient optimizer
+Why exhaustive grids rather than a gradient optimiser
 -----------------------------------------------------
 1. The objective is continuous but not smooth. lookup_by_gmid() is a
    root-find on piecewise-linear interpolants blended across grid
@@ -19,12 +19,12 @@ Why exhaustive grids rather than a gradient optimizer
    extrapolate against. A grid handles that with try/except, while a
    gradient method needs a barrier function that distorts the answer.
 
-3. L is genuinely discrete. There are only as many characterized
+3. L is genuinely discrete. There are only as many characterised
    lengths as were simulated, and interpolating between them is a
    modelling convenience rather than a manufacturable choice.
 
 4. The table is the product. A designer wants the Pareto front and the
-   contour map, not one point. An optimizer returns a single point and
+   contour map, not one point. An optimiser returns a single point and
    discards the rest.
 
 The one place a solver is right is one-dimensional constraint
@@ -471,10 +471,10 @@ def sweep_design(
 
 
 # ----------------------------------------------------------------------
-# Optimization
+# Optimisation
 # ----------------------------------------------------------------------
 
-def optimize(
+def optimise(
     evaluate,
     *,
     variables,
@@ -696,7 +696,7 @@ def pareto_indices(values, senses):
             f"{len(senses)} senses for {values.shape[1]} objectives."
         )
 
-    # Normalize to a pure minimization problem.
+    # Normalise to a pure minimisation problem.
     signs = np.array(
         [
             -1.0 if sense == "max" else 1.0

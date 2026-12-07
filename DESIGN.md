@@ -3,7 +3,7 @@
 Disclaimer: Although the lookup table generation was mostly done by Ziad Elgendy, the rest of this utility has been made by ChatGPT+Claude andit's validity on actual designs hasn't been tested yet.
 
 This document describes the methods implemented in MOS LUT: how the
-devices are characterized, how the resulting tables are stored and
+devices are characterised, how the resulting tables are stored and
 queried, the equations behind each circuit block, and the assumptions
 that bound the validity of every number the library produces. It is
 intended for a reader who needs to trust the results or extend the
@@ -11,7 +11,7 @@ implementation. The [README](README.md) is the short introduction.
 
 ## Contents
 
-1. [Characterization](#1-characterization)
+1. [Characterisation](#1-characterisation)
 2. [Reading the RAW file](#2-reading-the-raw-file)
 3. [Constructing the database](#3-constructing-the-database)
 4. [Conventions](#4-conventions)
@@ -39,7 +39,7 @@ implementation. The [README](README.md) is the short introduction.
 | V<sub>dsat</sub> | the model's saturation voltage |
 | W, L | drawn width and length |
 | W<sub>eff</sub>, L<sub>eff</sub> | effective width and length as the model computes them |
-| W<sub>char</sub> | the width at which the device was characterized, 2.8 µm |
+| W<sub>char</sub> | the width at which the device was characterised, 2.8 µm |
 | C<sub>xy</sub> | intrinsic charge-based capacitance, ∂Q<sub>x</sub>/∂V<sub>y</sub> |
 | C<sub>gd,ovl</sub>, C<sub>gs,ovl</sub> | gate–drain and gate–source overlap capacitance |
 | C<sub>db,junc</sub>, C<sub>sb,junc</sub> | drain– and source–bulk junction capacitance |
@@ -51,12 +51,12 @@ V<sub>DS</sub> and V<sub>SB</sub> denote the source-referenced magnitudes
 
 ---
 
-## 1. Characterization
+## 1. Characterisation
 
 ### 1.1 Test bench
 
 A single device is biased by three independent sources. The body has its
-own supply so that body effect is a characterized dimension rather than
+own supply so that body effect is a characterised dimension rather than
 an assumption.
 
 ```spice
@@ -81,7 +81,7 @@ PDK location, the corner and the output file are placeholders;
 
 ### 1.2 Sweep structure
 
-The characterization is a two-dimensional DC sweep nested inside two
+The characterisation is a two-dimensional DC sweep nested inside two
 loops:
 
 ```spice
@@ -137,14 +137,14 @@ the standard small-signal set:
 | `capbd` `capbs` | drain and source junction capacitance |
 | `vth` `vgsteff` `vdsat` `vdseff` | threshold, effective overdrive, and the model's own saturation voltages |
 | `qinv` | inversion charge |
-| `isub` | impact-ionization substrate current, relevant to cascode output resistance at high V<sub>DS</sub> |
+| `isub` | impact-ionisation substrate current, relevant to cascode output resistance at high V<sub>DS</sub> |
 | `weff` `leff` `nf` | effective geometry (§5) |
 
 Gate-leakage components (`igidl`, `igisl`, `igs`, `igd`, `igb`, `igcs`,
 `igcd`) are identically zero for this thick-oxide device and are not
 saved. Gate resistance (`gcrg`) and NQS quantities (`qdef`, `gtau`) are
 zero because `rgatemod` and `trnqsmod` are disabled; enabling them is a
-different characterization, not a longer `save` list.
+different characterisation, not a longer `save` list.
 
 ### 1.4 Output format
 
@@ -182,7 +182,7 @@ and received; it is never returned as a shortened array.
 
 ## 3. Constructing the database
 
-`moslut/characterize.py`
+`moslut/characterise.py`
 
 ### 3.1 Axis recovery
 
@@ -297,7 +297,7 @@ Three consequences follow.
 
 **Per-width quantities are per effective width.** I<sub>D</sub>/W,
 g<sub>m</sub>/W, g<sub>ds</sub>/W and C<sub>gg</sub>/W divide by W<sub>eff</sub>.
-Normalizing by the drawn width is a systematic error of 0.72 % on the
+Normalising by the drawn width is a systematic error of 0.72 % on the
 NFET, in the opposite direction on the PFET.
 
 **Sizing solves for W<sub>eff</sub> and reports both widths.**
@@ -308,7 +308,7 @@ W     = W_eff + ΔW,        ΔW = 2 · n_f · WINT
 ```
 
 The offset is additive and bias-independent. `size()` returns `W_eff`,
-`W`, and the characterization widths `W_char` and `W_char_eff`, so that
+`W`, and the characterisation widths `W_char` and `W_char_eff`, so that
 `scale_to_width()` forms the effective ratio.
 
 **Ratios apply to effective width.** A 1:2 mirror obtained by doubling
@@ -319,7 +319,7 @@ parallel unit devices: *m* copies give exactly *m* · W<sub>eff</sub>.
 
 The complementary width ratio makes the opposite signs visible. At
 g<sub>m</sub>/I<sub>D</sub> = 10 V⁻¹, L = 1 µm, V<sub>DS</sub> = 1.2 V the PFET
-requires 4.299× the effective width of the NFET; normalizing both by
+requires 4.299× the effective width of the NFET; normalising both by
 drawn width gives 4.238, a 1.4 % error arising entirely from assuming a
 common offset.
 
@@ -342,7 +342,7 @@ extrinsic component: gate overlap for the gate terminals, junction
 capacitance for the bulk terminals. The two are reported separately.
 
 In saturation the channel pinches off at the drain and the intrinsic
-C<sub>gd</sub> falls toward zero. On the reference device at
+C<sub>gd</sub> falls towards zero. On the reference device at
 g<sub>m</sub>/I<sub>D</sub> = 15 V⁻¹, L = 1 µm, V<sub>DS</sub> = 1.2 V it is
 1.6 × 10⁻¹⁹ F, while C<sub>gd,ovl</sub> is 4.3 × 10⁻¹⁶ F — a factor of
 2700. The physical gate–drain capacitance in saturation is almost
@@ -402,7 +402,7 @@ layout-independent as the intrinsic matrix.
 
 - **Primitives** are read directly from the simulator and interpolated
   as stored: 26 in every database, 34 in an extended one.
-- **Derived quantities** are ratios and normalizations: g<sub>m</sub>/I<sub>D</sub>,
+- **Derived quantities** are ratios and normalisations: g<sub>m</sub>/I<sub>D</sub>,
   g<sub>m</sub>/g<sub>ds</sub>, g<sub>ds</sub>/I<sub>D</sub>, I<sub>D</sub>/W,
   g<sub>m</sub>/W, g<sub>ds</sub>/W, r<sub>o</sub>, V*, C<sub>gg</sub>/W,
   f<sub>T,est</sub>, g<sub>mb</sub>/g<sub>m</sub>.
@@ -458,7 +458,7 @@ and searching the result, `lookup_by_gmid()`
    along the V<sub>GS</sub> axis alone;
 3. forms the weighted average of the resulting operating points.
 
-Step 2 is a one-dimensional root find on characterized data. The sampled
+Step 2 is a one-dimensional root find on characterised data. The sampled
 curve is scanned for a sign change of g<sub>m</sub>/I<sub>D</sub> − target
 and the root refined by Brent's method on piecewise-linear interpolants
 of I<sub>D</sub> and g<sub>m</sub>. Where numerical noise produces more than
@@ -475,7 +475,7 @@ returned quantity is the arithmetic mean of the two corner solutions.
 ### 8.2 Unreachable targets
 
 If any bracketing corner cannot reach the target the request fails.
-Dropping the corner and renormalizing would return a neighbouring
+Dropping the corner and renormalising would return a neighbouring
 corner's result with no indication. The error names the failing corner
 in physical units, its index among the corners, and the range reachable
 at every corner:
@@ -493,7 +493,7 @@ points is approximately 0.316 to 27.9 1/V.
 device at L = 1 µm, V<sub>DS</sub> = 1.2 V the range is 0.32–27.9 V⁻¹ for
 the NFET and 0.44–27.1 V⁻¹ for the PFET.
 
-### 8.3 Memorization
+### 8.3 Memorisation
 
 Corner solutions are cached on (g<sub>m</sub>/I<sub>D</sub>, l, vsb, vds,
 use_valid). A design sweep re-requests fixed load and tail devices many
@@ -505,7 +505,7 @@ repeated, against more than four minutes with the cache disabled.
 
 ## 9. Validity masks
 
-The characterized grid extends to |I<sub>D</sub>| ≈ 10⁻²⁰ A and into
+The characterised grid extends to |I<sub>D</sub>| ≈ 10⁻²⁰ A and into
 triode, where g<sub>ds</sub> has no small-signal meaning. `MOSLUT.valid`
 marks the points on which a design should rest:
 
@@ -579,7 +579,7 @@ single-device value; `current_mirror()` and `differential_pair()` apply
 
 The factor g<sub>m</sub>/I<sub>D</sub> on the threshold term is why weak
 inversion is unfavourable for current mirrors. `choose_length_for_matching()`
-sweeps the characterized lengths at fixed current and inversion level,
+sweeps the characterised lengths at fixed current and inversion level,
 where W follows from the table and area becomes a function of L alone,
 and returns the shortest length meeting a target together with the full
 trade-off. For a 20 µA NFET mirror at g<sub>m</sub>/I<sub>D</sub> = 10 V⁻¹, a
@@ -612,7 +612,7 @@ plainly:
 - gate-resistance noise requires `rgatemod=1` and a layout description,
   which the deck does not supply.
 
-`kit.T` scales 4kT and nothing else. The databases are characterized at
+`kit.T` scales 4kT and nothing else. The databases are characterised at
 one temperature.
 
 ---
@@ -683,7 +683,7 @@ the output device is re-derived at its own bias.
 
 **Cascode.** The cascode's source is the input device's drain. With the
 bulk at the rail its body bias is V<sub>DS,in</sub>; `cascode_stage()`
-applies this by default and clips to the characterized V<sub>SB</sub>
+applies this by default and clips to the characterised V<sub>SB</sub>
 ceiling with a warning.
 
 **Differential pair in an OTA.** The pair's source is the tail node,
@@ -720,7 +720,7 @@ callable mapping a point to a result dictionary.
 
 ### 13.1 Exhaustive enumeration
 
-The search enumerates the grid rather than running an optimizer, for
+The search enumerates the grid rather than running an optimiser, for
 four reasons.
 
 1. The objective is continuous but not differentiable. Inversion of
@@ -731,10 +731,10 @@ four reasons.
    raises; there is no smooth penalty to extrapolate. A grid handles
    this with exception capture, while a gradient method requires a
    barrier that distorts the optimum.
-3. L is discrete: 74 characterized lengths. A continuous optimum is
+3. L is discrete: 74 characterised lengths. A continuous optimum is
    rounded to one of them regardless.
 4. The enumerated table is the product. The Pareto front and the
-   contour map are what a designer uses; an optimizer discards them.
+   contour map are what a designer uses; an optimiser discards them.
    The 4662 OTA evaluations of the example complete in about fifteen
    seconds.
 
@@ -799,7 +799,7 @@ quantities from a closed-form EKV-style law:
 
 with g<sub>m</sub> obtained by analytic differentiation. The law makes
 g<sub>m</sub>/I<sub>D</sub> analytically invertible, monotone decreasing, and
-bounded by 1/(nφ<sub>t</sub>), matching the characterized devices
+bounded by 1/(nφ<sub>t</sub>), matching the characterised devices
 qualitatively while permitting exact assertions.
 
 The synthetic device reproduces the properties on which the library's
@@ -823,7 +823,7 @@ demonstrable; the NFET and PFET width offsets have opposite signs.
 - the kit's overlap constant is not added to a database that already
   carries the term.
 
-Tests against the characterized databases are marked `slow`, skip when
+Tests against the characterised databases are marked `slow`, skip when
 `data/` is absent, and pin the reference OTA's operating point.
 
 ---

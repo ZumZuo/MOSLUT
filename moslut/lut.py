@@ -70,7 +70,7 @@ class MOSLUT:
         "gmb_gm",
     }
 
-    # Recorded only by the extended characterization deck. A v0
+    # Recorded only by the extended characterisation deck. A v0
     # database lacks them, so they are loaded when present and the
     # quantities derived from them are offered only then.
     OPTIONAL_QUANTITIES = {
@@ -108,7 +108,7 @@ class MOSLUT:
     #                       compact model is reporting numerical noise
     #                       rather than a current a designer can use.
     #   vov_floor         : V. Minimum VDS required even when vgsteff
-    #                       collapses toward zero in weak inversion.
+    #                       collapses towards zero in weak inversion.
     #   saturation_margin : V. Extra VDS headroom demanded on top of
     #                       max(vov, vov_floor).
     DEFAULT_VALID_CRITERIA = {
@@ -117,7 +117,7 @@ class MOSLUT:
         "saturation_margin": 0.0,
     }
 
-    # Keys that size() has already rescaled from the characterization
+    # Keys that size() has already rescaled from the characterisation
     # width to the sized width. Rescaling them again would be wrong.
     SCALED_BY_SIZE = frozenset(
         {
@@ -138,7 +138,7 @@ class MOSLUT:
                 f"No database at {self.path}. The databases are built "
                 "from a PDK's device models and are not distributed "
                 "with moslut; scripts/run_corners.sh builds them (see "
-                "Characterization in the README)."
+                "Characterisation in the README)."
             )
 
         with np.load(self.path) as data:
@@ -178,7 +178,7 @@ class MOSLUT:
             #
             # W_eff is the width the device physics actually uses; it
             # differs from the drawn width by 2*WINT per device (20 nm
-            # here, and 2*nf*WINT for a folded device). Normalizing a
+            # here, and 2*nf*WINT for a folded device). Normalising a
             # current density by the drawn width instead is a
             # systematic error of about 0.7% on this technology.
             self.W_eff = (
@@ -294,7 +294,7 @@ class MOSLUT:
 
         if self.W <= 0:
             raise ValueError(
-                f"Characterization width W must be positive, got {self.W}."
+                f"Characterisation width W must be positive, got {self.W}."
             )
 
     def _check_bounds(self, *, L, VSB, VDS, VGS):
@@ -454,7 +454,7 @@ class MOSLUT:
         meaningful.
 
         The raw LUT reaches down to |ID| ~ 1e-20 A, which is numerical
-        noise rather than device behavior. Roughly 56% of the GF180
+        noise rather than device behaviour. Roughly 56% of the GF180
         3.3 V grid survives the default criteria.
 
         The mask is never applied automatically. Pass use_valid=True to
@@ -1161,7 +1161,7 @@ class MOSLUT:
             except ValueError as error:
                 # A single unreachable corner makes the whole
                 # interpolation unreachable. Dropping it and
-                # renormalizing would silently return a neighbouring
+                # renormalising would silently return a neighbouring
                 # corner's answer, so report instead.
                 low, high = self.gmid_range(
                     L=L,
@@ -1191,7 +1191,7 @@ class MOSLUT:
 
             total_weight += weight
 
-        # This should be exactly 1, but normalize defensively.
+        # This should be exactly 1, but normalise defensively.
         for quantity in accumulated:
             accumulated[quantity] /= total_weight
 
@@ -1294,7 +1294,7 @@ class MOSLUT:
         sized width. Every other entry inherited from
         lookup_by_gmid() -- the capacitance matrix, the charges, gmb,
         and the lower-case "id" -- is still expressed at the
-        characterization width, which is reported as "W_char".
+        characterisation width, which is reported as "W_char".
 
         Two widths are returned. "W_eff" is the effective width the
         device physics uses and is what the current density solved

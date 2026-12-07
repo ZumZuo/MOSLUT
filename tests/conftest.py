@@ -7,7 +7,7 @@ no test may depend on them. Instead this builds a ~40 kB .npz on the same
 axes and with the same 26 quantities, filled from a closed-form
 EKV-style law whose gm/ID is analytically known, strictly monotonically
 decreasing in VGS, and bounded above by 1/(n*phi_t) -- the same
-qualitative behaviour the characterized GF180 devices show.
+qualitative behaviour the characterised GF180 devices show.
 
 Because the law is closed form, tests can assert exact values rather
 than plausible ones.
@@ -225,7 +225,7 @@ def build_arrays(*, L, VSB, VDS, VGS, W=W_CHAR, extended=False):
     dep = 1.0 - inv
 
     # In saturation the channel pinches off from the drain and the
-    # INTRINSIC gate-drain capacitance collapses toward zero -- BSIM
+    # INTRINSIC gate-drain capacitance collapses towards zero -- BSIM
     # reports about 1e-19 F for the real device. Reproducing that
     # matters: it is exactly why the overlap term dominates Cgd in
     # saturation, and why omitting the overlap kills the Miller
@@ -265,7 +265,7 @@ def build_arrays(*, L, VSB, VDS, VGS, W=W_CHAR, extended=False):
 
         for column, value in entries.items():
             # Off-diagonals keep their true negative sign, as the
-            # characterized data does.
+            # characterised data does.
             arrays[f"C{row}{column}".upper()] = -value
 
             diagonal = diagonal + value
@@ -306,7 +306,7 @@ def build_arrays(*, L, VSB, VDS, VGS, W=W_CHAR, extended=False):
         arrays["VDSAT"] = vov + 2.0 * PHI_T
         arrays["VDSEFF"] = np.minimum(grid_vds, arrays["VDSAT"])
 
-        # Impact ionization: negligible until VDS is well past vdsat.
+        # Impact ionisation: negligible until VDS is well past vdsat.
         arrays["ISUB"] = current * 1e-4 * np.exp(
             -8.0 / np.maximum(grid_vds - arrays["VDSAT"], 1e-3)
         )

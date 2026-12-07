@@ -22,7 +22,7 @@ from moslut import MOSLUT
 from moslut.blocks import ota_5t
 from moslut.design import DesignKit, print_design
 from moslut.plotting import plot_gmid_length_map, plot_pareto
-from moslut.search import optimize, pareto_front
+from moslut.search import optimise, pareto_front
 
 
 # Resolved against this file, not the working directory, so the
@@ -83,7 +83,7 @@ def evaluate(**point):
     )
 
 
-study = optimize(
+study = optimise(
     evaluate,
     variables={
         "gm_id_in": np.linspace(5.0, 25.0, 21),

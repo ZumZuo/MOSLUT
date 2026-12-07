@@ -1,14 +1,14 @@
 """
 Read ngspice RAW files, ASCII or binary, with multiple appended plots.
 
-The characterization decks append one DC plot per (VSB, L) combination
+The characterisation decks append one DC plot per (VSB, L) combination
 to a single file, so every reader here handles a stream of plots rather
 than just one.
 
 Prefer iter_raw_plots(): it yields one plot at a time and never holds
 more than a single plot's data, which matters because a full
-characterization RAW runs to gigabytes. read_raw() is the convenience
-wrapper that materializes them all.
+characterisation RAW runs to gigabytes. read_raw() is the convenience
+wrapper that materialises them all.
 
 Binary is strongly preferred over ASCII for anything large. The same
 sweep is a third of the bytes and, needing no line-by-line text
@@ -157,7 +157,7 @@ def _check_header(info, plot_index):
     if "complex" in info["flags"].lower():
         raise ValueError(
             f"Plot {plot_index}: complex data is not supported; the "
-            f"characterization sweeps are DC and therefore real."
+            f"characterisation sweeps are DC and therefore real."
         )
 
 
@@ -327,7 +327,7 @@ def read_raw(path):
     Read every plot in an ngspice RAW file into a list.
 
     Holds the whole file in memory. Prefer iter_raw_plots() for
-    characterization-sized files.
+    characterisation-sized files.
     """
 
     return list(iter_raw_plots(path))

@@ -83,7 +83,7 @@ class CornerSet:
 
         The pattern is formatted with `device` ("nfet"/"pfet") and
         `corner`. Corners whose files are absent are skipped unless
-        require_all is set, so a partially characterized project still
+        require_all is set, so a partially characterised project still
         works.
         """
 
@@ -204,7 +204,7 @@ def worst_case(evaluate, corner_set, *, keys=None, on_error="record"):
     corner_set : CornerSet
 
     keys : iterable of str, optional
-        Metrics to summarize. Defaults to every scalar key the nominal
+        Metrics to summarise. Defaults to every scalar key the nominal
         result carries.
 
     on_error : {"record", "raise"}

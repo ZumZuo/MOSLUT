@@ -3,12 +3,12 @@ Build the GF180MCU 3.3 V NFET database from an ngspice RAW sweep you
 already have -- one written by decks/gf180mcu_nfet_03v3.spice, or by
 the same test bench netlisted from a schematic.
 
-Thin wrapper over moslut.characterize; the shared logic lives there.
+Thin wrapper over moslut.characterise; the shared logic lives there.
 To simulate and convert in one step, use scripts/run_corners.sh.
 
-    python scripts/characterize_nfet.py --float32
-    python scripts/characterize_nfet.py --float32 --plot
-    python scripts/characterize_nfet.py --raw other.raw --out other.npz
+    python scripts/characterise_nfet.py --float32
+    python scripts/characterise_nfet.py --float32 --plot
+    python scripts/characterise_nfet.py --raw other.raw --out other.npz
 
 The defaults read raw/nfet_all.raw and write
 data/gf180_nfet_3v3_typical.npz. The builder holds the whole
@@ -18,7 +18,7 @@ that as float64 for the grid the decks sweep.
 
 from pathlib import Path
 
-from moslut.characterize import main
+from moslut.characterise import main
 
 
 ROOT = Path(__file__).resolve().parents[1]

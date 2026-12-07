@@ -1,5 +1,5 @@
 """
-Checks against the characterized GF180MCU databases.
+Checks against the characterised GF180MCU databases.
 
 These are skipped when data/*.npz is absent, which is the normal case:
 the files are about 550 MB each and are not tracked. Build them with
@@ -49,7 +49,7 @@ def test_stored_quantities_are_positive_magnitudes(device):
     """
     Both devices store magnitudes, which is what lets one API serve
     them. The PFET deck sweeps VSG/VSD/VBS with the source at the top
-    rail, so its axes are negated during characterization.
+    rail, so its axes are negated during characterisation.
     """
 
     lut = MOSLUT.load(REAL_LUTS[device])
@@ -82,7 +82,7 @@ def test_capacitance_rows_conserve_charge(device):
 
 
 @pytest.mark.parametrize("device", ["nfet", "pfet"])
-def test_axes_match_the_characterization_deck(device):
+def test_axes_match_the_characterisation_deck(device):
     lut = MOSLUT.load(REAL_LUTS[device])
 
     assert lut.L.shape == (74,)
@@ -159,7 +159,7 @@ def test_pmos_diode_drop(real_kit):
 
 def test_pmos_must_be_wider_for_the_same_current(real_kit):
     """
-    Normalized by EFFECTIVE width, which is not the drawn width and
+    Normalised by EFFECTIVE width, which is not the drawn width and
     not even the same offset for the two devices: the PDK gives the
     NFET wint = +10 nm and the PFET wint = -10 nm, so at a drawn
     2.8 um the NFET is 2.78 um wide and the PFET 2.82 um. Using drawn
@@ -231,7 +231,7 @@ def test_reference_ota_matches_its_measured_operating_point(real_kit):
     )
 
     # Measured against the extended database, with current density
-    # normalized by effective width and the input pair carrying its
+    # normalised by effective width and the input pair carrying its
     # real body bias of V_tail. That last one is why V_icm sits at
     # 1.14 V rather than 1.04 V: the pair's source is 0.3 V above a
     # grounded bulk, and the threshold shift is a tenth of a volt. C_out and therefore GBW, SR and PM_est all sit a

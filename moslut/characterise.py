@@ -1,8 +1,8 @@
 """
 Turn ngspice RAW sweeps into a canonical LUT .npz.
 
-One parameterized builder serves both device types. The NFET and PFET
-characterization decks are mirror images of each other -- the PFET
+One parameterised builder serves both device types. The NFET and PFET
+characterisation decks are mirror images of each other -- the PFET
 sweeps VSG/VSD/VBS with the source at the top rail -- so the only
 difference in processing is the sign applied to the gate and drain node
 voltages when recovering the sweep axes, and the sign expected on the
@@ -61,7 +61,7 @@ OPTIONAL_DEVICE_VECTORS = {
 #   leff, cgbo vary with the length only      -> 1-D along the L axis
 #
 # weff matters: it is the width the device physics actually uses, and
-# it differs from the drawn width by 2*WINT (20 nm here). Normalizing
+# it differs from the drawn width by 2*WINT (20 nm here). Normalising
 # current density by the drawn width instead is a systematic error of
 # about 0.7%.
 GEOMETRY_VECTORS = {
@@ -360,7 +360,7 @@ def build_lut(
         PDK model name, stored as metadata.
 
     W_char : float
-        Device width used in the characterization deck, in m.
+        Device width used in the characterisation deck, in m.
 
     L_min, L_max, L_multiplier : float
         The geometric length ladder the deck swept.
@@ -439,7 +439,7 @@ def build_lut(
     n_vgs = len(VGS)
 
     log()
-    log("Characterization grid")
+    log("Characterisation grid")
     log("---------------------")
     log(f"L   : {n_l:4d}   {L[0] * 1e6:.4f} -> {L[-1] * 1e6:.4f} um")
     log(f"VSB : {n_vsb:4d}   {VSB[0]:.3f} -> {VSB[-1]:.3f} V")
@@ -788,7 +788,7 @@ def main(argv=None):
         "--width",
         type=float,
         default=2.8e-6,
-        help="characterization width in m (default: 2.8e-6)",
+        help="characterisation width in m (default: 2.8e-6)",
     )
 
     parser.add_argument(

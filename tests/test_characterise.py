@@ -15,7 +15,7 @@ import numpy as np
 import pytest
 
 from moslut import MOSLUT
-from moslut.characterize import (
+from moslut.characterise import (
     DEFAULT_VSB_VALUES,
     DEVICE_VECTORS,
     GEOMETRY_VECTORS,
@@ -90,7 +90,7 @@ def write_sweep(
     body_offset=0.0,
 ):
     """
-    Write a binary RAW file shaped like a characterization sweep: body
+    Write a binary RAW file shaped like a characterisation sweep: body
     bias in the outer loop, length in the inner, one plot for each
     pair, the gate swept inside the drain.
     """

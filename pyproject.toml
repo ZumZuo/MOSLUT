@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "moslut"
 dynamic = ["version"]
-description = "gm/ID lookup-table design for analog CMOS circuits: ngspice characterization, device queries, circuit blocks and a browser interface"
+description = "gm/ID lookup-table design for analog CMOS circuits: ngspice characterisation, device queries, circuit blocks and a browser interface"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
@@ -50,7 +50,7 @@ Documentation = "https://github.com/ZumZuo/moslut/blob/main/DESIGN.md"
 Issues = "https://github.com/ZumZuo/moslut/issues"
 
 [project.scripts]
-moslut-characterize = "moslut.characterize:main"
+moslut-characterise = "moslut.characterise:main"
 moslut-ui = "moslut.ui:main"
 
 [tool.hatch.version]

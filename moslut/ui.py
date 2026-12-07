@@ -269,7 +269,7 @@ class Session:
                         f"Expected files named "
                         f"gf180_nfet_3v3_<corner>.npz and the matching "
                         f"pfet. Build them with scripts/run_corners.sh "
-                        f"(see Characterization in the README), or "
+                        f"(see Characterisation in the README), or "
                         f"start moslut-ui with --data pointing at the "
                         f"directory that holds them."
                     )
@@ -324,7 +324,7 @@ class Session:
                         ("VGS", lut.VGS),
                     )
                 },
-                # "id" is the characterized device's current, which
+                # "id" is the characterised device's current, which
                 # "ID" now reports whenever nothing else is sized, so
                 # offering both would be the same number twice.
                 "quantities": (
@@ -683,11 +683,11 @@ _RATIO_KEYS = {
     "mirror_error", "sigma_id_rel", "spread_rel", "body_effect_loss",
 }
 
-# Normalized quantities. These are stored per metre, which is never how
+# Normalised quantities. These are stored per metre, which is never how
 # a designer reads them, so each carries its own scale and label.
 #
 # 1 A/m is exactly 1 uA/um, which is why id_w scales by one.
-_NORMALIZED = {
+_NORMALISED = {
     "id_w": (1.0, "\u00b5A/\u00b5m"),
     # 1 S/m is exactly 1 uS/um, the same identity as A/m == uA/um.
     "gm_w": (1.0, "\u00b5S/\u00b5m"),
@@ -767,8 +767,8 @@ def format_value(key, value):
     if base in _SMALL_VOLT_KEYS:
         return _engineering(value, "V")
 
-    if base in _NORMALIZED:
-        scale, label = _NORMALIZED[base]
+    if base in _NORMALISED:
+        scale, label = _NORMALISED[base]
 
         return f"{value * scale:.5g} {label}".strip()
 
@@ -811,7 +811,7 @@ def tabulate(mapping, skip=(), annotate=None):
     `annotate` maps a key to a short qualifier shown after the symbol.
     It carries the width distinction: a size() result mixes two, with
     ID, gm, gds and ro scaled to the sized device while the lower-case
-    id, gmb and every capacitance are still at the characterization
+    id, gmb and every capacitance are still at the characterisation
     width. Reading one for the other is a real mistake, so the page
     says which is which.
     """
@@ -1244,7 +1244,7 @@ def _figure_to_chart(fig):
 # Plot sizing
 #
 # A lookup_by_gmid() result describes the device that was
-# characterized -- one fixed width -- so ro, gm and the capacitances it
+# characterised -- one fixed width -- so ro, gm and the capacitances it
 # reports belong to that device. A plot drawn straight from it is
 # therefore pinned to the simulation geometry, which is not usually the
 # device anyone is designing.
@@ -1267,7 +1267,7 @@ def _depends_on_width(quantity):
 
 def _width_note(devices, names):
     """
-    Say which traces are at the characterized width, and how they scale.
+    Say which traces are at the characterised width, and how they scale.
 
     Only for a chart whose device had no width given: the intensive
     quantities are then left alone and the extensive ones are named,
@@ -1315,7 +1315,7 @@ def _width_note(devices, names):
 
     note = (
         f"W was not given, so {', '.join(shown(n) for n in affected)} "
-        f"{'is' if len(affected) == 1 else 'are'} for the characterized "
+        f"{'is' if len(affected) == 1 else 'are'} for the characterised "
         f"{at}"
     )
 
@@ -1503,7 +1503,7 @@ class SizedKit:
 SWEEP_ON_X = "the swept variable"
 
 # Quantities that describe a sized device rather than the
-# characterized one, so they exist only once a sizing mode is chosen.
+# characterised one, so they exist only once a sizing mode is chosen.
 SIZING_QUANTITIES = ("W", "W_eff", "ID")
 
 # The device choice that lays both over each other on one axis.
@@ -1545,7 +1545,7 @@ def _quantity_ranges(lut):
         cached = name in lut._derived_cache
         values = np.asarray(lut.get(name), dtype=float)[valid]
 
-        # get() memoizes every derived array; the full set is hundreds
+        # get() memoises every derived array; the full set is hundreds
         # of megabytes, and a one-off range does not justify keeping it.
         if not cached:
             lut._derived_cache.pop(name, None)
@@ -1870,7 +1870,7 @@ def _plan_chart(kit, slots, device):
     if swept_size == ["W"] and ID_held is None:
         # A width alone says nothing about the gate; only with a
         # current does it become a density. A swept current, on the
-        # other hand, has a width by default: the characterized one.
+        # other hand, has a width by default: the characterised one.
         raise ValueError(
             "Sweeping W needs ID held, so that each point is a current "
             "density and the gate follows it. Give ID a value."
@@ -1879,7 +1879,7 @@ def _plan_chart(kit, slots, device):
     gate_present = slots["gate"] is not None
 
     # ID and W together are a current density, which pins the gate.
-    # ID alone is a density too -- at the characterized width -- but
+    # ID alone is a density too -- at the characterised width -- but
     # only when nothing else pins the gate; beside a gm/ID, V* or VGS
     # row it is the current to size for, and W is the result.
     if ID_held is not None and W_held is not None:
@@ -1898,8 +1898,8 @@ def _plan_chart(kit, slots, device):
 
     # The width is what the table is rescaled to. A device at a held W
     # reports at that W; one sized for a current reports at the width
-    # that current implies; a density at the characterized width is
-    # the characterized device itself.
+    # that current implies; a density at the characterised width is
+    # the characterised device itself.
     sized = kit
 
     if W_held is not None:
@@ -1910,7 +1910,7 @@ def _plan_chart(kit, slots, device):
     devices = _devices_for(sized, device or "nfet")
 
     # Nothing sized and no width swept: the extensive quantities are
-    # the characterized device's, and the chart has to say so.
+    # the characterised device's, and the chart has to say so.
     width_defaulted = sized is kit and swept_size != ["W"]
 
     gate_by = slots["gate_by"]
@@ -2439,7 +2439,7 @@ def _calculation_report(cases, expressions=()):
         return entry
 
     width = f"{cases[0]['lut'].W * 1e6:.3g} \u00b5m"
-    at_char = f"at the characterized W = {width}"
+    at_char = f"at the characterised W = {width}"
 
     sections = []
     shown = set(_CALC_HIDDEN)
@@ -2519,7 +2519,7 @@ def _calculation_report(cases, expressions=()):
         notes.append(
             f"No size was given (ID, W, gm, Cgg, ...), so currents, "
             f"conductances, capacitances and charges are for the "
-            f"characterized W = {width}; each scales with W, and "
+            f"characterised W = {width}; each scales with W, and "
             f"r<sub>o</sub> with 1/W. Ratios, densities, voltages and "
             f"f<sub>T</sub> do not depend on it."
         )
@@ -2746,7 +2746,7 @@ class Api:
 
         if not table:
             raise ValueError(
-                "These rows could not be solved at any characterized "
+                "These rows could not be solved at any characterised "
                 "length."
             )
 
@@ -2810,7 +2810,7 @@ class Api:
             "W and the gate follow from the rows at each length. "
             if width_given
             else
-            f"No size was given, so W is the characterized "
+            f"No size was given, so W is the characterised "
             f"{lut.W * 1e6:.3g} \u00b5m at every length. "
         )
 
@@ -3003,7 +3003,7 @@ class Api:
             )
 
         else:
-            # No markers at the characterized lengths: with 74 of them
+            # No markers at the characterised lengths: with 74 of them
             # the dots bury the curve they were meant to annotate.
             fig, _ = plotting.plot_panels(
                 specs[0]["devices"],
@@ -3185,7 +3185,7 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as error:
             # The library raises ValueError for anything a designer can
             # actually fix -- an unreachable gm/ID, a bias outside the
-            # characterized range -- so surface the message verbatim.
+            # characterised range -- so surface the message verbatim.
             self._send_error(400, str(error))
 
         except Exception as error:  # noqa: BLE001

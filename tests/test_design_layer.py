@@ -680,8 +680,8 @@ def test_grid_needs_exactly_two_variables():
         table.grid("cost", x="x", y="nope")
 
 
-def test_optimize_finds_the_constrained_minimum():
-    outcome = search.optimize(
+def test_optimise_finds_the_constrained_minimum():
+    outcome = search.optimise(
         _square,
         variables={
             "x": np.arange(0.0, 6.0),
@@ -697,9 +697,9 @@ def test_optimize_finds_the_constrained_minimum():
     assert outcome["n_feasible"] == 10
 
 
-def test_optimize_reports_which_constraint_binds():
+def test_optimise_reports_which_constraint_binds():
     with pytest.raises(ValueError) as excinfo:
-        search.optimize(
+        search.optimise(
             _square,
             variables={
                 "x": np.arange(0.0, 6.0),
@@ -742,7 +742,7 @@ def test_solve_for_reports_a_missing_bracket():
 
 
 def test_pareto_indices_on_a_known_set():
-    # Minimize both columns.
+    # Minimise both columns.
     values = np.array(
         [
             [1.0, 5.0],   # non-dominated

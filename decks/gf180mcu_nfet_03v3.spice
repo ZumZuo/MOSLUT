@@ -1,4 +1,4 @@
-** moslut characterization deck: GF180MCU nfet_03v3
+** moslut characterisation deck: GF180MCU nfet_03v3
 *
 * A template. scripts/run_corners.sh fills in the three placeholders
 * and runs the result:
@@ -11,12 +11,12 @@
 * must stay a comment.
 *
 * One device, three independent sources. The body has its own supply so
-* that body effect is a characterized dimension: the source is at
+* that body effect is a characterised dimension: the source is at
 * ground and VSB drives the body below it.
 *
 * The grid here -- lengths from 280n in steps of x1.05 up to 10u, body
 * bias 0 to 1.2 V in steps of 0.2 V, width 2.8u -- is what the defaults
-* of moslut.characterize expect. Change one and pass the matching
+* of moslut.characterise expect. Change one and pass the matching
 * --l-min, --l-max, --l-multiplier, --vsb or --width to the other.
 
 XM1 D G 0 B nfet_03v3 L=L_val W=W_val nf=1

@@ -64,8 +64,8 @@ Built and verified on **Ubuntu 26.04** with:
 | Python | 3.14 | tooling (3.11 or later is sufficient) |
 
 **ngspice 42 or later is required.** Earlier versions do not report the
-BSIM4 instance parameters that the characterization flow saves, and the
-`moslut` characterization deck will fail on them.
+BSIM4 instance parameters that the characterisation flow saves, and the
+`moslut` characterisation deck will fail on them.
 
 Build dependencies:
 
@@ -186,7 +186,7 @@ make -j"$(nproc)" 2>&1 | tee "$EDA_HOME/logs/<tool>-build.log"
 
 Both PDKs are installed through
 [Open_PDKs](https://github.com/RTimothyEdwards/open_pdks), which
-normalizes each foundry's data into a common layout:
+normalises each foundry's data into a common layout:
 
 ```
 $PDK_ROOT/<pdk>/libs.tech/<tool>/     tool configuration
@@ -460,7 +460,7 @@ The test suite constructs an analytic device model of its own, so it
 passes with no simulation data present; the tests that need the real
 databases are skipped until those exist.
 
-The characterization databases are not in the repository — they are
+The characterisation databases are not in the repository — they are
 about 550 MB each. With the environment sourced, `PDK_ROOT` and
 `ngspice` are already set, and each database is one command and about
 four minutes:
@@ -470,7 +470,7 @@ scripts/run_corners.sh nfet typical
 scripts/run_corners.sh pfet typical
 ```
 
-[Characterization](../README.md#characterization) in the top-level
+[Characterisation](../README.md#characterisation) in the top-level
 README has the details. Then:
 
 ```bash

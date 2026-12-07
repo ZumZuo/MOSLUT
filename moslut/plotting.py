@@ -600,7 +600,7 @@ def _solve_gate(lut, target, *, L, VDS, VSB):
     The VGS at which the current density equals the target.
 
     id_w rises monotonically with the gate, so the crossing is
-    bracketed by the ends of the characterized gate range.
+    bracketed by the ends of the characterised gate range.
     """
 
     from scipy.optimize import brentq
@@ -614,7 +614,7 @@ def _solve_gate(lut, target, *, L, VDS, VSB):
     if at_low * at_high > 0:
         raise ValueError(
             f"a current density of {target:.4g} A/m is not reached at "
-            f"L = {L * 1e6:.3f} um over the characterized gate range"
+            f"L = {L * 1e6:.3f} um over the characterised gate range"
         )
 
     return float(brentq(residual, low, high, xtol=1e-6))
@@ -625,7 +625,7 @@ def _solve_length(lut, target, *, VGS, VDS, VSB):
     The length at which the current density equals the target.
 
     id_w falls as the channel lengthens, so the crossing is bracketed
-    by the shortest and longest characterized lengths.
+    by the shortest and longest characterised lengths.
     """
 
     from scipy.optimize import brentq
@@ -639,7 +639,7 @@ def _solve_length(lut, target, *, VGS, VDS, VSB):
     if at_low * at_high > 0:
         raise ValueError(
             f"a current density of {target:.4g} A/m is not reached at "
-            f"VGS = {VGS:.3f} V over the characterized length range"
+            f"VGS = {VGS:.3f} V over the characterised length range"
         )
 
     return float(brentq(residual, low, high, xtol=1e-12))
@@ -778,7 +778,7 @@ def _sweep_curves(
         """
         The current and width of the device this point describes.
 
-        A sized table reports them itself. The characterized table is a
+        A sized table reports them itself. The characterised table is a
         device too -- the one the deck simulated -- so its current and
         width are the answer when nothing else has been asked for.
         """
@@ -835,7 +835,7 @@ def _sweep_curves(
             if name in point:
                 continue
 
-            # The characterized table has no sized quantities to look
+            # The characterised table has no sized quantities to look
             # up; they are filled in below from the device it is.
             if name in ("ID", "W", "W_eff") and not hasattr(lut, "_ratio_at"):
                 continue
@@ -1332,7 +1332,7 @@ def plot_panels(
 
     L_sweep : iterable, optional
         Only for kind="vs_length", where length is the x axis rather
-        than a curve family. Defaults to the characterized range.
+        than a curve family. Defaults to the characterised range.
 
     VGS : float, optional
         Hold the gate here instead of holding gm/ID, so the table is
@@ -1641,7 +1641,7 @@ def plot_vs_gmid(
         "gm_gds", "id_w", "VGS", "gds_id", "vstar".
 
     L_values : iterable
-        Channel lengths in meters.
+        Channel lengths in metres.
 
     VDS : float
         Drain-source voltage.
@@ -1790,15 +1790,15 @@ def plot_vs_length(
         Bias held constant across the sweep.
 
     L_values : iterable, optional
-        Channel lengths in meters. Defaults to a geometric sweep
+        Channel lengths in metres. Defaults to a geometric sweep
         across the LUT range, matching how the L axis was
-        characterized.
+        characterised.
 
     points : int
         Number of length samples when L_values is not given.
 
     show_grid_points : bool
-        Overlay markers at the characterized lengths.
+        Overlay markers at the characterised lengths.
 
     use_valid : bool
         Restrict the gm/ID solve to points passing lut.valid.
@@ -1845,7 +1845,7 @@ def plot_gmid_length_map(
     in the (inversion level, length) plane a target gain, current
     density or speed actually lives.
 
-    L_values defaults to the characterized lengths themselves, so the
+    L_values defaults to the characterised lengths themselves, so the
     map shows measured points rather than interpolation artefacts. The
     length axis is drawn logarithmically because the L grid is
     geometric.
@@ -2023,7 +2023,7 @@ def plot_pareto(
     Parameters
     ----------
     table : DesignTable
-        Result of sweep_design() or optimize()["table"].
+        Result of sweep_design() or optimise()["table"].
 
     x, y : str
         Result keys to plot against each other.

@@ -175,7 +175,7 @@ def test_corner_solve_hits_the_requested_gmid(lut):
 
 def test_corner_solve_converges_as_the_vgs_grid_refines(tmp_path):
     """
-    The residual against the analytic law is discretization error, so
+    The residual against the analytic law is discretisation error, so
     refining VGS must shrink it roughly quadratically.
     """
 
@@ -361,7 +361,7 @@ def test_size_rejects_zero_current(lut):
         lut.size(ID=0.0, gm_id=10.0, L=lut.L[0], VDS=1.0)
 
 
-def test_size_reports_the_characterization_width(lut):
+def test_size_reports_the_characterisation_width(lut):
     sized = lut.size(
         ID=50e-6,
         gm_id=14.0,
@@ -397,7 +397,7 @@ def test_scale_to_width_fixes_the_mixed_width_dict(lut):
         rel=1e-12,
     )
 
-    # The unscaled entry really is at the characterization width.
+    # The unscaled entry really is at the characterisation width.
     assert sized["cgg"] == pytest.approx(
         sized["cgg_w"] * sized["W_char"],
         rel=1e-12,

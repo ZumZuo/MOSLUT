@@ -119,7 +119,7 @@ def test_format_value_uses_engineering_units():
     assert format_value("mirror_error", 0.0612) == "6.120 %"
 
 
-def test_normalized_quantities_get_readable_units():
+def test_normalised_quantities_get_readable_units():
     """
     Per-metre quantities are never read that way. 1 A/m is exactly
     1 uA/um and 1 S/m is exactly 1 uS/um, so those two scale by one.
@@ -455,7 +455,7 @@ def test_plot_sweeps_a_current_at_a_held_width(api):
     assert len(gates) > 10
     assert gates[-1] > gates[0]
 
-    # A current alone is a density at the characterized width, so the
+    # A current alone is a density at the characterised width, so the
     # same sweep works with no W row at all.
     alone = api.plot({"charts": [_chart(lut, {**rows, "W": ""}, quantities=["VGS"])]})
 
@@ -466,9 +466,9 @@ def test_plot_sweeps_a_current_at_a_held_width(api):
         api.plot({"charts": [_chart(lut, {**rows, "ID": "", "W": "1u:10u"})]})
 
 
-def test_plot_reports_the_characterized_device_as_ID(api):
+def test_plot_reports_the_characterised_device_as_ID(api):
     """
-    "As characterized" is a device -- the one the deck simulated -- so
+    "As characterised" is a device -- the one the deck simulated -- so
     ID and W are its current and width whenever nothing else is sized,
     and "id" is not offered a second time beside them.
     """
@@ -484,7 +484,7 @@ def test_plot_reports_the_characterized_device_as_ID(api):
 
     assert any("I<sub>D</sub>" in label for label in labels)
 
-    # Not just labelled: the characterized device's current and width
+    # Not just labelled: the characterised device's current and width
     # are real numbers on every point, and the width is the deck's.
     for series in panel["series"]:
         values = [v for v in series["y"] if v is not None]
@@ -1075,7 +1075,7 @@ def test_classify_orders_groups_and_keeps_everything():
     assert titles.index("Gain") < titles.index("Frequency")
     assert titles.index("Frequency") < titles.index("Bias")
 
-    # Nothing is lost: the unrecognized key lands in a folded catch-all.
+    # Nothing is lost: the unrecognised key lands in a folded catch-all.
     assert ("Other", ["not_a_real_key"], True) in groups
 
     placed = [key for _, members, _ in groups for key in members]
@@ -1234,7 +1234,7 @@ def test_block_prose_reaches_the_page_typeset(api):
 
 
 # ----------------------------------------------------------------------
-# The characterized-width note
+# The characterised-width note
 # ----------------------------------------------------------------------
 
 
@@ -1276,7 +1276,7 @@ def test_unsized_chart_names_the_width_dependent_traces(api):
 
     (panel,) = result["chart"]["panels"]
 
-    # gm is at the characterized width and scales with it; V* has no
+    # gm is at the characterised width and scales with it; V* has no
     # width in it and is not mentioned.
     assert "g<sub>m</sub>" in panel["note"]
     assert "∝ W" in panel["note"]
@@ -1456,11 +1456,11 @@ def test_calculator_without_a_size_says_so(api):
 
     result = api.calculate({"rows": _known(lut)})
 
-    assert any("characterized W" in note for note in result["notes"])
+    assert any("characterised W" in note for note in result["notes"])
 
     by_section = {sec["title"]: sec for sec in result["sections"]}
 
-    assert "characterized W" in by_section["Operating point"]["note"]
+    assert "characterised W" in by_section["Operating point"]["note"]
     assert by_section["Design ratios"]["note"] == "independent of width"
     assert by_section["Geometry"]["note"] is None
 
