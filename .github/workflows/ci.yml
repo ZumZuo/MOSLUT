@@ -29,10 +29,14 @@ jobs:
       # as it is built, and a module left out of the wheel fails here.
       - name: Install moslut
         run: python -m pip install ".[dev]"
+      # The runner has sh (dash) and bash, and with busybox the Spectre
+      # run script is also checked in the shell that small servers have.
+      - name: Install busybox
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends busybox
       - name: Show what was installed
         run: python -m pip list
-      # The lookup tables are not in the repository; the tests that need
-      # them are skipped.
+      # The lookup tables are not in the repository and the runner has
+      # no ngspice or PDK, so the tests that need them are skipped.
       - name: Run the tests
         run: pytest
 
