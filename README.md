@@ -8,10 +8,11 @@ package and the command that it provides, which is the name we use for
 it in the rest of this page and in the code.
 
 We characterise a transistor once, with ngspice or with Spectre, and
-store the result as a dense multidimensional table. Design then proceeds
-in the g<sub>m</sub>/I<sub>D</sub> coordinate system, by inversion level
-and channel length rather than by gate voltage, with the table supplying
-every small-signal quantity the compact model gives. The Python library
+store the result as a dense multidimensional table, so that the design
+can then be done in the g<sub>m</sub>/I<sub>D</sub> coordinate system,
+by inversion level and channel length rather than by gate voltage, with
+the table supplying every small-signal quantity the compact model gives.
+The Python library
 gives us device queries, an operating-point calculator, circuit-block
 analysis, design-space search and process-corner envelopes, and a
 browser interface gives the same functionality without code.
@@ -225,15 +226,16 @@ and [Library](#library) goes through the rest.
 
 ## Overview
 
-A transistor chosen by V<sub>GS</sub> is chosen before its trade-offs
-are visible. Choosing by g<sub>m</sub>/I<sub>D</sub> makes the
-trade-offs the input: transconductance efficiency against bandwidth,
-intrinsic gain against headroom, area against matching. The sizing
-procedure becomes
+When a transistor is chosen by V<sub>GS</sub>, it is chosen before its
+trade-offs are visible, whereas choosing it by
+g<sub>m</sub>/I<sub>D</sub> makes the trade-offs the input, which are
+transconductance efficiency against bandwidth, intrinsic gain against
+headroom, and area against matching. The sizing procedure then becomes
 
 > select g<sub>m</sub>/I<sub>D</sub> → select L → read I<sub>D</sub>/W from the table → compute W
 
-and a design question can be asked as it is naturally posed:
+and we can ask a design question in the way it is naturally posed, for
+example
 
 > Which operating point gives g<sub>m</sub>/I<sub>D</sub> = 15 V⁻¹ at
 > L = 0.7 µm and V<sub>DS</sub> = 1.2 V, and how wide must the device
@@ -245,16 +247,16 @@ quantities on a (74, 7, 33, 331) grid, which is 74 lengths from 0.28 µm
 to 9.86 µm, seven body biases up to 1.2 V, and V<sub>DS</sub> and
 V<sub>GS</sub> up to 3.3 V in steps of 0.1 V and 10 mV. They include
 the intrinsic charge-based capacitance matrix, the overlap and junction
-capacitances, the model's own
-saturation voltage, and the effective device geometry. Circuit blocks
-built on the tables report their assumptions alongside their results.
+capacitances, the model's own saturation voltage and the effective
+device geometry, and the circuit blocks built on the tables report
+their assumptions alongside their results.
 
 ---
 
 ## Characterisation
 
 The databases are not in the repository, as one is about 550 MB, and
-are built on your own machine from the PDK. That needs ngspice 42 or
+we build them on our own machine from the PDK. That needs ngspice 42 or
 later and an installed GF180MCU, which is the `gf180mcuD` tree that
 Open_PDKs or ciel installs, and [environment/](environment/README.md)
 describes both installations. Then one command builds the tables:
@@ -296,7 +298,7 @@ moslut characterise --from-raw data/gf180mcu_nfet_03v3_typical.raw \
 Without `--corner` the command builds all five corners (`typical`,
 `ff`, `ss`, `fs` and `sf`), and `--corner` can be given more than once.
 Each corner of both devices occupies about 1.5 GB of memory once
-loaded, so it is best to build only the ones you will use. The
+loaded, so it is best to build only the ones we will use. The
 interface and `moslut.corners` find the tables in a folder by the
 technology, device and corner each one records, so a table keeps the
 name the command gives it, and the tables built before the profiles,
@@ -315,7 +317,7 @@ an error naming the problem when this or anything else went wrong. The
 reasoning behind each saved quantity is in
 [DESIGN.md §1](DESIGN.md#1-characterisation).
 
-A profile can also be any TOML file you write for another PDK, which is
+A profile can also be any TOML file we write for another PDK, which is
 passed by its path in place of `gf180mcu`, and the profiles that ship
 are examples of one. `moslut pdk template` prints a profile to start
 from, `moslut pdk probe` checks a profile against its PDK with a short
@@ -405,8 +407,8 @@ moslut ui
 | Matching | shortest channel length meeting a mismatch budget |
 | Corners | worst-case envelope across process corners |
 
-Each panel has its own instructions under "How to use this tab".
-Results are typeset as symbols with subscripts, and every quantity is
+Each panel has its own instructions under "How to use this tab", the
+results are typeset as symbols with subscripts, and every quantity is
 labelled with the width it refers to.
 
 `--data` names the directory holding the tables, which are found by
@@ -414,11 +416,10 @@ the technology, device and corner they record (`--technology` picks one
 when the folder holds tables of several), `--vdd` overrides the supply
 the tables record, `--demo` serves a synthetic pair of devices instead,
 `--port` sets the port and `--no-browser` keeps it from opening a
-window.
-The first request loads the databases, which takes about ten seconds
-and 1.5 GB of memory for one corner.
+window. The first request loads the databases, which takes about ten
+seconds and 1.5 GB of memory for one corner.
 
-The server is built on the Python standard library. It binds to the
+The server is built on the Python standard library, and it binds to the
 loopback interface only and answers only requests addressed to
 `127.0.0.1` or `localhost`, so neither another machine nor a page on
 another site can use it.
@@ -460,10 +461,11 @@ dev["W"], dev["W_eff"], dev["gm"], dev["ro"]
 ```
 
 `lookup_by_gmid` solves for the gate voltage at each grid corner
-surrounding the request and interpolates the resulting operating points;
-it never interpolates the g<sub>m</sub>/I<sub>D</sub> ratio directly.
-Derived quantities are formed from interpolated primitives, so the
-returned operating point satisfies its own algebra.
+surrounding the request and interpolates the resulting operating points,
+and it never interpolates the g<sub>m</sub>/I<sub>D</sub> ratio
+directly. In addition, the derived quantities are formed from the
+interpolated primitives, so the returned operating point satisfies its
+own algebra.
 
 ### Operating point from what is known
 
@@ -479,11 +481,11 @@ point["solved"]                       # ['VGS', 'W']
 point["op"]["W"], point["op"]["ID"]   # 22.7e-6, 15.2e-6
 ```
 
-A device at a fixed drain and body bias has three unknowns — the gate,
-the length and the width — and `calculate` takes any facts that pin
-them: here an inversion level and a length fix the gate, and a gate
-capacitance of 50 fF fixes the width. Give a current and a width
-instead of a length and the length is solved.
+A device at a fixed drain and body bias has three unknowns (the gate,
+the length and the width), and `calculate` takes any facts that pin
+them, where in this example an inversion level and a length fix the
+gate and a gate capacitance of 50 fF fixes the width. If we give a
+current and a width instead of a length, the length is solved instead.
 
 ### Design-space search
 
@@ -498,8 +500,8 @@ study = optimise(
 )
 ```
 
-The search is exhaustive over the grid. When no design is feasible the
-error reports the pass count of each constraint individually.
+The search is exhaustive over the grid, and when no design is feasible
+the error reports the pass count of each constraint individually.
 
 ### Corners
 
@@ -531,36 +533,43 @@ under the names `moslut characterise gf180mcu --out data` gives them,
 ## Accuracy and scope
 
 Every block result carries a list of the approximations that applied to
-it. The principal ones:
+it, and the main ones are described below.
 
-**Capacitance.** BSIM separates each terminal capacitance into an
-intrinsic charge-model part and an overlap or junction part. The
-intrinsic gate–drain term falls to ~10⁻¹⁹ F in saturation, so a table
-holding only the intrinsic matrix cannot represent Miller
-multiplication at all. Both parts are stored and combined; an
-older database without the overlap terms still loads, and
-blocks built on it report their bandwidth figures as optimistic. A table
-may instead hold the total capacitances, which is how the Spectre path
-stores them, and on a table with no capacitance at all the blocks
-leave their bandwidth figures out and say so. The transit frequency of
-the blocks, `ft_in`, and the gate capacitance of `design.cap()` are
-taken from the total gate capacitance on every table that can give it.
+### Capacitance
 
-**Effective width.** Current density and every per-width quantity are
-normalised by the effective width, which in GF180MCU is 20 nm narrower
-than the drawn width for the NFET and 20 nm wider for the PFET. Sizing
-returns both widths.
+BSIM separates each terminal capacitance into an intrinsic charge-model
+part and an overlap or junction part, where the intrinsic gate–drain
+term falls to about 10⁻¹⁹ F in saturation, so a table holding only the
+intrinsic matrix cannot represent Miller multiplication at all. Both
+parts are stored and combined, and an older database without the
+overlap terms still loads, with the blocks built on it reporting their
+bandwidth figures as optimistic. A table may instead hold the total
+capacitances, which is how the Spectre path stores them, and on a table
+with no capacitance at all the blocks leave their bandwidth figures out
+and say so. The transit frequency of the blocks, `ft_in`, and the gate
+capacitance of `design.cap()` are taken from the total gate capacitance
+on every table that can give it.
 
-**Mismatch.** For GF180MCU, the threshold and current-factor
-coefficients are read from the PDK's statistical model rather than
-estimated, together with its effective mismatch area
-(L − 150 nm)(W + 100 nm), and these are the defaults of `DesignKit`,
-while the SKY130 profile gives none, so for SKY130 they have to be
-given to `DesignKit`. Mismatch describes
-random device-to-device variation only; systematic process variation is
-handled by corners.
+### Effective width
 
-**Body effect.** A differential pair's source sits at the tail voltage
+The current density and every per-width quantity are normalised by the
+effective width, which in GF180MCU is 20 nm narrower than the drawn
+width for the NFET and 20 nm wider for the PFET, and sizing returns
+both widths.
+
+### Mismatch
+
+For GF180MCU, the threshold and current-factor coefficients are read
+from the PDK's statistical model rather than estimated, together with
+its effective mismatch area (L − 150 nm)(W + 100 nm), and these are the
+defaults of `DesignKit`, while the SKY130 profile gives none, so for
+SKY130 they have to be given to `DesignKit`. The mismatch describes
+random device-to-device variation only, while systematic process
+variation is handled by the corners.
+
+### Body effect
+
+A differential pair's source sits at the tail voltage
 above a grounded bulk, and the blocks apply that body bias by default.
 On a table without g<sub>mb</sub> the pair still has its body bias,
 which comes from the V<sub>SB</sub> axis, while the source follower,
@@ -570,11 +579,13 @@ device whose source is on a rail, such as a diode load or the mirror
 device of the 5T OTA, has its source and bulk at the same AC ground,
 so g<sub>mb</sub> plays no part in it.
 
-**Not modelled.** Flicker noise, gate resistance, a bias-dependent noise
-factor, temperature, and an AC-derived f<sub>T</sub>. Interpolation
-error is not bounded. Junction capacitance follows the diffusion areas
-of the profile's instance line, which for `gf180mcu` describe a single
-finger with unshared diffusions.
+### Not modelled
+
+We do not model flicker noise, gate resistance, a bias-dependent noise
+factor, temperature or an AC-derived f<sub>T</sub>, and the
+interpolation error is not bounded. The junction capacitance follows
+the diffusion areas of the profile's instance line, which for
+`gf180mcu` describe a single finger with unshared diffusions.
 
 The complete list is in [DESIGN.md §16](DESIGN.md#16-assumptions-collected).
 
@@ -633,11 +644,12 @@ between PDKs.
 
 ## Licence
 
-Apache-2.0; see [LICENSE](LICENSE) and [NOTICE](NOTICE).
+moslut is licensed under Apache-2.0, as given in [LICENSE](LICENSE) and
+[NOTICE](NOTICE).
 
-moslut contains no PDK. The tables you build with it are derived from
-the PDK's device models and remain subject to the PDK's own licence,
-which is Apache-2.0 for GF180MCU.
+moslut contains no PDK, and the tables we build with it are derived
+from the PDK's device models, so they remain subject to the PDK's own
+licence, which is Apache-2.0 for GF180MCU.
 
 ---
 
