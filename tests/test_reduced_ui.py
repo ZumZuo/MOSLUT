@@ -1529,6 +1529,7 @@ def test_vdd_is_the_largest_vds_when_nothing_gives_it(tmp_path):
 
     # write_lut sweeps VDS to 3 V and records no supply.
     assert state["VDD"] == 3.0
+    assert session.kit().VDD == 3.0
     assert state["VDD_from"] == "VDS"
     assert any("largest VDS" in note for note in state["notes"])
 

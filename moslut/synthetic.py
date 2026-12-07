@@ -223,12 +223,12 @@ def build_arrays(*, L, VSB, VDS, VGS, W=W_CHAR, extended=False):
     dep = 1.0 - inv
 
     # In saturation the channel pinches off from the drain and the
-    # INTRINSIC gate-drain capacitance collapses towards zero -- BSIM
-    # reports about 1e-19 F for the real device. Reproducing that
-    # matters: it is exactly why the overlap term dominates Cgd in
-    # saturation, and why omitting the overlap kills the Miller
-    # effect. Without this factor the fixture would understate the
-    # error the real data shows.
+    # intrinsic gate-drain capacitance falls to almost zero (BSIM
+    # reports about 1e-19 F for the GF180MCU nfet_03v3 we measured). We
+    # reproduce this as it is why the overlap term dominates Cgd in
+    # saturation, and why leaving the overlap out removes the Miller
+    # effect, so without this factor the fixture would understate the
+    # error that the real data shows.
     triode = np.clip(
         1.0 - grid_vds / np.maximum(vov, 1e-9),
         0.0,
@@ -287,9 +287,9 @@ def build_arrays(*, L, VSB, VDS, VGS, W=W_CHAR, extended=False):
 
     if extended:
         # Overlap and junction capacitance, the terms BSIM reports
-        # separately from the intrinsic charge matrix. Overlap is
-        # width-proportional and weakly bias dependent; junction
-        # capacitance falls with reverse bias.
+        # separately from the intrinsic charge matrix. The overlap is
+        # proportional to the width and depends weakly on the bias,
+        # while the junction capacitance falls with reverse bias.
         arrays["CGDO"] = CGDO_PER_W * W * (0.7 + 0.3 * inv)
         arrays["CGSO"] = CGSO_PER_W * W * (0.7 + 0.3 * inv)
 

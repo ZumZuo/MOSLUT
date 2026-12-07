@@ -922,7 +922,7 @@ def test_address_is_printed_at_once_when_the_output_is_piped(tmp_path):
     assert f"http://127.0.0.1:{port}/" in printed
 
     # An empty directory: the terminal says so and what to do about it.
-    assert "none found" in printed
+    assert "No database pairs found" in printed
     assert "moslut characterise" in printed
     assert "docs/ngspice.md" in printed
     assert "run_corners" not in printed

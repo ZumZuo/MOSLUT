@@ -376,10 +376,15 @@ class Session:
 
         # Nothing records it, so we take the largest VDS both devices
         # were swept to, which is the supply the tables were built for.
-        VDD = min(
-            float(info["axes"]["VDS"][-1])
-            for devices in pairs.values()
-            for info in devices.values()
+        # A swept axis ends a rounding error away from its nominal
+        # value, so we round it to the millivolt.
+        VDD = round(
+            min(
+                float(info["axes"]["VDS"][-1])
+                for devices in pairs.values()
+                for info in devices.values()
+            ),
+            3,
         )
 
         self._vdd_from = "VDS"
@@ -3989,7 +3994,8 @@ def serve(
             print(f"  note:      {note}")
 
     except ValueError as error:
-        print(f"  corners:   none found. {error}")
+        # No tables, or several technologies and none chosen.
+        print(f"  corners:   {error}")
 
     # Flushed: output that is not going to a terminal is buffered, and
     # `moslut-ui > log &` would otherwise show no address until it stops.
