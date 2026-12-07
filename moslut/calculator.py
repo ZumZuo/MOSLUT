@@ -3,21 +3,21 @@ Operating points from whatever is known.
 
 A device at a fixed drain and body bias has three unknowns: the gate
 voltage, the length and the width. Any three facts about it pin them
-down, and the facts need not be those three voltages and dimensions.
-gm/ID pins the gate as well as VGS does; an intrinsic gain pins the
-length once the gate is known; a capacitance, a transconductance or a
-current pins the width. This module takes whatever was given and works
-out the rest, the way a gm/ID calculator does.
+down, and the facts need not be those three voltages and dimensions,
+as gm/ID pins the gate as well as VGS does, an intrinsic gain pins the
+length once the gate is known, and a capacitance, a transconductance
+or a current pins the width. This module takes whatever was given and
+works out the rest, the way a gm/ID calculator does.
 
-The width separates out. Every quantity either does not depend on it
-(the ratios, the densities, the voltages, fT) or scales with a power of
-it (currents, conductances, capacitances, charges; r_o inversely). So
-the width-independent facts are solved for the gate and the length
-first, at the characterised width, and the first width-dependent fact
-then scales the device. A second width-dependent fact is not wasted: its
-ratio to the first has no width in it, so it pins the gate or the length
-like any other ratio -- ID and W together are a current density, gm and
-ID together are gm/ID.
+The width separates out, as every quantity either does not depend on
+it (the ratios, the densities, the voltages, fT) or scales with a power
+of it (currents, conductances, capacitances and charges, with r_o
+inversely). Therefore, the width-independent facts are solved for the
+gate and the length first, at the characterised width, and the first
+width-dependent fact then scales the device. A second width-dependent
+fact is not wasted, as its ratio to the first has no width in it, so
+it pins the gate or the length like any other ratio (ID and W together
+are a current density, and gm and ID together are gm/ID).
 """
 
 import numpy as np
@@ -43,8 +43,9 @@ _BIAS_NAMES = {"vgs": "VGS", "vds": "VDS", "vsb": "VSB", "l": "L"}
 class ConstraintError(ValueError):
     """
     The facts given cannot fix an operating point, whatever their
-    values: too few, too many, or one that is not a fact about the
-    device. Distinct from a value that merely cannot be reached.
+    values (too few, too many, or one that is not a fact about the
+    device), which is distinct from a value that merely cannot be
+    reached.
     """
 
 
@@ -87,8 +88,9 @@ def width_exponent(quantity):
     """
     The power of the device width a quantity scales with.
 
-    1 for the extensive quantities, -1 for r_o, 0 for everything that
-    does not move with width. Takes the table's lower-case names.
+    This is 1 for the extensive quantities, -1 for r_o and 0 for
+    everything that does not move with width, and it takes the table's
+    lower-case names.
     """
 
     if quantity == "ro":
@@ -119,11 +121,12 @@ def depends_on_width(quantity, sizing_names=("W", "W_eff", "ID")):
     """
     Whether a quantity, or an expression, moves when the device widens.
 
-    A table quantity answers by its exponent. An expression is a matter
-    of algebra -- gm/cgd has no width in it although both halves do --
-    so it is probed instead: every name that scales with width is
-    doubled, and the expression either moves or does not. Each name
-    gets its own constant, so differences do not cancel by accident.
+    A table quantity answers by its exponent, while an expression is a
+    matter of algebra (gm/cgd has no width in it although both halves
+    do), so it is probed instead, where every name that scales with
+    width is doubled and the expression either moves or does not. Each
+    name gets its own constant, so differences do not cancel by
+    accident.
     """
 
     if quantity in sizing_names:
@@ -238,7 +241,7 @@ def _ratio(name, power, anchor, anchor_power):
     Two width-dependent quantities as one that is not.
 
     Each is taken to the root of its own width power, which leaves both
-    proportional to W itself; their quotient then has no W in it.
+    proportional to W itself, so their quotient then has no W in it.
     """
 
     def evaluate(read):
@@ -342,9 +345,9 @@ def _classify(lut, given):
     Split the given facts into biases, width-independent facts and the
     width anchor.
 
-    Returns (bias, facts, anchor, labels): bias maps VDS, VSB, VGS and L
-    to values; facts are the _Fact list; anchor is (name, power,
-    target, label) or None.
+    Returns (bias, facts, anchor, labels), where bias maps VDS, VSB, VGS
+    and L to values, facts are the _Fact list and anchor is (name,
+    power, target, label) or None.
     """
 
     bias = {}
@@ -436,7 +439,8 @@ def _classify(lut, given):
                     target ** (1.0 / power)
                     / anchor_target ** (1.0 / anchor_power),
                     # ID and W together are a current density, gm and
-                    # ID together are gm/ID; the latter solves as one.
+                    # ID together are gm/ID, where the latter solves
+                    # as one.
                     gm_id=(
                         target / anchor_target
                         if (name, anchor_name) == ("gm", "id")
@@ -624,7 +628,7 @@ def calculate(lut, given, *, use_valid=False):
     given : list of (name, value)
         Names as the page offers them: VDS, VSB, VGS, L, gm/ID, V*, ID,
         W, any table quantity, or an expression written "=gm/cgd".
-        Values in SI units. VDS and VSB are required; the remaining
+        Values in SI units. VDS and VSB are required, and the remaining
         facts must fix the gate, the length and (optionally) the width.
 
     Returns
@@ -704,8 +708,8 @@ def _calculate(lut, given, *, use_valid):
 
     else:
         # The gate is solved at every length from the fact that pins it
-        # best -- gm/ID by the table's own solve -- and the length from
-        # the other one.
+        # best (gm/ID by the table's own solve), and the length from the
+        # other one.
         ordered = sorted(facts, key=lambda fact: fact.gm_id is None)
         inner, outer = ordered
 

@@ -1,15 +1,15 @@
 """
-Closed-form analysis of analog building blocks.
+Closed-form analysis of analogue building blocks.
 
 Every function here takes a DesignKit, sizes its devices through
 MOSLUT.size(), and returns the result dict described in
 moslut.design.new_result().
 
-Gain expressions are written in LUT-native ratio form -- gm_id,
-gds_id, gm_gds, gmb_gm, vstar -- rather than by multiplying and
-dividing absolute currents. That form is the gm/ID methodology itself
-and is better conditioned, since the current cancels analytically
-instead of numerically.
+Gain expressions are written in the LUT-native ratio form (gm_id,
+gds_id, gm_gds, gmb_gm, vstar) rather than by multiplying and dividing
+absolute currents, as that form is the gm/ID methodology itself and is
+better conditioned, since the current cancels analytically instead of
+numerically.
 
 Polarity is handled entirely by DesignKit.rail(): both LUTs store
 positive magnitudes, so every block supports device="p" without a
@@ -201,7 +201,7 @@ def _given(groups, name):
 
 def _overlap(kit, which, W):
     """
-    Gate-drain overlap capacitance NOT already supplied by the LUT.
+    Gate-drain overlap capacitance that the LUT does not already supply.
 
     cap() includes the table's own overlap when the table can give
     cgd_tot, either stored or assembled from cgd and cgdo. This stand-in
@@ -237,10 +237,10 @@ def _sorted_limits(first, second):
     """
     Order two output-node limits as (minimum, maximum).
 
-    Which of the two is the lower one depends on polarity: an n-type
+    Which of the two is the lower one depends on polarity, as an n-type
     stack is limited from below by its own headroom and from above by
-    its load, and a p-type stack the other way round. Sorting by value
-    keeps V_out_min genuinely the minimum for both.
+    its load, and a p-type stack the other way round, so sorting by
+    value keeps V_out_min genuinely the minimum for both.
     """
 
     return min(first, second), max(first, second)
@@ -265,9 +265,9 @@ def _roles(result, mapping):
     Say what each sized device is, and how many of it there are.
 
     A result that lists M1, M3 and M5 for a five-transistor OTA leaves
-    the reader to work out where M2 and M4 went. They are the matched
-    partners of M1 and M3: identical by construction, so only one of
-    each is sized, and the reported area already counts both.
+    the reader to work out where M2 and M4 went, which are the matched
+    partners of M1 and M3 and are identical by construction, so only
+    one of each is sized, and the reported area already counts both.
     """
 
     result["device_roles"] = {
@@ -287,8 +287,8 @@ def _pair_body_bias(result, lut, V_tail, VSB_in, name):
     Resolve a differential pair's body bias.
 
     None means "bulk at the rail", which is the common case and gives
-    VSB = V_tail. A value means the caller knows better -- typically 0
-    for a pair in its own well. Either way the result is clipped to
+    VSB = V_tail, while a value means the caller knows better (typically
+    0 for a pair in its own well). Either way the result is clipped to
     the characterised VSB range with a warning.
     """
 
@@ -732,11 +732,11 @@ def current_mirror(
     """
     Size a current mirror and report its systematic ratio error.
 
-    The input device is diode-connected, so its VDS is not free: it is
+    The input device is diode-connected, so its VDS is not free and is
     solved with design.diode_bias(). The output device is deliberately
-    NOT re-sized -- it shares the input's VGS by construction -- so its
-    current is read from the LUT at the actual output bias. That is the
-    point of this block: it exposes the systematic error caused by
+    not re-sized, as it shares the input's VGS by construction, so its
+    current is read from the LUT at the actual output bias. This is the
+    point of this block, as it shows the systematic error caused by
     VDS_out differing from the diode drop, which no single size() call
     can show.
 
@@ -793,11 +793,11 @@ def current_mirror(
             f"range [{lut.VDS[0]:g}, {lut.VDS[-1]:g}] V."
         )
 
-    # Current scales with EFFECTIVE width, so the ratio must be
-    # applied there. Scaling the drawn width instead misses the
-    # process offset and the copy is off by dW/W -- which is also
-    # exactly why real mirrors are built from identical unit devices
-    # in parallel rather than from one wider device.
+    # The current scales with the effective width, so the ratio must
+    # be applied there, as scaling the drawn width instead misses the
+    # process offset and the copy is off by dW/W (which is also why
+    # real mirrors are built from identical unit devices in parallel
+    # rather than from one wider device).
     W_out_eff = ratio * m_in["W_eff"]
     W_out = W_out_eff + lut.dW
 
@@ -813,7 +813,7 @@ def current_mirror(
     gds_out = lut.lookup("gds_w", **bias) * W_out_eff
 
     # Everything that depends on the bias must be re-derived at the
-    # output bias; inheriting the input device's ratios would report
+    # output bias, as inheriting the input device's ratios would report
     # its gm/gds for a device sitting at a quite different VDS.
     m_out = {
         **m_in,
@@ -1046,8 +1046,8 @@ def common_source(
     Parameters
     ----------
     load : {"resistive", "current_source", "diode"}
-        Load topology. "resistive" needs exactly one of R or V_out_dc;
-        the active loads need gm_id_load and L_load.
+        Load topology, where "resistive" needs exactly one of R or
+        V_out_dc and the active loads need gm_id_load and L_load.
 
     CL : float
         Load capacitance in F.
@@ -1301,11 +1301,11 @@ def common_source(
 
     # Whatever loads the output injects a noise current there, and a
     # current at the output is referred to the input by dividing by
-    # the DRIVER's gm squared. A resistor injects 4kT/R; an active load
-    # injects its own channel noise, 4kT*gamma*gm_load. Dividing the
-    # latter by the load's gm instead -- which is what
+    # the driver's gm squared. A resistor injects 4kT/R, and an active
+    # load injects its own channel noise, 4kT*gamma*gm_load. Dividing
+    # the latter by the load's gm instead (which is what
     # thermal_noise_density() does, since it refers a device to its
-    # own gate -- is wrong by (gm_load/gm1)^2.
+    # own gate) is wrong by (gm_load/gm1)^2.
     kT4 = 4.0 * BOLTZMANN * kit.T
 
     if load == "resistive":
@@ -1391,10 +1391,10 @@ def source_follower(
     """
     A source follower (common-drain buffer).
 
-    Body effect costs real gain here. Measured on the GF180 NFET at
-    VSB = 0 and gm/ID = 15, gmb/gm is 0.38, so a bulk tied to the rail
-    rather than to the source loses about 28 % of the ideal unity gain.
-    Set bulk_to_source=True for a device in its own well.
+    The body effect costs real gain here, as measured on the GF180 NFET
+    at VSB = 0 and gm/ID = 15, gmb/gm is 0.38, so a bulk tied to the
+    rail rather than to the source loses about 28 % of the ideal unity
+    gain. For a device in its own well we set bulk_to_source=True.
     """
 
     lut = kit.device(device)
@@ -1559,7 +1559,7 @@ def source_follower(
             **bandwidth,
             "V_shift": float(m1["VGS"]),
             # The source is the output node, and it sits VSB above the
-            # bulk rail. The input then sits one VGS higher.
+            # bulk rail, with the input one VGS higher.
             "V_out_dc": float(_node(kit, device, VSB)),
             "V_in_dc": float(_node(kit, device, VSB + m1["VGS"])),
             "V_drain": float(_node(kit, device, VSB + VDS)),
@@ -1612,7 +1612,8 @@ def differential_pair(
 
     Gm is the differential transconductance into a
     differential-to-single-ended load, which equals one device's gm.
-    The load is not included here; use ota_5t() for a complete stage.
+    The load is not included here, so ota_5t() should be used for a
+    complete stage.
     """
 
     lut = kit.device(device)
@@ -1633,7 +1634,7 @@ def differential_pair(
     result["devices"] = {"M1": m1}
 
     # Both halves are identical by construction, so one sizing covers
-    # the pair; the reported area counts both.
+    # the pair, and the reported area counts both.
     _roles(result, {"M1": ("M1, M2", "matched pair", 2)})
 
     mismatch = _mismatch(
@@ -1718,10 +1719,10 @@ def cascode_stage(
     """
     A cascoded transconductor.
 
-    The cascode device's source IS the input device's drain, so with
+    The cascode device's source is the input device's drain, so with
     the bulk tied to the rail the cascode is body-biased by exactly
-    VDS_in. That is computed automatically here, because it is the
-    detail hand calculations most often drop.
+    VDS_in, which is computed automatically here, as it is the detail
+    that hand calculations most often drop.
     """
 
     lut = kit.device(device)
@@ -1914,8 +1915,8 @@ def ota_5t(
       4. the input pair's VDS is V_out_dc - V_tail
       5. the load pair is sized at the diode drop
 
-    There is no circular dependency: V_tail is a free design choice and
-    the input common mode V_icm is reported, not required.
+    There is no circular dependency, as V_tail is a free design choice
+    and the input common mode V_icm is reported rather than required.
     """
 
     result = new_result("ota_5t")
@@ -1972,9 +1973,9 @@ def ota_5t(
         )
 
     # The pair's source is the tail node, V_tail above the rail, and
-    # its bulk is at the rail. That is a body bias of V_tail, and
+    # its bulk is at the rail, which is a body bias of V_tail, and
     # ignoring it moves VGS by over a tenth of a volt on this device.
-    # Pass VSB_in=0 explicitly for a pair in its own well.
+    # For a pair in its own well we pass VSB_in=0 explicitly.
     VSB_in = _pair_body_bias(result, in_lut, V_tail, VSB_in, "input pair")
 
     m1 = in_lut.size(
@@ -1997,9 +1998,9 @@ def ota_5t(
 
     result["devices"] = {"M1": m1, "M3": m3, "M5": m5}
 
-    # M2 and M4 are the matched partners of M1 and M3. Only one of
-    # each pair is sized because they are identical by construction;
-    # the reported area counts both.
+    # M2 and M4 are the matched partners of M1 and M3, and only one of
+    # each pair is sized as they are identical by construction, with
+    # the reported area counting both.
     _roles(
         result,
         {
@@ -2018,7 +2019,8 @@ def ota_5t(
     G_out = m1["gds"] + m3["gds"]
     Rout = 1.0 / G_out
 
-    # Ratio form; equals Gm*Rout because both devices carry ID_branch.
+    # The ratio form, which equals Gm*Rout as both devices carry
+    # ID_branch.
     Av = gm_id_in / (m1["gds_id"] + m3["gds_id"])
 
     # The output node reads the drains of the pair and the load, and
@@ -2287,8 +2289,8 @@ def telescopic_ota(
 
     Both the input branch and the load branch are cascoded, so the
     output resistance is the parallel combination of two boosted
-    stacks. That buys gain and costs output swing: five V* terms stack
-    between the rails.
+    stacks, which gives more gain at the cost of output swing, as five
+    V* terms stack between the rails.
 
     The DC bias here is laid out by allocating each device its own V*
     of headroom plus a small margin, rather than by solving a diode
@@ -2428,8 +2430,8 @@ def telescopic_ota(
         "M5": m_tail,
     }
 
-    # Every branch device is half of a matched pair; only the tail is
-    # single. The reported area counts both halves of each.
+    # Every branch device is half of a matched pair and only the tail
+    # is single, with the reported area counting both halves of each.
     _roles(
         result,
         {

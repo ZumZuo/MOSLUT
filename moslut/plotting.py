@@ -15,8 +15,8 @@ from .lut import MissingQuantity
 # Y-Expr box on the plot tab sends, and it names the things no single
 # quantity does: the feed-forward zero gm/Cgd, an overdrive VGS - vth.
 #
-# The grammar is deliberately small -- arithmetic, a few functions and
-# the quantity names -- and it is walked rather than eval()ed.
+# The grammar is deliberately small (arithmetic, a few functions and
+# the quantity names), and it is walked rather than eval()ed.
 # ----------------------------------------------------------------------
 
 _EXPR_FUNCTIONS = {
@@ -143,7 +143,7 @@ def evaluate_expression(quantity, values):
                 return left / right
             return left ** right
 
-        # A call; the parser has already limited what it may be.
+        # A call, where the parser has already limited what it may be.
         return _EXPR_FUNCTIONS[node.func.id](
             *(walk(argument) for argument in node.args)
         )
@@ -169,9 +169,9 @@ def evaluate_expression(quantity, values):
 # rather than as 31000 kOhm. The prefix is picked once per axis, from
 # the data that ended up on it, which keeps every tick in one unit.
 #
-# A few units are conventional rather than derived -- an analog
+# A few units are conventional rather than derived (an analogue
 # designer reads slew rate in V/us and area in um^2 whatever the
-# magnitude -- and those keep a fixed scale.
+# magnitude), and those keep a fixed scale.
 # ----------------------------------------------------------------------
 
 _SI_PREFIXES = (
@@ -452,7 +452,7 @@ _TERMINAL_SYMBOLS = {
 
 
 def _symbol(quantity):
-    """The symbol a quantity is drawn with; an expression is its text."""
+    """The symbol a quantity is drawn with, or the text of an expression."""
 
     if is_expression(quantity):
         return quantity[1:].strip()
@@ -495,7 +495,7 @@ def _display_value(quantity, value):
     """
     Value in the unit an axis is built from, before any SI prefix.
 
-    Prefixed quantities stay in SI here: the prefix cannot be chosen
+    Prefixed quantities stay in SI here, as the prefix cannot be chosen
     until the whole axis is known, so it is applied afterwards.
     """
 
@@ -523,9 +523,9 @@ def _rescale_axis(ax, quantity, lut=None, which="y"):
     Put a drawn axis into the prefix its data calls for, and label it.
 
     Rescaling after the fact keeps every plot function free of unit
-    handling: it draws in SI and this decides how to read it. Anything
-    positioned in data coordinates afterwards -- an annotation, say --
-    has to be placed once this has run.
+    handling, as it draws in SI and this decides how to read it.
+    Anything positioned in data coordinates afterwards (an annotation,
+    say) has to be placed once this has run.
     """
 
     index = 1 if which == "y" else 0
@@ -585,7 +585,8 @@ def _unit_group(quantity):
     The set of quantities a y axis can hold at once.
 
     Two quantities may share an axis when they are read in the same
-    unit: V* against Vth is the usual case, ro against Cgg is not.
+    unit, where V* against Vth is the usual case and ro against Cgg is
+    not.
     """
 
     if quantity in _UNITS:
@@ -604,8 +605,8 @@ def _reading(op, quantity):
     """One quantity off an operating point, NaN where it does not exist."""
 
     if is_expression(quantity):
-        # Expressions read SI throughout; the display scaling that the
-        # named quantities get would corrupt them.
+        # Expressions read SI throughout, as the display scaling that
+        # the named quantities get would corrupt them.
         return evaluate_expression(quantity, op)
 
     try:
@@ -677,7 +678,7 @@ def _device_list(devices):
     """
     One LUT, or several, as a list of (name, LUT).
 
-    A bare LUT carries no name: a figure showing a single device has
+    A bare LUT carries no name, as a figure showing a single device has
     nothing to tell apart in its legend.
     """
 
@@ -840,23 +841,23 @@ def _sweep_curves(
     curve family per device, which is how an NFET is laid over a PFET.
 
     What the sweep holds fixed decides what it means. By default it
-    holds gm/ID, and the gate is solved for at every step -- the
-    gm/ID-methodology reading. Give VGS instead and the table is read
-    at that gate directly. Give density=(ID, W) instead of either and
-    the current density ID/W_eff is what is held: the gate is then
-    solved from it at every length, or -- when the gate is the sweep
-    -- the length is solved from it at every gate, which is how a
-    known device's length is read off a VGS axis.
+    holds gm/ID, and the gate is solved for at every step, which is the
+    gm/ID-methodology reading. When VGS is given instead, the table is
+    read at that gate directly, and when density=(ID, W) is given
+    instead of either, the current density ID/W_eff is what is held, so
+    the gate is then solved from it at every length, or (when the gate
+    is the sweep) the length is solved from it at every gate, which is
+    how a known device's length is read off a VGS axis.
 
-    L_values is the curve family -- one curve per length -- except for
+    L_values is the curve family (one curve per length), except for
     kind="vs_length", where length is the x axis and L_sweep carries
     the samples instead.
 
     Returns the x-axis label and a list of curves, each carrying its
     own x values and one y list per quantity. A point the solver could
-    not reach is dropped; a quantity that does not exist at a point it
-    did reach becomes NaN, so one missing quantity never shifts the
-    others against the x axis.
+    not reach is dropped, while a quantity that does not exist at a
+    point it did reach becomes NaN, so one missing quantity never
+    shifts the others against the x axis.
     """
 
     listed = _device_list(devices)
@@ -895,7 +896,7 @@ def _sweep_curves(
         return ", ".join(parts)
 
     # "L" is read off the operating point like any bias, so a solved
-    # length is plottable; the raw-grid reader needs it named though.
+    # length is plottable, although the raw-grid reader needs it named.
     if density is not None:
         wanted_names.add("L")
 
@@ -915,8 +916,8 @@ def _sweep_curves(
         """
         The current and width of the device this point describes.
 
-        A sized table reports them itself. The characterised table is a
-        device too -- the one the deck simulated -- so its current and
+        A sized table reports them itself, and the characterised table is
+        a device too (the one the deck simulated), so its current and
         width are the answer when nothing else has been asked for.
         """
 
@@ -932,7 +933,7 @@ def _sweep_curves(
         """
         Every requested quantity at one bias.
 
-        VGS of None means the gate is whatever holds gm/ID here; a
+        VGS of None means the gate is whatever holds gm/ID here, while a
         value means the table is read at that gate instead. With a
         density to hold, whichever of the gate and the length is not
         given is solved from it first.
@@ -963,9 +964,9 @@ def _sweep_curves(
                 for quantity in quantities
             }
 
-        # The bias is known here without asking the table; everything
-        # else -- the quantities themselves and whatever the
-        # expressions read -- is looked up, in SI, into one point.
+        # The bias is known here without asking the table, and
+        # everything else (the quantities themselves and whatever the
+        # expressions read) is looked up, in SI, into one point.
         point = {"VGS": VGS, "VDS": VDS, "VSB": VSB, "L": L}
 
         for name in wanted_names:
@@ -973,7 +974,7 @@ def _sweep_curves(
                 continue
 
             # The characterised table has no sized quantities to look
-            # up; they are filled in below from the device it is.
+            # up, so they are filled in below from the device it is.
             if name in _SIZING_QUANTITIES and not hasattr(lut, "_ratio_at"):
                 continue
 
@@ -1007,7 +1008,7 @@ def _sweep_curves(
 
         for name, lut in listed:
             # With the length solved from a held density there is no
-            # family to draw; each device is one curve at L = None.
+            # family to draw, so each device is one curve at L = None.
             for L in (L_values or [None]):
                 yield family, name, lut, L
                 family += 1
@@ -1108,7 +1109,7 @@ def _sweep_curves(
     if kind == "vs_vgs":
         # The gate is the axis here, so it is what the table is read at
         # whatever the figure otherwise holds. The table's own grid is
-        # the default sweep; a window replaces it.
+        # the default sweep, which a window replaces.
         gates = (
             None if VGS_values is None
             else np.asarray(VGS_values, dtype=float)
@@ -1128,7 +1129,7 @@ def _sweep_curves(
 
     if kind == "vs_density":
         # ID or W is swept while the other is held, so each point is a
-        # different current density; the gate (or the length) is solved
+        # different current density, and the gate (or the length) is solved
         # from it as usual. What goes on the axis is read back off the
         # operating point, which is why the x values here are only
         # indices.
@@ -1172,7 +1173,7 @@ def _sweep_curves(
                 grid["kind"] = "points"
                 curves.append(grid)
 
-        # The axis is read in microns; the sweep is in metres.
+        # The axis is read in microns, while the sweep is in metres.
         for curve in curves:
             curve["x"] = [value * 1e6 for value in curve["x"]]
 
@@ -1242,7 +1243,7 @@ def _curves(
     Without x_quantity the x axis is the swept variable itself, which
     is the usual gm/ID, VGS, VSB or length plot. With it, the sweep
     still drives the operating point but both axes read quantities off
-    it -- ID against VGS, ro against ID -- which is a parametric curve
+    it (ID against VGS, ro against ID), which is a parametric curve
     and may double back on itself.
 
     Returns the x label, the x quantity (None when the sweep itself is
@@ -1316,9 +1317,9 @@ def _draw_panel(ax, lut, quantities, curves):
     """
     Draw every quantity of one panel over its shared sweep.
 
-    Quantities read in the same unit share a scale; a second unit moves
-    to a twin axis on the right. A third has nowhere left to go and
-    asks for a panel of its own.
+    Quantities read in the same unit share a scale, and a second unit
+    moves to a twin axis on the right, while a third has nowhere left
+    to go and asks for a panel of its own.
 
     Returns the axes actually used, primary first.
     """
@@ -1329,7 +1330,7 @@ def _draw_panel(ax, lut, quantities, curves):
     lines = [curve for curve in curves if curve["kind"] == "line"]
 
     # With one curve family there is nothing for colour to say about
-    # the family, so it distinguishes the quantities instead; with
+    # the family, so it distinguishes the quantities instead, and with
     # several, colour carries the family and a dash carries the
     # quantity. A marker set always matches the line it samples.
     single_family = len(lines) == 1
@@ -1451,8 +1452,8 @@ def plot_panels(
     """
     Stack panels over one sweep, each with its own content.
 
-    Every panel names the quantities it carries -- overlaid within the
-    panel -- and may name its own lengths. A panel that names none
+    Every panel names the quantities it carries (overlaid within the
+    panel) and may name its own lengths. A panel that names none
     falls back to L_values, so a single entry can drive the whole
     figure while any one panel departs from it.
 
@@ -1466,7 +1467,7 @@ def plot_panels(
         Each entry is a mapping with "quantities" and optionally
         "L_values", "devices" or "sweep", or a bare quantity name. A
         "sweep" mapping overrides any of this function's sweep
-        arguments -- kind, gm_id, VDS, VDS_values and the rest -- for
+        arguments (kind, gm_id, VDS, VDS_values and the rest) for
         that panel alone, which is how one chart sweeps the drain
         while another sweeps the gate.
 
@@ -1487,13 +1488,13 @@ def plot_panels(
 
     x_quantity : str, optional
         Put a quantity on the x axis instead of the swept variable,
-        giving a parametric curve -- ID against VGS, ro against ID.
+        giving a parametric curve (ID against VGS, ro against ID).
         A panel carrying its own "x_quantity" overrides this, so one
         chart can read V* while the rest read VGS.
 
     x_range : (float, float), optional
         Clip the x axis. For a quantity on the axis the bounds are in
-        SI; for the swept variable itself they are in the axis unit.
+        SI, and for the swept variable itself they are in the axis unit.
         Either bound may be None, meaning as far as the data goes.
         Panels that choose their own x axis do not inherit it.
 
@@ -1514,7 +1515,7 @@ def plot_panels(
         if not quantities:
             raise ValueError("Every panel needs at least one quantity.")
 
-        # The figure's sweep is the default; a panel may replace any
+        # The figure's sweep is the default, and a panel may replace any
         # part of it, its kind included.
         sweep = {
             "kind": kind,
@@ -1552,8 +1553,8 @@ def plot_panels(
             )
 
         # A panel may put a different quantity on its own x axis. The
-        # key being absent means it follows the figure; carrying None
-        # means it asks for the swept variable itself.
+        # key being absent means it follows the figure, while carrying
+        # None means it asks for the swept variable itself.
         #
         # A window typed for one axis means nothing on another, so a
         # panel that chooses its own x inherits no range with it.
@@ -1611,7 +1612,7 @@ def plot_panels(
         axes = list(grid.ravel())
 
         # A grid with more cells than panels leaves the spare ones
-        # empty; drop them so they neither draw nor get extracted.
+        # empty, so we drop them so they neither draw nor get extracted.
         for spare in axes[len(specs):]:
             fig.delaxes(spare)
 
@@ -1668,7 +1669,7 @@ def plot_panels(
                 if on_axis is not None:
                     # The window is given in SI, like everything typed
                     # into the rows. The axis is in the quantity's display
-                    # unit -- per micron for the densities -- and then
+                    # unit (per micron for the densities) and then
                     # carries a prefix, so both steps apply.
                     window = tuple(
                         None if bound is None
@@ -1732,9 +1733,8 @@ def plot_quantities(
 
     A convenience over plot_panels() for the two uniform cases:
     "overlaid" puts every quantity in one panel, "stacked" gives each
-    a panel of its own. Mixed figures -- two quantities in the top
-    panel and one below it -- are built by calling plot_panels()
-    directly.
+    a panel of its own. Mixed figures (two quantities in the top panel
+    and one below it) are built by calling plot_panels() directly.
     """
 
     quantities = [name for name in quantities if name]
@@ -1897,8 +1897,8 @@ def plot_vs_vds(
     Plot a quantity versus VDS for several channel lengths
     at fixed gm/ID.
 
-    The gate follows the drain so that gm/ID -- and with it the
-    inversion level -- stays put across the sweep, which is what makes
+    The gate follows the drain so that gm/ID (and with it the
+    inversion level) stays put across the sweep, which is what makes
     the curve read as headroom rather than as a change of bias.
     """
 
@@ -2061,8 +2061,8 @@ def plot_gmid_length_map(
                 raise
 
             except ValueError:
-                # Unreachable here; nan leaves a visible hole, which
-                # is itself the useful part of the map.
+                # This point is unreachable, and nan leaves a visible
+                # hole, which is itself the useful part of the map.
                 continue
 
             value = (
@@ -2229,7 +2229,7 @@ def plot_pareto(
         Result keys to plot against each other.
 
     annotate : str, optional
-        A swept variable name; its value is written beside each front
+        A swept variable name, whose value is written beside each front
         point.
     """
 
