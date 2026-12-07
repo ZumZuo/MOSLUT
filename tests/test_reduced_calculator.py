@@ -228,8 +228,8 @@ def test_use_valid_works_without_a_saturation_voltage(
     assert extended_lut.valid_criteria["saturation_from"] == "vdsat"
     _same_core(minimal, extended)
 
-    # Deep in weak inversion the mask does apply: gm/ID = 29 is reached
-    # on the whole grid but not on its valid points.
+    # Deep in weak inversion the mask does apply, as gm/ID = 29 is
+    # reached on the whole grid but not on its valid points.
     deep = _bias(minimal_lut) + [("gm/ID", 29.0), ("L", L)]
 
     assert calculate(minimal_lut, deep)["op"]["gm_id"] == pytest.approx(29.0)

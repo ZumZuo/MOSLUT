@@ -181,7 +181,8 @@ _SI_PREFIXES = (
     (1e3, "k"),
     (1.0, ""),
     (1e-3, "m"),
-    # Trailing space: mathtext reads "\muS" as one unknown command.
+    # The trailing space is needed as mathtext reads "\muS" as one
+    # unknown command.
     (1e-6, "\\mu "),
     (1e-9, "n"),
     (1e-12, "p"),
@@ -235,7 +236,8 @@ _UNITS = {
     "vn_in": "V/\\sqrt{Hz}",
 }
 
-# Stored per metre, read per micron: the numerator takes the prefix.
+# These are stored per metre and read per micron, where the numerator
+# takes the prefix.
 _PER_MICRON = {
     "id_w": "A",
     "gm_w": "S",
@@ -322,7 +324,7 @@ _SYMBOLS = {
 
 
 # The capacitance matrix, the overlap and junction terms, and the
-# terminal charges: every one of them is extensive and belongs on an
+# terminal charges, where every one of them is extensive and belongs on an
 # axis of its own, so they are named and given a unit here rather than
 # falling through to the raw database key.
 _CAPACITANCES = (
@@ -868,8 +870,8 @@ def _sweep_curves(
     first = listed[0][1]
     many = len(listed) > 1
 
-    # Names the raw-grid path has to look up: the plain quantities plus
-    # whatever any expression reads.
+    # The names the raw-grid path has to look up, which are the plain
+    # quantities plus whatever any expression reads.
     wanted_names = set()
 
     for quantity in quantities:
@@ -1252,9 +1254,9 @@ def _curves(
 
     low, high = x_range or (None, None)
 
-    # Narrowing the sweep beats filtering it afterwards: the same
-    # number of samples then lands inside the window that was asked
-    # for. Only gm/ID has bounds that are ours to move.
+    # Narrowing the sweep is better than filtering it afterwards, as the
+    # same number of samples then lands inside the window that was
+    # asked for, and only gm/ID has bounds that are ours to move.
     if x_quantity is None and kind == "vs_gmid":
         if low is not None:
             gm_id_min = max(gm_id_min, low)
@@ -1998,7 +2000,7 @@ def plot_gmid_length_map(
     """
     Contour a quantity over the gm/ID versus channel-length plane.
 
-    This is the signature design-space view: it shows at a glance where
+    This is the main design-space view, as it shows at a glance where
     in the (inversion level, length) plane a target gain, current
     density or speed actually lives.
 
@@ -2247,7 +2249,7 @@ def plot_pareto(
     raw_x = [_display_value(x, value) for value in table.column(x)]
     raw_y = [_display_value(y, value) for value in table.column(y)]
 
-    # One prefix per axis, settled before anything is drawn: the
+    # We settle one prefix per axis before anything is drawn, as the
     # annotations below sit in data coordinates and cannot be rescaled
     # after the fact.
     factor_x, prefix_x = _si_prefix(x, raw_x)
@@ -2387,9 +2389,9 @@ def plot_table_contour(
     """
     Contour a swept result key over two swept variables.
 
-    The block-level twin of plot_gmid_length_map(): it maps a circuit
-    metric rather than a device quantity. A key that no row reports is
-    refused by grid() before a figure is made.
+    This is the block-level twin of plot_gmid_length_map(), which maps
+    a circuit metric rather than a device quantity. A key that no row
+    reports is refused by grid() before a figure is made.
     """
 
     X, Y, Z = table.grid(z, x=x, y=y)

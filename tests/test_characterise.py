@@ -797,8 +797,8 @@ def test_titled_plots_can_come_from_several_files(tmp_path):
 
 
 def test_a_plot_written_twice_is_refused(tmp_path):
-    # This is what ngspice writes when a step of its loop fails: the
-    # previous plot again, under the next title. Here we write the same
+    # This is what ngspice writes when a step of its loop fails, which
+    # is the previous plot again, under the next title. Here we write the same
     # point twice, which the deck's guard would have stopped.
     raw = write_sweep(
         tmp_path / "sweep.raw",

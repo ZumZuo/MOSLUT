@@ -5,12 +5,12 @@ The characterisation decks append one DC plot per (VSB, L) combination
 to a single file, so every reader here handles a stream of plots rather
 than just one.
 
-Prefer iter_raw_plots(): it yields one plot at a time and never holds
-more than a single plot's data, which matters because a full
-characterisation RAW runs to gigabytes. read_raw() is the convenience
-wrapper that materialises them all.
+We prefer iter_raw_plots(), as it yields one plot at a time and never
+holds more than a single plot's data, which matters because a full
+characterisation RAW runs to gigabytes, while read_raw() is the
+convenience wrapper that materialises them all.
 
-Binary is strongly preferred over ASCII for anything large. The same
+Binary is strongly preferred over ASCII for anything large, as the same
 sweep is a third of the bytes and, needing no line-by-line text
 decoding, parses about forty times faster.
 """
@@ -77,8 +77,8 @@ def _read_header(handle, plot_index):
             info["title"] = line.split(":", 1)[1].strip()
             break
 
-        # Tolerate stray blank lines between appended plots, but not
-        # unexpected content: that means the file is not what we think.
+        # We tolerate stray blank lines between appended plots, but not
+        # unexpected content, as that means the file is not what we think.
         if line.strip():
             handle.seek(position)
 
@@ -184,8 +184,8 @@ def _read_binary_block(handle, info, plot_index):
             f"truncated."
         )
 
-    # ngspice writes point-major: every variable for point 0, then
-    # every variable for point 1, and so on.
+    # ngspice writes point-major, which is every variable for point 0,
+    # then every variable for point 1, and so on.
     table = np.frombuffer(
         payload,
         dtype="<f8",

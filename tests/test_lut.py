@@ -172,9 +172,9 @@ def test_corner_solve_hits_the_requested_gmid(lut):
         # The solved VGS must lie on the grid's span, and gm/ID is
         # monotone, so a higher target must sit at a lower VGS. The
         # comparison against the continuous analytic law belongs in
-        # test_corner_solve_converges_as_the_vgs_grid_refines: on a
+        # test_corner_solve_converges_as_the_vgs_grid_refines, as on a
         # coarse grid the solve is exact on the piecewise-linear
-        # interpolant, not on the underlying law.
+        # interpolant and not on the underlying law.
         assert lut.VGS[0] <= corner["VGS"] <= lut.VGS[-1]
 
         solved.append(corner["VGS"])

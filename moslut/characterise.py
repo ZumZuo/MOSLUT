@@ -240,9 +240,9 @@ def validate_plot_grid(
 
     # The fill reshapes every vector as (n_vds, n_vgs), which is only
     # right when the gate is the inner sweep and the drain the outer.
-    # The unique-value checks above cannot see the order, so look at
-    # the first drain step directly: the gate must run its whole grid
-    # while the drain holds still.
+    # The unique-value checks above cannot see the order, so we look at
+    # the first drain step directly, where the gate must run its whole
+    # grid while the drain holds still.
     gate = sign * vectors["v(g)"]
     drain = sign * vectors["v(d)"]
 
@@ -755,8 +755,8 @@ def build_lut(
                 vector_name
             ].reshape(n_vds, n_vgs)
 
-        # Geometry: bias-independent, so one sample per plot is
-        # enough, but check the whole vector really is constant.
+        # The geometry is bias-independent, so one sample per plot is
+        # enough, but we check that the whole vector really is constant.
         for name, vector_name in geometry_vectors.items():
             if vector_name not in vectors or vector_name in unreported:
                 continue

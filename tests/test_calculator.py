@@ -43,7 +43,7 @@ def test_given_width_is_not_listed_as_solved(extended_lut):
     assert result["width_given"]
     assert result["op"]["W"] == pytest.approx(10e-6, rel=1e-12)
 
-    # Nothing sizes it: the device is the characterised one, and its
+    # Nothing sizes it, as the device is the characterised one, and its
     # width is neither given nor solved.
     unsized = calculate(lut, _bias(lut) + [("gm/ID", 12.0), ("L", L)])
 
@@ -101,7 +101,8 @@ def test_current_width_and_gate_solve_the_length(extended_lut):
     lut = extended_lut
     VDS = float(lut.VDS[2])
 
-    # A density the table certainly reaches: the one at a known point.
+    # A density the table certainly reaches, which is the one at a known
+    # point.
     L_true, VGS = float(lut.L[1]) * 1.3, 1.2
     density = lut.lookup("id_w", L=L_true, VDS=VDS, VGS=VGS, VSB=0.0)
     W = 4e-6

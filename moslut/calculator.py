@@ -99,7 +99,8 @@ def width_exponent(quantity):
     if quantity in _WIDTH_PROPORTIONAL:
         return 1
 
-    # cgbo is CGBO * L_eff: proportional to length, not to width.
+    # cgbo is CGBO * L_eff, so it is proportional to length and not to
+# width.
     if quantity.endswith("_w") or quantity == "cgbo":
         return 0
 

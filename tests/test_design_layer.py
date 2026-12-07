@@ -71,8 +71,8 @@ def test_diode_bias_is_self_consistent(kit):
             VDS=v,
         )
 
-        # The fixed point: the gate voltage the LUT reports at this
-        # drain voltage IS this drain voltage.
+        # At the fixed point, the gate voltage the LUT reports at this
+        # drain voltage is this drain voltage.
         assert op["VGS"] == pytest.approx(v, abs=1e-6)
 
 
@@ -170,7 +170,7 @@ def test_pelgrom_scales_with_inverse_root_mismatch_area(mismatch_kit):
 
     assert large == pytest.approx(small / ratio, rel=1e-12, abs=0)
 
-    # The offsets matter: the naive drawn-area answer would be 2.0.
+    # The offsets matter, as the naive drawn-area answer would be 2.0.
     assert 1.9 < ratio < 1.99
 
 

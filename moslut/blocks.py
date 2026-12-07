@@ -11,7 +11,7 @@ absolute currents, as that form is the gm/ID methodology itself and is
 better conditioned, since the current cancels analytically instead of
 numerically.
 
-Polarity is handled entirely by DesignKit.rail(): both LUTs store
+Polarity is handled entirely by DesignKit.rail(), as both LUTs store
 positive magnitudes, so every block supports device="p" without a
 separate code path.
 
