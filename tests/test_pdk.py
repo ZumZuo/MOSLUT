@@ -1,0 +1,179 @@
+"""
+The PDK profile: reading it, the grids it describes and its refusals.
+"""
+
+import pytest
+
+from moslut import pdk
+
+
+PROFILE = '''
+[pdk]
+name = "demo"
+description = "a profile for the tests"
+
+[defaults]
+temperature = 27.0
+corners = ["typical", "ff"]
+
+[devices.nfet_03v3]
+type = "nfet"
+vdd = 3.3
+W = 2.8e-6
+L = { start = 280e-9, stop = 10e-6, points = 5, spacing = "geometric" }
+VGS = { start = 0.0, stop = 3.3, step = 0.1 }
+VDS = { start = 0.1, stop = 3.3, step = 0.1 }
+VSB = [0.0, 0.2, 0.4]
+avt = 5.06e-9
+
+[devices.pfet_03v3]
+type = "pfet"
+vdd = 3.3
+W = 2.8e-6
+nf = 2
+L = [280e-9, 1e-6]
+VGS = { start = 0.0, stop = 3.3, points = 34 }
+VDS = { start = 0.1, stop = 3.3, step = 0.1 }
+temperature = 85.0
+
+[ngspice]
+library = '.lib "{pdk_root}/gf180mcuD/libs.tech/ngspice/sm141064.ngspice" {section}'
+corners = { typical = "typical", ff = "ff" }
+instance = "XM1 d g s b {model} L={L} W={W} nf={nf}"
+device = "m.xm1.m0"
+
+[spectre]
+library = ['include "{pdk_root}/models/design.scs" section={section}']
+corners = { typical = "tt", ff = "ff" }
+instance = "M1 (d g s b) {model} l={L} w={W} nf={nf}"
+device = "M1"
+scale = 1e-6
+models = { nfet_03v3 = "nch_33" }
+'''
+
+
+def _write(tmp_path, text=PROFILE, name="demo.toml"):
+    path = tmp_path / name
+    path.write_text(text)
+
+    return path
+
+
+def test_a_profile_reads_its_devices_and_simulators(tmp_path):
+    profile = pdk.load(_write(tmp_path))
+
+    assert profile.name == "demo"
+    assert set(profile.devices) == {"nfet_03v3", "pfet_03v3"}
+    assert set(profile.simulators) == {"ngspice", "spectre"}
+    assert len(profile.sha256) == 64
+
+    nfet = profile.device("nfet_03v3")
+
+    assert nfet.type == "nfet"
+    assert nfet.shape == (5, 3, 33, 34)
+    assert nfet.VGS[-1] == 3.3
+    assert nfet.L[0] == pytest.approx(280e-9)
+    assert nfet.L[-1] == pytest.approx(10e-6)
+    assert nfet.constants == {"avt": 5.06e-9}
+    assert nfet.corners == ("typical", "ff")
+    assert nfet.temperature == 27.0
+
+    pfet = profile.device("pfet_03v3")
+
+    assert pfet.nf == 2
+    assert pfet.VSB == (0.0,)
+    assert pfet.temperature == 85.0
+    assert len(pfet.VGS) == 34
+
+
+def test_a_simulator_fills_in_the_library_and_names_the_model(tmp_path):
+    profile = pdk.load(_write(tmp_path))
+    nfet = profile.device("nfet_03v3")
+
+    ngspice = profile.simulator("ngspice")
+
+    assert ngspice.library_lines("ff", "/pdks") == [
+        '.lib "/pdks/gf180mcuD/libs.tech/ngspice/sm141064.ngspice" ff'
+    ]
+    assert ngspice.model(nfet) == "nfet_03v3"
+    assert ngspice.length(0.5e-6) == 0.5e-6
+
+    spectre = profile.simulator("spectre")
+
+    assert spectre.library_lines("typical", "/pdks") == [
+        'include "/pdks/models/design.scs" section=tt'
+    ]
+    assert spectre.model(nfet) == "nch_33"
+    assert spectre.length(0.5e-6) == pytest.approx(0.5)
+
+    with pytest.raises(ValueError, match="has no corner 'ss'"):
+        spectre.section("ss")
+
+
+def test_the_pdk_root_comes_from_the_option_the_profile_or_the_environment(
+    tmp_path, monkeypatch
+):
+    profile = pdk.load(_write(tmp_path))
+
+    monkeypatch.delenv("PDK_ROOT", raising=False)
+
+    with pytest.raises(ValueError, match="Set PDK_ROOT"):
+        profile.root()
+
+    monkeypatch.setenv("PDK_ROOT", "/from/env")
+
+    assert str(profile.root()) == "/from/env"
+    assert str(profile.root("/given")) == "/given"
+
+
+@pytest.mark.parametrize(
+    "change, message",
+    [
+        (("vdd = 3.3\nW = 2.8e-6\nL = { start", "vdd = 3.3\nW = 2.8\nL = { start"),
+         "is not a width in metres"),
+        (("L = [280e-9, 1e-6]", "L = [1e-6, 280e-9]"), "strictly increasing"),
+        (("L = [280e-9, 1e-6]", "L = [0.28, 1.0]"), "not a length in metres"),
+        (('type = "pfet"', 'type = "pmos"'), "must be 'nfet' or 'pfet'"),
+        (("VSB = [0.0, 0.2, 0.4]", "VSB = { start = 0.0, stop = 0.4 }"),
+         "needs either step or points"),
+        (('device = "M1"', ""), r"\[spectre\] needs device"),
+        (("{model} l={L}", "nch l={L}"), "must contain {model}"),
+        (("nf = 2", "nf = 0"), "nf must be a whole number"),
+        (("avt = 5.06e-9", "avt = 5.06e-9\ncolour = 1"), "which a device"),
+    ],
+)
+def test_a_broken_profile_is_refused_with_a_message(tmp_path, change, message):
+    old, new = change
+
+    assert old in PROFILE
+
+    with pytest.raises(ValueError, match=message):
+        pdk.load(_write(tmp_path, PROFILE.replace(old, new, 1)))
+
+
+def test_a_name_that_is_neither_a_file_nor_a_shipped_profile_is_refused():
+    with pytest.raises(ValueError, match="No profile file at nothing_here"):
+        pdk.load("nothing_here")
+
+
+def test_a_file_that_is_not_toml_is_refused(tmp_path):
+    with pytest.raises(ValueError, match="is not valid TOML"):
+        pdk.load(_write(tmp_path, "[pdk\nname = "))
+
+
+def test_a_table_built_from_a_profile_describes_itself(tmp_path):
+    profile = pdk.load(_write(tmp_path))
+
+    meta = profile.table_meta("nfet_03v3", "ff", "spectre")
+
+    assert meta["device_type"] == "nfet"
+    assert meta["technology"] == "demo"
+    assert meta["model"] == "nch_33"
+    assert meta["corner"] == "ff"
+    assert meta["vdd"] == 3.3
+    assert meta["avt"] == 5.06e-9
+    assert meta["profile_sha256"] == profile.sha256
+    assert profile.table_name("nfet_03v3", "ff") == "demo_nfet_03v3_ff.npz"
+
+    with pytest.raises(ValueError, match="not 'ss'"):
+        profile.table_meta("nfet_03v3", "ss", "ngspice")
