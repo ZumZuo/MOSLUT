@@ -108,7 +108,8 @@ for either device. Therefore, for a PFET we negate each of the VGS, VDS
 and VSB axes when all of its values are at or below 0 V (which is V_GS,
 V_DS and V_SB as a simulator gives them), and we take the magnitude of
 ID, GM, GDS, GMB, VTH and VDSAT when they are negative at most points,
-as Spectre gives ID, VTH and VDSAT of a PFET with a negative sign. The
+as Spectre gives ID and VTH of a PFET with a negative sign (and perhaps
+VDSAT, which we haven't confirmed). The
 capacitances and the other arrays keep the signs they come with, which
 for a PFET are those of an NFET. For an NFET nothing is changed, and an
 axis that is all negative is only remarked on. A sign in the map turns

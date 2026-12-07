@@ -140,8 +140,9 @@ source-referenced axes, so for a PFET, `VGS` is V<sub>SG</sub>, `VDS` is
 V<sub>SD</sub> and `VSB` is V<sub>BS</sub>, where a positive `VSB` is a
 reverse bias of the source junction for either device. A simulator
 gives a PFET's V<sub>GS</sub>, V<sub>DS</sub> and V<sub>SB</sub> at or
-below 0 V, and Spectre gives its `id`, `vth` and `vdsat` with a negative
-sign, so for a PFET the importer
+below 0 V, and Spectre gives its `id` and `vth` with a negative sign
+(and perhaps its `vdsat`, which we haven't been able to confirm), so for
+a PFET the importer
 
 - negates each of the `VGS`, `VDS` and `VSB` axes when all of its values
   are at or below 0 V, and keeps it as it is otherwise,
