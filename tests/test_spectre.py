@@ -504,6 +504,15 @@ def test_characterise_runs_the_deck_and_writes_the_table(profile, tmp_path, fake
     assert (tmp_path / "out" / "demo_nfet_03v3_typical_spectre" / "results").is_dir()
     _assert_table(path, expected, "nfet")
 
+    other = spectre.characterise(
+        profile, "nfet_03v3", "typical", pdk_root="/pdk", out_dir=tmp_path / "again",
+    )
+
+    with np.load(other) as table:
+        assert "characterise from" in str(table["source"])
+
+    assert sorted(p.name for p in (tmp_path / "again").iterdir()) == [other.name]
+
 
 def test_characterise_without_spectre_points_at_the_split_path(profile, tmp_path):
     with pytest.raises(RuntimeError, match="moslut spectre deck.*moslut spectre read"):

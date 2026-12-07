@@ -823,7 +823,7 @@ def _check_overlap(raw, totals, usable, warn):
 
 
 def read(folder, profile, device, corner=None, out=None, *, dtype="float32",
-         warn=None):
+         warn=None, source=None):
     """
     Read the results of a Spectre deck in `folder` and write the table.
 
@@ -848,6 +848,10 @@ def read(folder, profile, device, corner=None, out=None, *, dtype="float32",
     warn : callable, optional
         Called with the text of each warning, which defaults to
         warnings.warn with SpectreWarning.
+
+    source : str, optional
+        What the table records as its source, which defaults to the
+        folder.
 
     Returns
     -------
@@ -952,7 +956,7 @@ def read(folder, profile, device, corner=None, out=None, *, dtype="float32",
 
     meta.update(
         simulator=spectre_version(folder),
-        source=str(folder.resolve()),
+        source=source or str(folder.resolve()),
         notes=(
             "Built from Spectre nutbin output by moslut.spectre. The "
             "capacitances are Spectre's totals, with cjd and cjs added to "
@@ -1043,7 +1047,16 @@ def characterise(profile, device, corner=None, *, pdk_root=None, out_dir=".",
                 )
             )
 
-        return read(folder, profile, device, corner, table, dtype=dtype, warn=warn)
+        # A temporary folder is gone once we return, so the table
+        # records where the deck came from instead.
+        source = None if keep_raw else (
+            f"a Spectre run by moslut.spectre.characterise from {profile.path}"
+        )
+
+        return read(
+            folder, profile, device, corner, table, dtype=dtype, warn=warn,
+            source=source,
+        )
 
     finally:
         if cleanup is not None:
