@@ -30,9 +30,9 @@ values written out so that the grid is exactly the profile's. The source
 is at ground and the sweeps set source-referenced magnitudes, so for a
 PFET the sources are driven with the opposite sign, as in the flows of
 Murmann and of pygmid. We save only the operating-point quantities we
-use, under their names for BSIM4 in Spectre, and the drain, gate and
-bulk nodes, which let read() check that each point is the bias it
-should be.
+use, under their names for BSIM4 in Spectre, and the drain and bulk
+nodes, which let read() check that each point is the bias it should be
+(the gate's is the sweep itself, which the rawfile always carries).
 
 Signs and units
 ---------------
