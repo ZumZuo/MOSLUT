@@ -6,11 +6,11 @@ from moslut import MOSLUT
 DATA_DIR = Path(__file__).resolve().parents[1] / "data"
 
 nmos = MOSLUT.load(
-    DATA_DIR / "gf180_nfet_3v3_typical.npz"
+    DATA_DIR / "gf180mcu_nfet_03v3_typical.npz"
 )
 
 pmos = MOSLUT.load(
-    DATA_DIR / "gf180_pfet_3v3_typical.npz"
+    DATA_DIR / "gf180mcu_pfet_03v3_typical.npz"
 )
 
 

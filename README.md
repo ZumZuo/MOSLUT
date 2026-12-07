@@ -28,8 +28,8 @@ from moslut import MOSLUT, DesignKit
 from moslut.blocks import ota_5t
 
 kit = DesignKit(
-    nmos=MOSLUT.load("data/gf180_nfet_3v3_typical.npz"),
-    pmos=MOSLUT.load("data/gf180_pfet_3v3_typical.npz"),
+    nmos=MOSLUT.load("data/gf180mcu_nfet_03v3_typical.npz"),
+    pmos=MOSLUT.load("data/gf180mcu_pfet_03v3_typical.npz"),
     VDD=3.3,
 )
 
@@ -204,9 +204,9 @@ moslut check gf180mcu_nfet_03v3_typical.npz
 
 `moslut ui` opens the browser interface on the tables in the folder
 given with `--data` ([The browser interface](#the-browser-interface)),
-which for now it finds by the names `gf180_nfet_3v3_<corner>.npz` and
-`gf180_pfet_3v3_<corner>.npz`, so a pair of tables from
-`moslut characterise` has to be renamed to these first. From Python, a
+which it finds by what they record rather than by their names, and
+`moslut ui --demo` opens it on a synthetic pair of devices, which is a
+way to try the interface before any table has been built. From Python, a
 table loads with `MOSLUT.load()` and is queried by
 g<sub>m</sub>/I<sub>D</sub>, so the width of an NFET that carries
 100 µA at g<sub>m</sub>/I<sub>D</sub> = 15 V⁻¹, L = 1 µm and
@@ -297,10 +297,12 @@ Without `--corner` the command builds all five corners (`typical`,
 `ff`, `ss`, `fs` and `sf`), and `--corner` can be given more than once.
 Each corner of both devices occupies about 1.5 GB of memory once
 loaded, so it is best to build only the ones you will use. The
-interface, `moslut.corners` and the examples still look for the names
-the GF180MCU tables had before the profiles, which are
-`gf180_<nfet|pfet>_3v3_<corner>.npz`, so for now a table built this
-way has to be renamed to be found there.
+interface and `moslut.corners` find the tables in a folder by the
+technology, device and corner each one records, so a table keeps the
+name the command gives it, and the tables built before the profiles,
+named `gf180_<nfet|pfet>_3v3_<corner>.npz`, are still found. Each
+table also records the Pelgrom constants of the profile, which the
+mismatch figures then use.
 
 The deck sweeps a single 2.8 µm device, with a two-dimensional DC
 sweep in V<sub>GS</sub> and V<sub>DS</sub> nested inside loops over
@@ -377,14 +379,13 @@ What it offers
 Nothing looks wrong.
 ```
 
-A table written this way loads with `MOSLUT.load()` like any other. The
-browser interface still finds its tables by their file names, so for
-`moslut ui` such a pair of tables has to be named
-`gf180_nfet_3v3_<corner>.npz` and `gf180_pfet_3v3_<corner>.npz` in the
-directory given with `--data`, with `--vdd` set to their supply. Its
-mismatch figures, such as those of the Matching panel, use the GF180MCU
-coefficients whatever the tables record, so they only hold for that
-process.
+A table written this way loads with `MOSLUT.load()` like any other,
+and `moslut ui --data <folder>` finds an NFET and a PFET table in that
+folder by the technology and corner they record, taking the supply
+from their `vdd` unless `--vdd` is given. The mismatch figures, such as
+those of the Matching panel, use the Pelgrom constants the tables
+record (`avt`, `abeta`, `mismatch_dl` and `mismatch_dw`), and when a
+table has none they are left out with a note saying so.
 
 ---
 
@@ -409,8 +410,11 @@ Results are typeset as symbols with subscripts, and every quantity is
 labelled with the width it refers to.
 
 `--data` names the directory holding the tables, which are found by
-the names `gf180_<nfet|pfet>_3v3_<corner>.npz`, `--port` the port,
-`--vdd` the supply, and `--no-browser` keeps it from opening a window.
+the technology, device and corner they record (`--technology` picks one
+when the folder holds tables of several), `--vdd` overrides the supply
+the tables record, `--demo` serves a synthetic pair of devices instead,
+`--port` sets the port and `--no-browser` keeps it from opening a
+window.
 The first request loads the databases, which takes about ten seconds
 and 1.5 GB of memory for one corner.
 
@@ -517,9 +521,9 @@ examples/standard_plots.py    the canonical g_m/I_D plot set
 examples/plots.py             the plotting helpers one by one
 ```
 
-The examples read the typical-corner tables from `data/`, under the
-names `gf180_nfet_3v3_typical.npz` and `gf180_pfet_3v3_typical.npz`,
-so they run once those are built and named so
+The examples read the typical-corner GF180MCU tables from `data/`,
+under the names `moslut characterise gf180mcu --out data` gives them,
+`gf180mcu_nfet_03v3_typical.npz` and `gf180mcu_pfet_03v3_typical.npz`
 ([Characterisation](#characterisation)).
 
 ---

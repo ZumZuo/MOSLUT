@@ -449,11 +449,13 @@ two offsets describe the mismatch area that the PDK uses in place of the
 drawn area, which for the GF180MCU 3.3 V devices is
 (L − 150 nm)(W + 100 nm), so `mismatch_dl` is 150e-9 and `mismatch_dw` is
 −100e-9 there ([DESIGN.md §10](../DESIGN.md#10-mismatch)). The constants
-a table records are read into `lut.constants` and shown by `moslut info`.
-However, `DesignKit` still takes its mismatch constants
-as arguments (`avt_n`, `avt_p`, `abeta_n`, `abeta_p`, `mismatch_dl` and
-`mismatch_dw`), which default to the GF180MCU values whatever the table
-records, and taking them from the table is planned.
+a table records are read into `lut.constants` and shown by `moslut info`,
+and `DesignKit` takes each device's constants from its table, unless
+they are given as arguments (`avt_n`, `avt_p`, `abeta_n`, `abeta_p`,
+`mismatch_dl` and `mismatch_dw`), which then win. A kit whose tables
+record none and which is given none has no mismatch data, so the
+mismatch figures raise `MissingQuantity` and the blocks leave them out
+with a warning.
 
 ### 6.3 Provenance
 
@@ -756,7 +758,7 @@ Table 6. What each feature needs, and what it does when the table lacks it.
 | a calculator fact, a plotted quantity or an expression | the arrays it names | `calculate()` refuses the fact, and the plots refuse to draw the quantity, before anything is solved or drawn, with the arrays and the table named. |
 | NFET against PFET in `moslut.compare` | the arrays of each quantity, in both tables | The defaults of `compare_at()` and `compare_table()` take the total gate capacitance per width (`cgg_tot_w`) and `ft` when both tables can give them, else `cgg_w` and `ft_est` with a warning that they leave out the overlaps, else leave them out with a warning, and the other default quantities that either table lacks are left out with a warning too (which `compare_at()` gives in a `"warnings"` entry and `compare_table()` in each row), while one that is asked for by name is refused. `matched_current()` gives `cgg_ratio` and `ft_ratio` in the same order. |
 | noise densities | `STH`, `SFL` | They are not shown, and the noise figures of the blocks are the same either way, as those use the kit's γ. |
-| the browser interface | `ID`, `GM`, `GDS` in an NFET and a PFET table | The calculator report marks what a table cannot give with "-", or leaves its section out, with a note that names the table, and a trace that needs a missing array is refused with its message. The tables are found by their file names, `gf180_nfet_3v3_<corner>.npz` and `gf180_pfet_3v3_<corner>.npz`, in the directory given with `--data`, and finding them by what they hold is planned. |
+| the browser interface | `ID`, `GM`, `GDS` in an NFET and a PFET table | The calculator report marks what a table cannot give with "-", or leaves its section out, with a note that names the table, and a trace that needs a missing array is refused with its message. The tables are found in the directory given with `--data` by the technology, device and corner they record, whatever their names. |
 
 As an example, a source follower on the table of Section 7 (in a
 `DesignKit` with a PFET table written in the same way) still gives its

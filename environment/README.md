@@ -472,16 +472,8 @@ moslut characterise gf180mcu --corner typical --jobs 3 --out data
 
 [Characterisation](../README.md#characterisation) in the top-level
 README and [docs/ngspice.md](../docs/ngspice.md) have the details. The
-interface still finds its tables by the names
-`gf180_<nfet|pfet>_3v3_<corner>.npz`, so for now we rename the two
-tables,
-
-```bash
-mv data/gf180mcu_nfet_03v3_typical.npz data/gf180_nfet_3v3_typical.npz
-mv data/gf180mcu_pfet_03v3_typical.npz data/gf180_pfet_3v3_typical.npz
-```
-
-and then
+interface finds the two tables by what they record, whatever their
+names, so we can then
 
 ```bash
 moslut ui

@@ -54,8 +54,8 @@ GF180_PELGROM = dict(
 
 
 kit = DesignKit(
-    nmos=MOSLUT.load(f"{DATA_DIR}/gf180_nfet_3v3_typical.npz"),
-    pmos=MOSLUT.load(f"{DATA_DIR}/gf180_pfet_3v3_typical.npz"),
+    nmos=MOSLUT.load(f"{DATA_DIR}/gf180mcu_nfet_03v3_typical.npz"),
+    pmos=MOSLUT.load(f"{DATA_DIR}/gf180mcu_pfet_03v3_typical.npz"),
     VDD=3.3,
     name="gf180mcu 3.3 V, TT, 27 C",
     **GF180_PELGROM,
