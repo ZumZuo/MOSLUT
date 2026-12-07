@@ -113,7 +113,7 @@ def test_a_sweep_that_does_not_start_where_the_name_says_is_refused(tmp_path):
     name = name.replace("(0 ->", "(0.5 ->")
     path = nutbin.write(tmp_path / "x.raw", [(name, variables, units, data)])
 
-    with pytest.raises(ValueError, match="either byte order"):
+    with pytest.raises(ValueError, match="plot name says 0.5"):
         nutbin.read(path)
 
 

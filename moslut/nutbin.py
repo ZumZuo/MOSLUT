@@ -15,11 +15,12 @@ accept both.
 The research for this path found that every real Spectre file is
 big-endian, while ngspice writes the byte order of the machine it runs
 on. We therefore don't assume the order and instead decode the first
-plot both ways, keeping the order in which every value is finite and of
-a plausible size and the sweep variable runs one way, and the plot
-name's range "(a -> b)" starts at the sweep's first value when it gives
-one. We refuse a file where neither order passes or where both pass and
-give different numbers.
+plot both ways and keep the order in which the values are finite and of
+a plausible size, as values decoded in the wrong order have almost
+random exponents. When both orders pass, which can happen with very few
+values, we keep the one whose sweep runs one way, and we check that the
+plot name's range "(a -> b)" starts at the sweep's first value when it
+gives one. We refuse a file where neither order passes.
 
 We read the plots one after another from the byte counts in their
 headers, rather than searching the file for "Binary:", as the binary
@@ -55,6 +56,7 @@ _ENCODING = "latin-1"
 # plausible when we work out the byte order. Garbage decoded in the
 # wrong order is almost always far outside it.
 _PLAUSIBLE = 1e30
+_TINY = 1e-60
 
 _RANGE = re.compile(r"=\s*\(\s*([-+0-9.eE]+)\s*[^\s]*\s*->")
 
@@ -223,11 +225,38 @@ def _decode(buffer, order, count):
     return np.frombuffer(buffer, dtype=np.dtype(f"{order}f8"), count=count)
 
 
-def _plausible(values, n_variables, name):
-    """True when `values` look like a real plot in this byte order."""
+def _score(values):
+    """
+    The share of the non-zero values whose size is plausible, which is
+    close to 1 for real data and far below it for data decoded in the
+    wrong byte order, whose exponents are then almost random.
+    """
 
-    if not np.all(np.isfinite(values)) or np.any(np.abs(values) > _PLAUSIBLE):
-        return False
+    if not np.all(np.isfinite(values)):
+        return 0.0
+
+    size = np.abs(values[values != 0])
+
+    if size.size == 0:
+        return 1.0
+
+    return float(np.mean((size > _TINY) & (size < _PLAUSIBLE)))
+
+
+def _start(name):
+    """The first value of the sweep as the plot name gives it, if it does."""
+
+    match = _RANGE.search(name or "")
+
+    try:
+        return float(match.group(1)) if match else None
+
+    except ValueError:
+        return None
+
+
+def _ordered(values, n_variables, name):
+    """True when the sweep runs one way and starts where the name says."""
 
     sweep = values.reshape(-1, n_variables)[:, 0]
 
@@ -237,19 +266,11 @@ def _plausible(values, n_variables, name):
         if not (np.all(step >= 0) or np.all(step <= 0)):
             return False
 
-    match = _RANGE.search(name or "")
+    start = _start(name)
 
-    if match and sweep.size:
-        try:
-            start = float(match.group(1))
-
-        except ValueError:
-            return True
-
-        if not np.isclose(sweep[0], start, rtol=1e-6, atol=1e-12):
-            return False
-
-    return True
+    return start is None or not sweep.size or bool(
+        np.isclose(sweep[0], start, rtol=1e-6, atol=1e-12)
+    )
 
 
 def _byte_order(buffer, info, where):
@@ -259,30 +280,47 @@ def _byte_order(buffer, info, where):
     n_variables = info["n_variables"]
     name = info.get("name", "")
 
-    big = _decode(buffer, ">", count)
-    little = _decode(buffer, "<", count)
+    decoded = {">": _decode(buffer, ">", count), "<": _decode(buffer, "<", count)}
 
-    passes = [
-        order
-        for order, values in ((">", big), ("<", little))
-        if _plausible(values, n_variables, name)
+    if np.array_equal(decoded[">"], decoded["<"], equal_nan=True):
+        return ">"
+
+    candidates = [
+        order for order, values in decoded.items() if _score(values) >= 0.99
     ]
 
-    if len(passes) == 2:
-        if np.array_equal(big, little):
-            return ">"
+    if len(candidates) == 2:
+        # Both look plausible, which happens with very few values, so we
+        # ask which one has an ordered sweep, and then which simulator
+        # wrote the file (ngspice writes a Command line, Spectre doesn't).
+        ordered = [
+            order for order in candidates
+            if _ordered(decoded[order], n_variables, name)
+        ]
+        candidates = ordered or candidates
 
-        # Both orders look plausible, which happens with very few
-        # values. ngspice writes a Command line and Spectre doesn't.
-        return "<" if "command" in info["extra"] else ">"
+        if len(candidates) == 2:
+            return "<" if "command" in info["extra"] else ">"
 
-    if not passes:
+    if not candidates:
         raise ValueError(
             f"{where}: the values are not plausible in either byte order, "
             f"so this is not a rawfile we can read, or it is damaged."
         )
 
-    return passes[0]
+    order = candidates[0]
+    start = _start(name)
+    first = decoded[order][0] if count else None
+
+    if start is not None and first is not None and not np.isclose(
+        first, start, rtol=1e-6, atol=1e-12
+    ):
+        raise ValueError(
+            f"{where}: the sweep starts at {first:g}, but the plot name "
+            f"says {start:g}, so the file is damaged."
+        )
+
+    return order
 
 
 def _read_binary(handle, info, where, order):
