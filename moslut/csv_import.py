@@ -659,6 +659,37 @@ def _detect(header, first):
     return None
 
 
+def _header_line(first, comments, delimiter):
+    """
+    Return the header as (line number, text). When the first line that
+    isn't a comment holds only numbers, the header is the comment just
+    above it, as numpy.savetxt() writes it ("# L,VSB,..."), and without
+    such a comment the file has no header.
+    """
+
+    number, line = first
+    fields = _split(line, delimiter)
+
+    try:
+        for cell in fields:
+            parse_number(cell)
+
+    except ValueError:
+        return first
+
+    if comments:
+        text = comments[-1].lstrip().lstrip("#*").strip()
+
+        if len(_split(text, delimiter)) == len(fields):
+            return number, text
+
+    raise ValueError(
+        f"Line {number} holds numbers rather than the names of the "
+        f"columns. The first line that isn't a comment has to be a "
+        f"header, such as L,VSB,VDS,VGS,ID,GM,GDS."
+    )
+
+
 def _numbers(cells, lines, header, *, decimal_comma):
     """Turn one column of cells into floats, naming a cell that isn't one."""
 
@@ -701,8 +732,9 @@ def _cluster(values, tolerance):
     ends = np.append(starts[1:], len(ordered))
 
     # Each point takes a value that is in the file, from the middle of
-    # its cluster, rather than a mean that the file never wrote.
-    axis = ordered[(starts + ends - 1) // 2]
+    # its cluster, rather than a mean that the file never wrote, and
+    # adding zero turns a -0.0 into 0.
+    axis = ordered[(starts + ends - 1) // 2] + 0.0
 
     labels = np.empty(len(values), dtype=np.intp)
     labels[order] = np.repeat(np.arange(len(starts)), ends - starts)
@@ -946,7 +978,7 @@ def _apply_signs(name, values, device_type, how, changes, remarks):
         if device_type == "pfet" and mixed and name != "VSB":
             remarks.append(
                 f"{name} takes both signs, so we kept it as it is. If it "
-                f"holds the PFET's {name[1:]} as a simulator gives it, "
+                f"holds the PFET's V_{name[1:]} as a simulator gives it, "
                 f"give it sign = -1 in the map."
             )
 
@@ -1045,28 +1077,44 @@ def read_csv_grid(
     if not path.is_file():
         raise FileNotFoundError(f"No file at {path}.")
 
-    lines = [
-        (number, line)
-        for number, line in enumerate(_text_lines(path), start=1)
-        if line.strip() and not line.lstrip().startswith(("#", "*"))
-    ]
+    lines = []
+    comments = []
+
+    for number, line in enumerate(_text_lines(path), start=1):
+        if not line.strip():
+            continue
+
+        if line.lstrip().startswith(("#", "*")):
+            if not lines:
+                comments.append(line)
+        else:
+            lines.append((number, line))
 
     if not lines:
         raise ValueError(f"{path.name} has no header and no rows.")
 
-    if len(lines) < 2:
-        raise ValueError(f"{path.name} has a header but no rows.")
-
     if delimiter is not None:
-        if delimiter not in _DELIMITER_NAMES:
+        key = delimiter if delimiter in _DELIMITER_NAMES else (
+            str(delimiter).strip().lower()
+        )
+
+        if key not in _DELIMITER_NAMES:
             raise ValueError(
                 f"The delimiter must be a comma, a semicolon, a tab or "
                 f"whitespace, got {delimiter!r}."
             )
 
-        delimiter = _DELIMITER_NAMES[delimiter]
+        delimiter = _DELIMITER_NAMES[key]
     else:
-        delimiter = _detect(lines[0][1], lines[1][1])
+        delimiter = _detect(lines[0][1], lines[min(1, len(lines) - 1)][1])
+
+    header = _header_line(lines[0], comments, delimiter)
+
+    if header is not lines[0]:
+        lines.insert(0, header)
+
+    if len(lines) < 2:
+        raise ValueError(f"{path.name} has a header but no rows.")
 
     if delimiter is None:
         headers = _split_whitespace_header(lines[0][1])
@@ -1526,7 +1574,10 @@ def command(args):
     try:
         columns, meta = read_map(args.map) if args.map else ({}, {})
 
-        settings = {}
+        # What the command line gives replaces what the map file gives,
+        # whatever the case of the key, so we keep each key under its
+        # lower-case form until the end.
+        given = {str(key).lower(): (key, value) for key, value in meta.items()}
 
         for item in args.set or []:
             key, equals, value = item.partition("=")
@@ -1534,24 +1585,15 @@ def command(args):
             if not equals or not key.strip():
                 raise ValueError(f"--set takes key=value, got '{item}'.")
 
-            settings[key.strip()] = value.strip()
+            given[key.strip().lower()] = (key.strip(), value.strip())
 
         if args.type:
-            settings["device_type"] = args.type
+            given["device_type"] = ("device_type", args.type)
 
         if args.W:
-            settings["W"] = args.W
+            given["w"] = ("W", args.W)
 
-        # What the command line gives replaces what the map file gives,
-        # whatever the case of the key.
-        lowered = {key.lower() for key in settings}
-        meta = {
-            key: value for key, value in meta.items()
-            if str(key).lower() not in lowered
-        }
-        meta.update(settings)
-
-        given = {str(key).lower() for key in meta}
+        meta = dict(given.values())
 
         if "device_type" not in given:
             raise ValueError(

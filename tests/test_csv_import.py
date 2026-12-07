@@ -389,6 +389,43 @@ def test_tabs_and_a_decimal_comma(tmp_path):
     assert result.grid.delimiter == "tab-separated"
 
 
+def test_a_header_in_a_comment_as_numpy_writes_it(tmp_path):
+    names = ["ID", "GM", "GDS"]
+    rows = _rows(names)
+
+    data = np.array([
+        [row[key] for key in ["L", "VSB", "VDS", "VGS", *names]]
+        for row in rows
+    ])
+
+    path = tmp_path / "savetxt.csv"
+    np.savetxt(path, data, delimiter=",", header="L,VSB,VDS,VGS,ID,GM,GDS")
+
+    assert path.read_text().startswith("# L,VSB,VDS,VGS,ID,GM,GDS\n")
+
+    result = import_csv(path, meta=NFET, output=tmp_path / "savetxt.npz")
+
+    _assert_matches(result.path, names)
+    assert result.grid.rows == len(rows)
+
+
+def test_a_file_without_a_header_is_refused(tmp_path):
+    path = tmp_path / "bare.csv"
+    path.write_text(
+        "1e-6,0,0.5,0.6,1e-5,1e-4,1e-6\n"
+        "1e-6,0,0.5,0.7,2e-5,2e-4,2e-6\n"
+    )
+
+    with pytest.raises(ValueError) as error:
+        read_csv_grid(path)
+
+    assert str(error.value) == (
+        "Line 1 holds numbers rather than the names of the columns. The "
+        "first line that isn't a comment has to be a header, such as "
+        "L,VSB,VDS,VGS,ID,GM,GDS."
+    )
+
+
 def test_shuffled_rows_give_the_same_table(tmp_path):
     names = ["ID", "GM", "GDS", "GMB", "VTH"]
     header = ["L", "VSB", "VDS", "VGS", *names]
@@ -1045,6 +1082,29 @@ def test_moslut_import_csv_float64(tmp_path, capsys):
     )
 
 
+def test_the_command_line_replaces_the_map_files_meta(tmp_path, capsys):
+    map_file = tmp_path / "map.toml"
+    map_file.write_text(
+        "[meta]\ndevice_type = \"pfet\"\nw = 5e-6\ncorner = \"ss\"\n"
+    )
+
+    output = tmp_path / "x.npz"
+
+    status = main([
+        "import", "csv", str(_basic(tmp_path)), "-o", str(output),
+        "--map", str(map_file), "--type", "nfet", "--W", "2u",
+        "--set", "Corner=tt", "--delimiter", "Comma",
+    ])
+
+    assert status == 0, capsys.readouterr()
+
+    info = database.describe(output)
+
+    assert info["device_type"] == "nfet"
+    assert info["W"] == pytest.approx(2e-6)
+    assert info["corner"] == "tt"
+
+
 def test_moslut_import_csv_reports_an_error(tmp_path, capsys):
     rows = _rows(["ID", "GM", "GDS"])
     rows.append(dict(rows[0]))
@@ -1073,6 +1133,8 @@ def test_moslut_import_csv_reports_an_error(tmp_path, capsys):
          "moslut import: --set takes key=value, got 'vdd'."),
         (["--type", "nfet", "--W", "2u", "--delimiter", "pipe"],
          "moslut import: The delimiter must be a comma"),
+        (["--type", "nfet", "--set", "w=2u", "--W", "3u", "--set", "L=1u"],
+         "moslut import: L is both a column ('L') and a single value"),
     ],
 )
 def test_moslut_import_csv_says_what_is_missing(
