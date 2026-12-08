@@ -13,6 +13,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import types
 import warnings
 
 import numpy as np
@@ -1383,6 +1384,22 @@ def test_the_read_command_in_the_readme_works_from_the_deck(tmp_path, monkeypatc
 
     assert cli.main(arguments[1:] + ["--dtype", "float64"]) == 0, capsys.readouterr().err
     _assert_table(folder / "demo_nfet_03v3_typical.npz", expected, "nfet")
+
+
+def test_the_read_command_names_the_profile_as_the_shell_takes_it(monkeypatch):
+    # On Windows the command is typed into cmd, which doesn't take single
+    # quotes, or PowerShell, and the backslashes of the path are a part
+    # of it, so there it is put in double quotes.
+    path = r"C:\Users\Jane Doe\pdks\mypdk.toml"
+
+    monkeypatch.setattr(spectre, "os", types.SimpleNamespace(name="nt"))
+
+    assert spectre._quoted(path) == f'"{path}"'
+    assert shlex.split(spectre._quoted(path)) == [path]
+
+    monkeypatch.setattr(spectre, "os", types.SimpleNamespace(name="posix"))
+
+    assert spectre._quoted("/srv/my pdks/mypdk.toml") == "'/srv/my pdks/mypdk.toml'"
 
 
 def test_the_read_command_reports_a_problem_plainly(profile, tmp_path, capsys):

@@ -534,6 +534,22 @@ def _pattern(path):
     return "[[:space:]]" + "".join(parts)
 
 
+def _quoted(path):
+    """
+    `path` as it is typed into the shell that runs the read command on
+    this machine. That is sh on Linux and macOS, where shlex.quote()
+    quotes it, while on Windows it is cmd or PowerShell, where cmd
+    doesn't take single quotes and a backslash is a part of the path, so
+    there we put it in double quotes, which no Windows file name can
+    hold.
+    """
+
+    if os.name == "nt":
+        return f'"{path}"'
+
+    return shlex.quote(path)
+
+
 def write_deck(profile, device, corner=None, pdk_root=None):
     """
     The files of a Spectre characterisation of `device` at `corner`, as
@@ -595,7 +611,7 @@ def write_deck(profile, device, corner=None, pdk_root=None):
         device=device.name,
         profile=profile.name,
         profile_arg=(
-            shlex.quote(str(Path(profile.path).resolve()))
+            _quoted(str(Path(profile.path).resolve()))
             if profile.path else profile.name
         ),
         corner=corner,
