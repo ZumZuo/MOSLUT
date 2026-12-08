@@ -88,13 +88,14 @@ class DesignKit:
     characterise" records them from the PDK profile, and a value given
     here wins over the table's. They are in SI units, avt in V*m and
     abeta in m, and the kit warns when one is so far outside the range
-    of a real process that it was most likely given in mV*um or %*um.
-    mismatch_dl and mismatch_dw apply to both devices when given. A
-    device with no avt or abeta from either place can still be sized
-    and analysed, but every sigma_* raises MissingQuantity for it and
-    the blocks leave their mismatch metrics out. With no offsets from
-    either place we take them as zero, which is the drawn area that
-    Pelgrom's law is usually quoted against.
+    of a real process that it was most likely given in mV*um or %*um,
+    and refuses a negative one with a ValueError. mismatch_dl and
+    mismatch_dw apply to both devices when given. A device with no avt
+    or abeta from either place can still be sized and analysed, but
+    every sigma_* raises MissingQuantity for it and the blocks leave
+    their mismatch metrics out. With no offsets from either place we
+    take them as zero, which is the drawn area that Pelgrom's law is
+    usually quoted against.
 
     VDD may be left out when both tables record the same supply, and is
     required otherwise.
@@ -182,6 +183,11 @@ class DesignKit:
                     else f"from the {lut.label} table"
                 ),
             )
+
+            # A spread can't be negative, so neither can its coefficient,
+            # and we refuse one rather than give a negative sigma.
+            if note and getattr(self, name) < 0.0:
+                raise ValueError(f"{note}.")
 
             if note:
                 warnings.warn(note, stacklevel=2)
@@ -366,23 +372,30 @@ def _constant(given, lut, name, default=None):
 
 def pelgrom_unit_note(name, value, source=None):
     """
-    What to say about a Pelgrom coefficient, such as "avt_n", that is so
-    far outside the range of a real process that it was most likely
-    given in the wrong unit, or None when it is in range or not given.
-    A coefficient of zero is in no unit, as it is how one leaves a term
-    of the mismatch out, so it gives None as well. `source` says where
-    it came from, as in "given".
+    What to say about a Pelgrom coefficient, such as "avt_n", that is
+    negative or so far outside the range of a real process that it was
+    most likely given in the wrong unit, or None when it is in range or
+    not given. A coefficient of zero is in no unit, as it is how one
+    leaves a term of the mismatch out, so it gives None as well.
+    `source` says where it came from, as in "given". DesignKit refuses a
+    negative coefficient with this note, and warns about the others.
     """
 
     if value is None or value == 0.0:
         return None
 
+    where = f" ({source})" if source else ""
+
+    if value < 0.0:
+        return (
+            f"{name} = {value:g}{where} is negative, and a Pelgrom "
+            f"coefficient can't be"
+        )
+
     low, high, span, unit, example = _PELGROM_RANGE[name.split("_")[0]]
 
-    if low <= abs(value) <= high:
+    if low <= value <= high:
         return None
-
-    where = f" ({source})" if source else ""
 
     return (
         f"{name} = {value:g}{where} is outside the {span} of a real "

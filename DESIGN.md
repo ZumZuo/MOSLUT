@@ -857,7 +857,10 @@ or %·µm would then give a threshold spread of megavolts, so `DesignKit`
 warns when A<sub>VT</sub> is outside 10⁻¹⁰ to 10⁻⁷ V·m or
 A<sub>β</sub> outside 10⁻¹⁰ to 10⁻⁶ m, which covers 0.1 to 100 mV·µm
 and 0.01 to 100 %·µm, and a block that reports mismatch repeats the
-warning in its result.
+warning in its result. A negative coefficient would give a negative
+spread, so `DesignKit` refuses one with a `ValueError`, whether it was
+given or came from a table, while it accepts a coefficient of zero, as
+that is how one leaves a term of the mismatch out.
 
 ```
 σ(I_D)/I_D = √( (g_m/I_D · σ_VT)² + σ_β² )

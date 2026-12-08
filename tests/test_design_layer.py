@@ -15,6 +15,7 @@ from moslut.design import (
     min_area_for_matching,
     mismatch_area,
     new_result,
+    pelgrom_unit_note,
     scale_to_width,
     sigma_id_rel,
     sigma_vth,
@@ -339,6 +340,33 @@ def test_a_coefficient_of_zero_gives_no_unit_warning(kit):
 
     assert result["sigma_vth_in"] == 0.0
     assert not any("wrong unit" in w for w in result["warnings"])
+
+
+def test_a_negative_coefficient_is_refused(kit, minimal_kit, tmp_path):
+    # A spread can't be negative, and a negative coefficient would give
+    # a negative sigma, so the kit refuses it, whether it was given or
+    # came from the table.
+    with pytest.raises(ValueError) as given:
+        DesignKit(nmos=kit.nmos, pmos=kit.pmos, VDD=3.3, avt_n=-5e-9)
+
+    assert str(given.value) == (
+        "avt_n = -5e-09 (given) is negative, and a Pelgrom coefficient "
+        "can't be."
+    )
+
+    nmos = MOSLUT.load(
+        write_reduced_lut(
+            tmp_path / "negative.npz", keep=MINIMAL_ARRAYS,
+            meta={"avt": 5e-9, "abeta": -5e-9},
+        )
+    )
+
+    with pytest.raises(ValueError, match=r"^abeta_n = -5e-09 \(from the "):
+        DesignKit(nmos=nmos, pmos=minimal_kit.pmos)
+
+    assert pelgrom_unit_note("avt_p", -1e-12) == (
+        "avt_p = -1e-12 is negative, and a Pelgrom coefficient can't be"
+    )
 
 
 def test_offsets_are_each_devices_own(minimal_kit, tmp_path):
