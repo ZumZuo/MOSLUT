@@ -24,6 +24,7 @@ import urllib.request
 from http.server import ThreadingHTTPServer
 from urllib.parse import urlsplit
 
+import numpy as np
 import pytest
 
 from conftest import PELGROM, write_lut
@@ -1850,8 +1851,62 @@ def test_block_inversion_takes_vstar():
     assert by_gmid["gm_id"] == pytest.approx(12.5)
     assert by_vstar["gm_id"] == pytest.approx(12.5)
 
-    with pytest.raises(ValueError, match="Did you mean 160m"):
+    with pytest.raises(ValueError) as caught:
         _to_si(fields, {"gm_id": "160", "gm_id_by": "V*"})
+
+    assert str(caught.value) == (
+        "Inversion: V* = 160 is 160 V, as values are in SI units, and a "
+        "suffix such as u, n or m gives the scale. Did you mean 160m "
+        "(160 mV)?"
+    )
+
+
+def test_a_block_form_holds_v_star_to_what_the_tables_reach(api):
+    kit = api.session.kit()
+    fields = BLOCK_FORMS["differential_pair"]
+    low = 2.0 / max(
+        float(np.nanmax(lut.get("gm_id"))) for lut in (kit.nmos, kit.pmos)
+    )
+
+    # Five volts is past the supply, and five millivolts past the
+    # highest gm/ID, so no scale is offered, only the range.
+    with pytest.raises(ValueError) as caught:
+        _to_si(fields, {"gm_id": "5", "gm_id_by": "V*"}, kit)
+
+    assert str(caught.value) == (
+        f"Inversion: V* = 5 is outside the V* the tables reach, "
+        f"{math.ceil(low * 1e4) / 10:.3g}m to 3.3."
+    )
+
+    assert _to_si(fields, {"gm_id": "150m", "gm_id_by": "V*"}, kit)[
+        "gm_id"
+    ] == pytest.approx(2.0 / 0.15)
+
+
+def test_a_block_form_holds_its_lengths_and_biases_in_its_own_units(api):
+    kit = api.session.kit()
+    lut = kit.nmos
+
+    with pytest.raises(ValueError) as caught:
+        api.block({"block": "ota_5t", "values": {"L_in": "20"}})
+
+    assert str(caught.value) == (
+        f"Input length = 20 µm is outside the lengths the tables hold, "
+        f"{lut.L[0] * 1e6:.3g} µm to "
+        f"{math.floor(lut.L[-1] * 1e8) / 100:.3g} µm."
+    )
+
+    with pytest.raises(ValueError) as caught:
+        api.block({"block": "source_follower", "values": {"VSB": "1.5"}})
+
+    assert str(caught.value) == (
+        f"Body bias = 1.5 V is outside the VSB the tables hold, 0 V to "
+        f"{lut.VSB[-1]:.3g} V."
+    )
+
+    # The corners take the same form.
+    with pytest.raises(ValueError, match=r"^Input length = 20 µm"):
+        api.corners({"block": "ota_5t", "values": {"L_in": "20"}})
 
 
 # ----------------------------------------------------------------------

@@ -1311,8 +1311,91 @@ def _present(mapping, keys):
 # Request handling
 # ----------------------------------------------------------------------
 
-def _to_si(fields, payload):
-    """Convert a submitted form into SI keyword arguments."""
+# The fields of a block form that hold a bias of the device, which is
+# held to that axis of the tables.
+_FIELD_AXES = {
+    "VSB": "VSB", "VDS": "VDS", "VDS_in": "VDS", "VDS_cas": "VDS",
+    "VDS_out": "VDS",
+}
+
+# What an inversion field takes as V* without the tables to go by, in V,
+# which is from a gm/ID of 40 (past any device) up to 3 V.
+_INVERSION_BOUNDS = (0.05, 3.0)
+
+
+def _kit_tables(kit):
+    return [kit.device(name) for name in ("nfet", "pfet")]
+
+
+def _inversion_bounds(kit):
+    """
+    The V* an inversion field may take, from the highest gm/ID that
+    either table reaches up to the supply, in V.
+    """
+
+    if kit is None:
+        return _INVERSION_BOUNDS
+
+    reach = [
+        _span(lut, "gm_id", per_width=False, valid=False)
+        for lut in _kit_tables(kit)
+    ]
+    reach = [found[1] for found in reach if found is not None]
+
+    if not reach:
+        return _INVERSION_BOUNDS
+
+    top = max(
+        float(lut.vdd) if lut.vdd else float(lut.VGS[-1])
+        for lut in _kit_tables(kit)
+    )
+
+    return 2.0 / max(reach), top
+
+
+def _field_refusal(field, raw, number, kit):
+    """
+    Why a length or a bias typed in a block form, in the field's own
+    unit, lies outside both tables, with the range in that unit, or
+    None. Either table holding it is enough, as the form doesn't say
+    which device a field is for.
+    """
+
+    if kit is None:
+        return None
+
+    if field.get("unit") == "um":
+        axis, what, suffix, unit = "L", "the lengths", "u", "m"
+    elif field["name"] in _FIELD_AXES:
+        axis = _FIELD_AXES[field["name"]]
+        what, suffix, unit = f"the {axis}", "", "V"
+    else:
+        return None
+
+    low = min(float(getattr(lut, axis)[0]) for lut in _kit_tables(kit))
+    high = max(float(getattr(lut, axis)[-1]) for lut in _kit_tables(kit))
+    value = number * scales.factor(suffix)
+
+    if low <= value <= high:
+        return None
+
+    shown = f"{str(raw).strip()} {scales.prefix(suffix)}{unit}"
+
+    return (
+        f"{field['label']} = {shown} is outside {what} the tables hold, "
+        f"{scales.span_in(low, high, suffix, unit)}."
+    )
+
+
+def _to_si(fields, payload, kit=None):
+    """
+    Convert a submitted form into SI keyword arguments.
+
+    With the `kit` of the tables it is for, a V* in an inversion field
+    is held to what the tables reach, and a length or a bias to their
+    axes, so that a value outside them is refused in the words and the
+    unit of the form, rather than by the table in metres.
+    """
 
     values = {}
 
@@ -1343,10 +1426,17 @@ def _to_si(fields, payload):
             )
 
             if payload.get(field["chooser"]) == "V*":
-                if not 0 < number < 3:
-                    raise ValueError(
-                        f"{field['label']}: V* = {number:g} V is not an "
-                        f"inversion level. Did you mean {number:g}m?"
+                low, high = _inversion_bounds(kit)
+
+                if not low <= number <= high:
+                    text = str(raw)
+
+                    raise OutOfRange(
+                        f"{field['label']}: " + _scale_message(
+                            "V*", [text], [number], (low, high),
+                            _rescaled("V*", [text], [number], (low, high)),
+                            "the V* the tables reach", "V",
+                        )
                     )
 
                 number = 2.0 / number
@@ -1355,6 +1445,11 @@ def _to_si(fields, payload):
             continue
 
         number = float(raw)
+
+        refused = _field_refusal(field, raw, number, kit)
+
+        if refused:
+            raise OutOfRange(refused)
 
         scale = UNIT_SCALE.get(field.get("unit"))
 
@@ -4492,7 +4587,7 @@ class Api:
 
         kit = self.session.kit(payload.get("corner"))
 
-        values = _to_si(BLOCK_FORMS[name], payload.get("values", {}))
+        values = _to_si(BLOCK_FORMS[name], payload.get("values", {}), kit)
 
         # We drop blanks so that the library's own defaults apply.
         values = {
@@ -4765,7 +4860,10 @@ class Api:
                 f"{', '.join(BLOCK_ORDER)}."
             )
 
-        values = _to_si(BLOCK_FORMS[name], payload.get("values", {}))
+        values = _to_si(
+            BLOCK_FORMS[name], payload.get("values", {}),
+            corner_set.nominal_kit,
+        )
         values = {
             key: value
             for key, value in values.items()
