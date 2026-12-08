@@ -1090,6 +1090,13 @@ extreme. A
 corner at which the design cannot be biased is recorded rather than
 treated as an error.
 
+The nominal corner, which the interface shows unless another is chosen
+and which `worst_case()` measures the spread against, is `typical`,
+else `tt`, else any corner whose name is one of these in another case
+(such as `TT`, as many commercial PDKs name it) or `nom` or `typ`. A
+set with none of these takes its first corner as the nominal one and
+says so with a warning, unless `nominal=` is given.
+
 Across `typical`, `ff` and `ss` the diode drop of a 1:2 NFET mirror at
 g<sub>m</sub>/I<sub>D</sub> = 10 V⁻¹ and L = 1 µm spans 0.73 V to
 0.94 V while V* does not change, which is expected as V* is

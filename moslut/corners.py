@@ -496,6 +496,36 @@ def _tables_named(directory, pattern, corners):
     return paths, missing
 
 
+def _nominal_of(corners):
+    """
+    The nominal corner of a set given none, which is typical, else tt,
+    else any corner whose name is one of these in another case or one of
+    typical's aliases (TT, Typical, nom or typ). With none of these we
+    take the first corner and warn, as the interface shows the nominal
+    corner and worst_case() measures the spread against it.
+    """
+
+    names = list(corners)
+
+    for name in ("typical", "tt"):
+        if name in names:
+            return name
+
+    for name in names:
+        if _canonical(name) == "typical":
+            return name
+
+    if len(names) > 1:
+        warnings.warn(
+            f"None of the corners {_spoken(names)} is typical, tt or nom, "
+            f"so {names[0]} is taken as the nominal one. Give nominal= "
+            f"to choose another.",
+            stacklevel=3,
+        )
+
+    return names[0]
+
+
 def _check_one_supply(pairs):
     """
     Raise ValueError when the corners' tables record different supplies,
@@ -582,14 +612,7 @@ class CornerSet:
         self.kits = dict(kits)
 
         if nominal is None:
-            nominal = next(
-                (
-                    name
-                    for name in ("typical", "tt")
-                    if name in self.kits
-                ),
-                next(iter(self.kits)),
-            )
+            nominal = _nominal_of(self.kits)
 
         if nominal not in self.kits:
             raise ValueError(

@@ -195,7 +195,8 @@ def test_tables_are_grouped_by_what_they_record_not_their_names(tmp_path):
     assert pairs["ss"]["pfet"]["path"].name == "a_pfet.npz"
     assert found.notes == []
 
-    corner_set = CornerSet.from_tables(pairs, VDD=3.3)
+    with pytest.warns(UserWarning, match="ff is taken as the nominal one"):
+        corner_set = CornerSet.from_tables(pairs, VDD=3.3)
 
     assert sorted(corner_set) == ["ff", "ss"]
     assert corner_set["ss"].nmos.device_type == "nfet"
@@ -709,3 +710,54 @@ def test_a_corner_without_the_chosen_devices_is_said_to_be_missing(
     assert corner_set.missing == {
         "ff": ["nfet_03v3 table", "pfet_03v3 table"],
     }
+
+
+# ----------------------------------------------------------------------
+# The nominal corner
+# ----------------------------------------------------------------------
+
+class _Kit:
+    pass
+
+
+@pytest.mark.parametrize(
+    "names, nominal",
+    [
+        (("FF", "SS", "TT"), "TT"),
+        (("fast", "nom", "slow"), "nom"),
+        (("ff", "Typical"), "Typical"),
+        (("TYP", "ss"), "TYP"),
+        # typical wins over its aliases, as it did.
+        (("tt", "typical"), "typical"),
+    ],
+)
+def test_the_nominal_corner_is_found_in_any_case_and_alias(names, nominal):
+    import warnings
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        corner_set = CornerSet({name: _Kit() for name in names})
+
+    assert corner_set.nominal == nominal
+
+
+def test_a_nominal_corner_that_is_not_found_is_said_to_be_taken():
+    import warnings
+
+    kits = {name: _Kit() for name in ("tm", "wp", "ws")}
+
+    with pytest.warns(
+        UserWarning,
+        match=r"None of the corners tm, wp and ws is typical, tt or nom, so "
+        r"tm is taken as the nominal one\. Give nominal= to choose another\.",
+    ):
+        corner_set = CornerSet(kits)
+
+    assert corner_set.nominal == "tm"
+
+    # Given, or with no other corner to choose, there is nothing to say.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+
+        assert CornerSet(kits, nominal="ws").nominal == "ws"
+        assert CornerSet({"ss": _Kit()}).nominal == "ss"
