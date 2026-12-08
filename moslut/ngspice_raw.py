@@ -163,7 +163,7 @@ def _check_header(info, plot_index):
 
     if "complex" in info["flags"].lower():
         raise ValueError(
-            f"Plot {plot_index}: complex data is not supported; the "
+            f"Plot {plot_index}: complex data is not supported, as the "
             f"characterisation sweeps are DC and therefore real."
         )
 

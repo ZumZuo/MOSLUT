@@ -188,7 +188,7 @@ class DesignTable:
 
         if extra:
             raise ValueError(
-                f"grid() needs exactly two swept variables; this "
+                f"grid() needs exactly two swept variables, but this "
                 f"table also varies {sorted(extra)}. Filter the "
                 f"table down or sweep only two variables."
             )

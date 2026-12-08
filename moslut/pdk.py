@@ -574,8 +574,8 @@ def load(name_or_path):
 
     if unknown:
         raise ValueError(
-            f"{path.name} [defaults] has {', '.join(sorted(unknown))}; only "
-            f"temperature and corners go there."
+            f"{path.name} [defaults] has {', '.join(sorted(unknown))}, but "
+            f"only temperature and corners go there."
         )
 
     devices = data.get("devices", {})

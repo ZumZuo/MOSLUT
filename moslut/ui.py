@@ -1308,7 +1308,7 @@ def _to_si(fields, payload):
                 if not 0 < number < 3:
                     raise ValueError(
                         f"{field['label']}: V* = {number:g} V is not an "
-                        f"inversion level; did you mean {number:g}m?"
+                        f"inversion level. Did you mean {number:g}m?"
                     )
 
                 number = 2.0 / number
@@ -2104,7 +2104,7 @@ def parse_slot(text):
 
         if len(parts) != 2:
             raise ValueError(
-                f"'{raw}' is not a range; write it as low:high, "
+                f"'{raw}' is not a range. Write it as low:high, "
                 f"for example 100m:400m."
             )
 
@@ -2112,7 +2112,7 @@ def parse_slot(text):
 
         if not high > low:
             raise ValueError(
-                f"'{raw}' runs the wrong way; a range needs "
+                f"'{raw}' runs the wrong way, as a range needs "
                 f"low:high with low below high."
             )
 
@@ -2158,13 +2158,13 @@ def _sane(name, value):
 
         if abs(value) > ceiling:
             raise ValueError(
-                f"{label} = {value:g} is not a device value; did you "
+                f"{label} = {value:g} is not a device value. Did you "
                 f"mean {example}? Slots take SI units with SPICE "
                 f"suffixes."
             )
 
     if value < 0:
-        raise ValueError(f"{name} cannot be negative; got {value:g}.")
+        raise ValueError(f"{name} cannot be negative (got {value:g}).")
 
     return value
 
@@ -2243,13 +2243,13 @@ def _slots_from_rows(rows, tables=()):
                 raise ValueError(
                     f"{variable} is read off the operating point, so it "
                     f"can only be swept (low:high) to put it on the x "
-                    f"axis; to hold it, pin a bias instead."
+                    f"axis. To hold it, pin a bias instead."
                 )
 
             if slots["x"] is not None:
                 raise ValueError(
-                    f"{slots['x'][0]} is already on the x axis; a chart "
-                    f"has one."
+                    f"{slots['x'][0]} is already on the x axis, and a "
+                    f"chart has only one."
                 )
 
             slots["x"] = (variable, value)
@@ -2348,7 +2348,7 @@ def _plan_chart(kit, slots, device):
 
     if len(swept_size) == 2:
         raise ValueError(
-            "ID and W cannot both be swept; hold one and the other "
+            "ID and W cannot both be swept. Hold one, and the other "
             "moves the current density."
         )
 
@@ -2496,7 +2496,8 @@ def _plan_chart(kit, slots, device):
     if on_axis is not None and ranges:
         raise ValueError(
             f"{on_axis[0]} is on the x axis, so the other rows must be "
-            f"numbers; {' and '.join(ranges)} cannot be swept as well."
+            f"numbers, and {' and '.join(ranges)} cannot be swept as "
+            f"well."
         )
 
     if on_axis is None and not ranges:
@@ -2605,7 +2606,7 @@ def _plan_chart(kit, slots, device):
                 if density is not None and "L_values" in held:
                     raise ValueError(
                         "With VGS swept and ID and W held, the length "
-                        "is what gets solved; the L row is one "
+                        "is what gets solved, so the L row is one "
                         "constraint too many."
                     )
 
@@ -2743,7 +2744,7 @@ def _given_from_rows(rows, lut):
         if kind == "range":
             raise ValueError(
                 f"{variable} holds a range. A range is a sweep, and "
-                f"sweeps are drawn on the Plots tab; here give one "
+                f"sweeps are drawn on the Plots tab. Here give one "
                 f"value, or a comma list for one column per value."
             )
 
@@ -2755,9 +2756,9 @@ def _given_from_rows(rows, lut):
         if kind == "list":
             if varied is not None:
                 raise ValueError(
-                    f"{varied[0]} and {variable} both hold lists; only "
-                    f"one row can, and each of its values becomes a "
-                    f"column."
+                    f"{varied[0]} and {variable} both hold lists, but "
+                    f"only one row can, and each of its values becomes "
+                    f"a column."
                 )
 
             varied = (variable, values)
@@ -3514,8 +3515,8 @@ class Api:
 
         if varied is not None:
             raise ValueError(
-                f"{varied[0]} holds a list; matching takes one value "
-                f"per row."
+                f"{varied[0]} holds a list, but matching takes one "
+                f"value per row."
             )
 
         if any(name == "L" for name, _ in given):
@@ -3801,7 +3802,7 @@ class Api:
 
             if not quantities:
                 raise ValueError(
-                    f"Chart {number} has no trace; press Plot beside a "
+                    f"Chart {number} has no trace. Press Plot beside a "
                     f"quantity, or type an expression."
                 )
 
@@ -3841,7 +3842,7 @@ class Api:
         if contour is not None:
             if len(charts) != 1:
                 raise ValueError(
-                    "A gm/ID-by-length map is a figure of its own; "
+                    "A gm/ID-by-length map is a figure of its own, so "
                     "draw it as the only chart."
                 )
 

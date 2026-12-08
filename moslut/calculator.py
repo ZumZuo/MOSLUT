@@ -466,9 +466,9 @@ def _count_check(bias, facts, anchor):
         held = pinned + labels
         raise ConstraintError(
             f"{', '.join(held)} are {len(held)} facts, but only the gate "
-            f"and the length are free to satisfy them; one too many. "
-            f"Two size quantities count as one fact (their ratio), so "
-            f"ID and W together fix the current density."
+            f"and the length are free to satisfy them, which is one too "
+            f"many. Two size quantities count as one fact (their ratio), "
+            f"so ID and W together fix the current density."
         )
 
     if len(facts) == needed:
@@ -543,8 +543,8 @@ def _reach(fact, span, where):
     low, high = (bound + fact.target for bound in span)
 
     return (
-        f"{fact.label} = {fact.target:.4g} is not reached {where}; "
-        f"the table spans {low:.4g} to {high:.4g} there."
+        f"{fact.label} = {fact.target:.4g} is not reached {where}, "
+        f"as the table spans {low:.4g} to {high:.4g} there."
     )
 
 
@@ -591,8 +591,8 @@ def _solve_gate(lut, fact, *, L, VDS, VSB, use_valid, notes, coarse=False):
     if len(roots) > 1 and notes is not None:
         notes.append(
             f"{fact.label} = {fact.target:.4g} is met at more than one "
-            f"gate voltage ({', '.join(f'{v:.3f} V' for v in roots)}); "
-            f"the lowest is used. Pin VGS to choose another."
+            f"gate voltage ({', '.join(f'{v:.3f} V' for v in roots)}), "
+            f"and the lowest is used. Pin VGS to choose another."
         )
 
     return _Point(lut, L=L, VDS=VDS, VSB=VSB, use_valid=use_valid,
@@ -608,8 +608,8 @@ def _solve_length(lut, residual_at, label, notes, grid):
     if len(roots) > 1:
         notes.append(
             f"More than one length fits "
-            f"({', '.join(f'{L * 1e6:.4g} µm' for L in roots)}); "
-            f"the shortest is used. Pin L to choose another."
+            f"({', '.join(f'{L * 1e6:.4g} µm' for L in roots)}), "
+            f"and the shortest is used. Pin L to choose another."
         )
 
     return roots[0]
@@ -751,7 +751,7 @@ def _calculate(lut, given, *, use_valid):
         if not np.isfinite(reference) or reference <= 0:
             raise ValueError(
                 f"{label} is zero at this bias, so it cannot set the "
-                f"width; size by another quantity."
+                f"width. Size by another quantity."
             )
 
         ratio = (target / reference) ** (1.0 / power)

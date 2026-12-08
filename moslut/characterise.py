@@ -274,8 +274,8 @@ def validate_plot_grid(
     if len(vectors["v(g)"]) != expected_points:
         raise ValueError(
             f"Plot {plot_index} contains "
-            f"{len(vectors['v(g)'])} points; expected "
-            f"{expected_points} = {len(VDS)} x {len(VGS)}."
+            f"{len(vectors['v(g)'])} points, but "
+            f"{expected_points} = {len(VDS)} x {len(VGS)} were expected."
         )
 
 
@@ -891,7 +891,7 @@ def build_lut(
         if not np.allclose(values, values[0], rtol=1e-9):
             raise ValueError(
                 f"{name} differs between plots "
-                f"({values.min():g} to {values.max():g}); it is "
+                f"({values.min():g} to {values.max():g}), but it is "
                 f"expected to be one value for the whole sweep."
             )
 
@@ -903,8 +903,8 @@ def build_lut(
 
         if np.any(np.isnan(values)):
             raise ValueError(
-                f"{name} was not recorded at every length; "
-                f"{int(np.sum(np.isnan(values)))} of {n_l} are "
+                f"{name} was not recorded at every length, with "
+                f"{int(np.sum(np.isnan(values)))} of {n_l} "
                 f"missing."
             )
 

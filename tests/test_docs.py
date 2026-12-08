@@ -50,6 +50,74 @@ def test_no_double_hyphen_is_used_as_a_dash(path):
     assert dashed == []
 
 
+# The "; " that are code rather than prose, which are the content types of
+# the interface's replies and the separator that moslut pdk show puts
+# between a simulator's options, as those are netlist lines.
+_CODE_SEMICOLONS = {
+    ("ui.py", "text/plain; charset=utf-8"),
+    ("ui.py", "text/html; charset=utf-8"),
+    ("pdk_tools.py", "; "),
+}
+
+
+def _docstrings(tree):
+    return {
+        id(node.body[0].value)
+        for node in ast.walk(tree)
+        if isinstance(
+            node,
+            (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef),
+        )
+        and node.body
+        and isinstance(node.body[0], ast.Expr)
+        and isinstance(node.body[0].value, ast.Constant)
+        and isinstance(node.body[0].value.value, str)
+    }
+
+
+def _prose(module, text):
+    """A string literal of a module without the parts of it that are code."""
+
+    if (module, text) in _CODE_SEMICOLONS:
+        return ""
+
+    if module == "spectre.py" and text.startswith("#!/bin/sh"):
+        # The run.sh template is shell, where "; then" and "; do" close
+        # a test or a loop header, while its comments are prose.
+        return re.sub(r"; (then|do)\b", "", text)
+
+    if module == "ui_page.py" and text.startswith("<!doctype html>"):
+        # The page's style sheet, its script and its HTML entities (such
+        # as &middot;) are code, which leaves the help and the labels.
+        text = re.sub(r"<(style|script)>.*?</\1>", "", text, flags=re.S)
+
+        return re.sub(r"&#?\w+;", "", text)
+
+    return text
+
+
+@pytest.mark.parametrize(
+    "module", sorted(path.name for path in (ROOT / "moslut").glob("*.py")),
+)
+def test_no_message_joins_its_clauses_with_a_semicolon(module):
+    # The messages, warnings, assumptions and notes that moslut shows
+    # join their clauses with commas or full stops, as the docs do, so a
+    # "; " in a string literal is only allowed where it is code.
+    tree = ast.parse((ROOT / "moslut" / module).read_text(encoding="utf-8"))
+    docstrings = _docstrings(tree)
+
+    joined = [
+        node.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and id(node) not in docstrings
+        and "; " in _prose(module, node.value)
+    ]
+
+    assert joined == []
+
+
 # A line of "What it offers", as moslut check prints it.
 _OFFER = re.compile(r"^  (yes|no)\s+(.+?)(?::\s(.*))?$")
 

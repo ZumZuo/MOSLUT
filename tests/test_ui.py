@@ -361,7 +361,7 @@ def test_plot_reads_spice_suffixes_and_refuses_a_bare_length(api):
     assert api.plot({"charts": [_chart(lut, rows)]})["chart"]["panels"]
 
     # A length of "2" is two metres, which is never what was meant.
-    with pytest.raises(ValueError, match="did you mean"):
+    with pytest.raises(ValueError, match="Did you mean"):
         api.plot({"charts": [_chart(lut, {**rows, "L": "2"})]})
 
 
@@ -1770,7 +1770,7 @@ def test_block_inversion_takes_vstar():
     assert by_gmid["gm_id"] == pytest.approx(12.5)
     assert by_vstar["gm_id"] == pytest.approx(12.5)
 
-    with pytest.raises(ValueError, match="did you mean 160m"):
+    with pytest.raises(ValueError, match="Did you mean 160m"):
         _to_si(fields, {"gm_id": "160", "gm_id_by": "V*"})
 
 

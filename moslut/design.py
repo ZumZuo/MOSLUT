@@ -481,7 +481,7 @@ def scale_to_width(device, quantity):
 
     if quantity in _ALREADY_SCALED:
         raise ValueError(
-            f"'{quantity}' is already scaled to W by size(); "
+            f"'{quantity}' is already scaled to W by size(), so "
             f"rescaling it would apply the width ratio twice. "
             f"Use device['{quantity}'] directly."
         )
@@ -1370,7 +1370,7 @@ def check_saturation(result, device, VDS_actual, name):
         warn(
             result,
             f"{name}:  V_DS = {VDS_actual:.3f} V  is below  "
-            f"V* = {vstar:.3f} V;  the device is not in strong "
+            f"V* = {vstar:.3f} V,  so the device is not in strong "
             f"saturation and its gds is unreliable",
         )
 

@@ -448,8 +448,8 @@ def _pair_body_bias(result, lut, V_tail, VSB_in, name):
         assume(
             result,
             f"{name} bulk is at the rail, so its body bias equals "
-            f"V_tail = {V_tail:.3f} V; pass VSB_in=0 for a pair in "
-            f"its own well",
+            f"V_tail = {V_tail:.3f} V (pass VSB_in=0 for a pair in "
+            f"its own well)",
         )
 
     ceiling = lut.VSB[-1]
@@ -458,8 +458,8 @@ def _pair_body_bias(result, lut, V_tail, VSB_in, name):
         warn(
             result,
             f"{name} body bias {VSB_in:.3f} V exceeds the characterised "
-            f"ceiling of {ceiling:.3f} V; clipped, so the body effect "
-            f"is understated",
+            f"ceiling of {ceiling:.3f} V, so it is clipped and the body "
+            f"effect is understated",
         )
 
         VSB_in = ceiling
@@ -1050,7 +1050,7 @@ def current_mirror(
             warn(
                 result,
                 f"ratio {ratio:g} is not an integer, so the mirror "
-                f"cannot be built from identical unit devices; "
+                f"cannot be built from identical unit devices and its "
                 f"matching will be worse than sigma_id_rel suggests",
             )
 
@@ -1139,8 +1139,8 @@ def current_mirror(
     assume(
         result,
         "mirror_error is the systematic error from VDS_out differing "
-        "from the diode drop; random mismatch is reported separately "
-        "as sigma_id_rel",
+        "from the diode drop, while random mismatch is reported "
+        "separately as sigma_id_rel",
     )
 
     if mismatch:
@@ -1278,7 +1278,7 @@ def common_source(
         if (R is None) == (V_out_dc is None):
             raise ValueError(
                 "A resistive load needs exactly one of R or "
-                "V_out_dc; the other follows from V = I*R."
+                "V_out_dc, as the other follows from V = I*R."
             )
 
         if V_out_dc is None:
@@ -2061,8 +2061,8 @@ def cascode_stage(
         warn(
             result,
             f"the cascode source sits at {VSB_cas:.3f} V, above the "
-            f"characterised VSB ceiling of {lut.VSB[-1]:.3f} V; "
-            f"body effect is held constant above the ceiling",
+            f"characterised VSB ceiling of {lut.VSB[-1]:.3f} V, so "
+            f"its body effect is held constant above the ceiling",
         )
 
         assume(
@@ -2224,7 +2224,7 @@ def cascode_stage(
 
     assume(
         result,
-        "Av_ideal_load assumes an infinite-impedance load; include "
+        "Av_ideal_load assumes an infinite-impedance load, so include "
         "the real load's gds separately",
     )
 
@@ -2583,7 +2583,7 @@ def ota_5t(
     if "PM_est" in bandwidth and PM_est < 45.0:
         warn(
             result,
-            f"estimated phase margin is {PM_est:.1f} deg; increase "
+            f"estimated phase margin is {PM_est:.1f} deg, so increase "
             f"CL, lower GBW, or shrink the load devices",
         )
 
@@ -2702,8 +2702,8 @@ def telescopic_ota(
             warn(
                 result,
                 f"{name} was allocated {allocated:.3f} V of headroom "
-                f"but the LUT starts at VDS = {floor:.3f} V; using "
-                f"the floor, so its gds is taken at more headroom "
+                f"but the LUT starts at VDS = {floor:.3f} V, so the "
+                f"floor is used and its gds is taken at more headroom "
                 f"than the stack budget assumes",
             )
 
@@ -2760,8 +2760,8 @@ def telescopic_ota(
             result,
             f"the input cascode source sits at "
             f"{V_tail + VDS_in:.3f} V, above the characterised VSB "
-            f"ceiling of {in_lut.VSB[-1]:.3f} V; body effect is held "
-            f"constant above the ceiling",
+            f"ceiling of {in_lut.VSB[-1]:.3f} V, so its body effect is "
+            f"held constant above the ceiling",
         )
 
     m_cas = in_lut.size(
