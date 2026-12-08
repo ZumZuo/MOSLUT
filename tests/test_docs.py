@@ -95,3 +95,47 @@ def test_the_examples_take_the_pelgrom_constants_from_the_tables(path):
             "avt_n", "avt_p", "abeta_n", "abeta_p",
             "mismatch_dl", "mismatch_dw",
         }
+
+
+def _anchors(text):
+    """The anchors GitHub gives the headings of a Markdown page."""
+
+    anchors = set()
+    seen = {}
+    fenced = False
+
+    for line in text.splitlines():
+        if line.startswith("```"):
+            fenced = not fenced
+
+        if fenced or not line.startswith("#"):
+            continue
+
+        title = line.lstrip("#").strip()
+        title = re.sub(r"<[^>]+>", "", title)
+        slug = re.sub(r"[^\w\- ]", "", title.lower()).replace(" ", "-")
+
+        count = seen.get(slug, 0)
+        seen[slug] = count + 1
+        anchors.add(slug if count == 0 else f"{slug}-{count}")
+
+    return anchors
+
+
+@pytest.mark.parametrize(
+    "doc",
+    [
+        "README.md", "DESIGN.md", "docs/table-format.md",
+        "docs/importing.md", "environment/README.md",
+    ],
+)
+def test_the_links_within_a_page_reach_a_heading(doc):
+    # A heading reworded changes its anchor, and the contents and the
+    # links that point at it have to follow.
+    text = (ROOT / doc).read_text(encoding="utf-8")
+    anchors = _anchors(text)
+
+    links = re.findall(r"\]\(#([^)]+)\)", text)
+
+    assert links
+    assert [link for link in links if link not in anchors] == []
