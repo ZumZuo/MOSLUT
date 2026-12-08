@@ -171,6 +171,33 @@ def _dc(deck):
     return [line.split() for line in _joined(deck) if line.startswith("dc ")]
 
 
+def _dc_points(deck):
+    """
+    The values each source of the deck's DC sweep goes through, as
+    ngspice 46 steps them (dctrcurv.c): it adds the step to the value
+    and stops once the value is more than 1000 times the machine epsilon
+    past the stop.
+    """
+
+    (tokens,) = _dc(deck)
+    sweeps = {}
+
+    for index in range(1, len(tokens), 4):
+        source = tokens[index]
+        start, stop, step = (_number(v) for v in tokens[index + 1:index + 4])
+
+        values = []
+        value = start
+
+        while value - stop <= 1e3 * np.finfo(float).eps:
+            values.append(value)
+            value += step
+
+        sweeps[source] = values
+
+    return sweeps
+
+
 def _old_sweep(deck):
     """
     The lengths and body biases the old deck's while loops went
@@ -255,7 +282,15 @@ def test_sweep_is_the_old_one(gf180, device):
     assert np.array_equal(new_lengths, np.asarray(gf180.device(device).L))
 
     assert np.array_equal(new_biases, old_biases)
-    assert _dc(_deck(gf180, device)) == _dc(OLD[device])
+
+    # The deck writes the stops half a step past the last value, so we
+    # compare the voltages ngspice goes through, which come from the
+    # start and the step alone, rather than the text.
+    new, old = _dc_points(_deck(gf180, device)), _dc_points(OLD[device])
+
+    assert list(new) == list(old)
+    assert new == old
+    assert [len(values) for values in new.values()] == [331, 33]
 
 
 @pytest.mark.parametrize("device", ["nfet_03v3", "pfet_03v3"])
@@ -383,8 +418,35 @@ def test_scaled_library_gets_lengths_in_its_own_unit(tmp_path):
     assert "if abs(lchk - $lval * 1e-06) > 1e-6 * $lval * 1e-06" in deck
     assert 'set curplottitle = "moslut l=$lval scale=1e-06 vsb=$vsb"' in deck
     assert "@m.xm1.mx[gm]" in deck
-    assert "dc vgs 0 1.8 0.1 vds 0.1 1.8 0.1" in deck
+    assert "dc vgs 0 1.85 0.1 vds 0.1 1.85 0.1" in deck
     assert "XM1 d g 0 b x__n1 L=L_val W=W_val nf=1" in deck
+
+
+@pytest.mark.parametrize("stop", [1.8, 3.3, 5.0])
+def test_a_grid_of_points_keeps_its_last_point(tmp_path, stop):
+    # A step such as 1.8 / 27 is rounded when it is written, and when it
+    # was rounded up, the last value went just past a stop written as
+    # the last value, and ngspice left that point out.
+    lost = []
+
+    for points in range(2, 202):
+        profile = _profile(
+            tmp_path,
+            SCALED.replace(
+                "VGS = { start = 0.0, stop = 1.8, step = 0.1 }",
+                f"VGS = {{ start = 0.0, stop = {stop}, points = {points} }}",
+            ).replace(
+                "VDS = { start = 0.1, stop = 1.8, step = 0.1 }",
+                f"VDS = {{ start = 0.05, stop = {stop}, points = {points} }}",
+            ),
+        )
+
+        swept = _dc_points(_deck(profile, "n1", "tt"))
+
+        if [len(values) for values in swept.values()] != [points, points]:
+            lost.append(points)
+
+    assert lost == []
 
 
 def test_instance_line_without_the_nodes_is_refused(tmp_path):
@@ -891,3 +953,23 @@ def test_a_relative_pdk_folder_is_found_from_where_it_was_given(
     )
 
     assert MOSLUT(table).device == "nch"
+
+
+@needs_only_ngspice
+def test_a_grid_of_points_is_swept_in_full_by_ngspice(tmp_path):
+    # 28 points from 0 to 1.8 V is a step of 0.0666... V, which is
+    # rounded up when it is written.
+    profile = _toy(
+        tmp_path,
+        VGS="VGS = { start = 0.0, stop = 1.8, points = 28 }",
+    )
+
+    table = characterise(
+        profile, "nch", "b4", pdk_root=tmp_path / "pdk",
+        out_dir=tmp_path / "out", verbose=False,
+    )
+
+    lut = MOSLUT(table)
+
+    assert len(lut.VGS) == 28
+    assert lut.VGS[-1] == pytest.approx(1.8, abs=1e-9)

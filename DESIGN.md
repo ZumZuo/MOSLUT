@@ -105,7 +105,7 @@ foreach vsb 0 0.2 0.4 0.6 0.8 1 1.2                ; body bias
     alterparam L_val = $lval
     reset
     save g d b @m.xm1.m0[id] @m.xm1.m0[gm] ...    ; 38 quantities in all
-    dc vgs 0 3.3 0.01 vds 0.1 3.3 0.1
+    dc vgs 0 3.305 0.01 vds 0.1 3.35 0.1
     let lchk = 0
     let lchk = @m.xm1.m0[l]
     if abs(lchk - $lval) > 1e-6 * $lval
@@ -123,6 +123,13 @@ end
 `alterparam` changes a `.param` without re-evaluating the instance
 line, and `reset` then rebuilds the circuit so that the new length
 reaches the device.
+
+Each stop of the DC sweep is written half a step past the last value.
+ngspice steps a sweep by adding the step to the value and stops once
+the value passes the stop, so a step that was rounded up when it was
+written (such as 1.8 V over 27 steps) would otherwise carry the last
+value just past the stop and lose that point, while the voltages it
+goes through depend on the start and the step alone.
 
 `set num_threads=1` is there for speed alone, as ngspice evaluates
 BSIM4 devices on several OpenMP threads by default, and with a single

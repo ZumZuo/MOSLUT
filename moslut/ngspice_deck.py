@@ -94,6 +94,22 @@ def check_root(pdk_root):
         )
 
 
+def _stop(steps):
+    """
+    The stop of a DC sweep as the deck writes it, which is half a step
+    past the last value.
+
+    ngspice steps the sweep by adding the step and stops once the value
+    passes the stop, so a step that was rounded up when it was written
+    would carry the last value just past it and lose that point. Half a
+    step past it keeps the last point and adds none.
+    """
+
+    start, stop, step = steps
+
+    return _voltage(stop + step / 2)
+
+
 def sweep_steps(values, where):
     """
     The start, stop and step of an evenly spaced grid, as the DC sweep
@@ -266,8 +282,8 @@ def write_deck(profile, device, corner, pdk_root, raw_path, *, lengths=None):
         "    reset",
         "    save",
         *save_lines,
-        f"    dc {gate} {_voltage(vgs[0])} {_voltage(vgs[1])} {_voltage(vgs[2])} "
-        f"{drain} {_voltage(vds[0])} {_voltage(vds[1])} {_voltage(vds[2])}",
+        f"    dc {gate} {_voltage(vgs[0])} {_stop(vgs)} {_voltage(vgs[2])} "
+        f"{drain} {_voltage(vds[0])} {_stop(vds)} {_voltage(vds[2])}",
         "    let lchk = 0",
         f"    let lchk = @{path}[l]",
         f"    if abs(lchk - {requested}) > 1e-6 * {requested}",
