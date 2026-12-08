@@ -663,6 +663,9 @@ _PROSE_SYMBOLS = (
     "I_D", "I_out", "I_in", "I_tail", "f_3dB", "f_3db", "f_T", "ft_in",
     "f_p2", "f_p_mirror", "A_mis",
     "W_eff", "L_eff", "A_VT", "PM_est", "SR",
+    # Result keys that the library's sentences name, which the page
+    # writes as their rows are labelled.
+    "Av_ideal_load", "mirror_error", "sigma_id_rel", "vn_in",
 )
 
 # Longest first, so V_DS is matched before V_D.
@@ -698,6 +701,12 @@ _PAGE_PELGROM_HINT = (
 )
 
 
+# The library tells a caller how to put a differential pair in its own
+# well, which the block forms of the page have no field for, so the
+# page leaves that out.
+_LIBRARY_VSB_IN_ADVICE = " (pass VSB_in=0 for a pair in its own well)"
+
+
 def _prose(text):
     """
     A message for the page, which sets it as markup. A table's name
@@ -706,6 +715,7 @@ def _prose(text):
     """
 
     text = text.replace(_LIBRARY_PELGROM_ADVICE, _PAGE_PELGROM_ADVICE)
+    text = text.replace(_LIBRARY_VSB_IN_ADVICE, "")
 
     return typeset(html.escape(text, quote=False))
 
