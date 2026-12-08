@@ -25,7 +25,12 @@ import pytest
 from conftest import REAL_LUTS, real_luts_available
 
 from moslut import MOSLUT, database
-from moslut.blocks import cascode_stage, common_source, ota_5t
+from moslut.blocks import (
+    cascode_stage,
+    common_source,
+    ota_5t,
+    source_follower,
+)
 from moslut.compare import complementary_width_ratio
 from moslut.design import DesignKit, diode_bias
 
@@ -340,7 +345,8 @@ def test_reference_ota_matches_its_measured_operating_point(real_kit):
 # an AC current of 1 A into the node at 1 MHz with every other node held
 # at its DC voltage (the load capacitance included). Summing the
 # terminal totals instead, as the blocks did before, gave 1426.5,
-# 2783.7, 1279.9, 1553.4, 66.6, 335.6, 2041.6, 144.9 and 92.0 fF.
+# 2783.7, 1279.9, 1553.4, 66.6, 335.6, 2041.6, 144.9 and 92.0 fF for
+# the first nine.
 NGSPICE_NODES = {
     ("cs_current_source", "n", "C_out"): 1196.86,
     ("cs_diode", "n", "C_out"): 2126.29,
@@ -351,6 +357,11 @@ NGSPICE_NODES = {
     ("ota", "n", "C_out"): 2027.99,
     ("ota", "n", "C_mirror"): 140.48,
     ("ota", "p", "C_mirror"): 74.00,
+    # The output of a follower with its bulk tied to its source, with
+    # the gate made to follow the output exactly and an ideal tail, which
+    # was 1052.6 and 1247.6 fF with csb_tot on it.
+    ("follower_bts", "n", "C_out"): 1025.41,
+    ("follower_bts", "p", "C_out"): 1101.26,
 }
 
 
@@ -365,6 +376,12 @@ def test_node_capacitances_match_ngspice(case, real_kit):
             real_kit, device=device, load=load, ID=50e-6, gm_id=12.0,
             L=1e-6, CL=1e-12, gm_id_load=10.0, L_load=2e-6,
             **({"V_out_dc": 1.65} if load == "current_source" else {}),
+        )
+
+    elif block == "follower_bts":
+        result = source_follower(
+            real_kit, device=device, ID=50e-6, gm_id=12.0, L=1e-6, VDS=1.5,
+            CL=1e-12, bulk_to_source=True,
         )
 
     elif block == "cascode":

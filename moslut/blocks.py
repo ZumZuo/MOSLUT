@@ -1525,10 +1525,16 @@ def source_follower(
     # A MOS tail is sized on the same table, so one look covers both.
     mos_tail = R_load is None and gm_id_tail is not None and L_tail is not None
 
-    # The tail's gate is held by its bias and its drain is the output,
-    # so it puts its own drain there, with the terminal totals cdb_tot
-    # and cgd_tot (and the kit's overlap stand-in) in its place on a
-    # table without the matrix.
+    # The follower puts its source on the output, or with the bulk tied
+    # to the source its drain junction, and the tail, whose gate is held
+    # by its bias, puts its own drain there, with the terminal totals
+    # cdb_tot and cgd_tot (and the kit's overlap stand-in) in its place
+    # on a table without the matrix.
+    pairs = ("cdb",) if bulk_to_source else ("csb",)
+
+    if mos_tail:
+        pairs += tuple(pair for pair in ("cdb", "cgd") if pair not in pairs)
+
     capacitance = _capacitance_groups(
         kit,
         {
@@ -1537,7 +1543,7 @@ def source_follower(
                 [
                     (
                         device,
-                        ("csb", "cdb", "cgd") if mos_tail else ("csb",),
+                        pairs,
                         mos_tail,
                     ),
                 ],
@@ -1564,7 +1570,9 @@ def source_follower(
         assume(
             result,
             "bulk tied to source: the body effect is removed, which "
-            "requires the device to sit in its own well",
+            "requires the device to sit in its own well, whose own "
+            "capacitance to the substrate loads the output and is not "
+            "modelled",
         )
 
         if VSB != 0.0:
@@ -1638,10 +1646,22 @@ def source_follower(
         # C_ss + C_sg = -(C_sd + C_sb), and C_sd vanishes in saturation,
         # so with the source junction it is csb_tot on any table, as
         # before. The gate-source capacitance carries little current, as
-        # the gate is bootstrapped, so it is left out.
+        # the gate is bootstrapped, so it is left out. With the bulk tied
+        # to the source there is no voltage across csb, and the bulk
+        # joins the node, so what reaches the held drain is the drain
+        # junction (with the bulk row's C_bd, which is about zero in
+        # saturation), which a table of totals gives only within
+        # cdb_tot.
+        if bulk_to_source:
+            own = nodes(
+                device, m1, "sb", ("cdb",), ("C_out", "f_3db"), follows="g",
+            )
+        else:
+            own = cap(m1, "csb")
+
         C_out = (
             CL
-            + cap(m1, "csb")
+            + own
             + C_out_extra
             + (
                 nodes(device, m_tail, "d", ("cdb", "cgd"), ("C_out", "f_3db"))

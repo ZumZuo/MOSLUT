@@ -1074,7 +1074,14 @@ puts on the output what its source row gives with the gate moving too,
 which is C<sub>ss</sub> + C<sub>sg</sub> = −(C<sub>sd</sub> + C<sub>sb</sub>),
 and as C<sub>sd</sub> is about zero in saturation this is
 |C<sub>sb</sub>| + C<sub>sb,junc</sub>, while its gate-source
-capacitance is left out. The mirror node of the 5T OTA carries the diode
+capacitance is left out. With its bulk tied to its source, the source
+and the bulk are one node, so C<sub>sb</sub> has no voltage across it
+and the drain junction loads the output instead, which is
+C<sub>db,junc</sub> − C<sub>sd</sub> − C<sub>bd</sub>, and so about
+C<sub>db,junc</sub> in saturation (on the GF180MCU tables at the
+interface's defaults the NFET's output goes from 1052.6 fF to 1026.2 fF,
+where ngspice gives 1025.4 fF). The well's own capacitance to the
+substrate also loads the output then, and it is not modelled. The mirror node of the 5T OTA carries the diode
 M3, the gate of M4 and the drain of M1, where we take M4's drain as
 held, as near the mirror pole C<sub>L</sub> holds the output down, so
 its gate-drain capacitance is not Miller-multiplied.
@@ -1303,23 +1310,25 @@ Each block records the assumptions that applied in `result["assumptions"]`.
    `.control` block.
 9. AC-derived f<sub>T</sub>, as both `ft` and `ft_est` are
    g<sub>m</sub>/2πC estimates.
+10. The capacitance of a source follower's own well to the substrate,
+    when its bulk is tied to its source (§12.6).
 
 ### 16.3 Layout-dependent
 
-10. Junction capacitance assumes n<sub>f</sub> = 1 with unshared diffusions (§6.3).
-11. The width offset assumes n<sub>f</sub> = 1, while in general it is
+11. Junction capacitance assumes n<sub>f</sub> = 1 with unshared diffusions (§6.3).
+12. The width offset assumes n<sub>f</sub> = 1, while in general it is
     2n<sub>f</sub> · WINT.
 
 ### 16.4 Numerical
 
-12. The interpolation error is not bounded, and the length
+13. The interpolation error is not bounded, and the length
     interpolation is linear over a geometric axis (§7.3).
-13. Mismatch coefficients are read from the model but not validated
+14. Mismatch coefficients are read from the model but not validated
     against Monte Carlo.
 
 ### 16.5 Tables with fewer arrays
 
-14. On a table without g<sub>mb</sub>, the blocks take g<sub>mb</sub> = 0
+15. On a table without g<sub>mb</sub>, the blocks take g<sub>mb</sub> = 0
     and say so in a warning that names the table and the metrics that
     move, with the direction they move in (a follower's gain and output
     resistance come out high, a cascode's output resistance and gain
@@ -1327,26 +1336,26 @@ Each block records the assumptions that applied in `result["assumptions"]`.
     g<sub>mb</sub> itself. A diode-connected device whose source is on a
     rail needs no g<sub>mb</sub>, as its source and bulk are at the same
     AC ground (§12.2).
-15. On a table with only the intrinsic capacitance matrix, the
+16. On a table with only the intrinsic capacitance matrix, the
     capacitance-dependent metrics are optimistic unless `kit.cgdo_*` or
     `C_*_extra` supply what is missing, on a table of totals with no
     matrix each node adds up its terminal totals, which is an upper
     estimate, with a warning, and on a table with no capacitance they
     are left out (§6.2, §12.6).
-16. On a table without V<sub>TH</sub>, `ota_5t` gives only the
+17. On a table without V<sub>TH</sub>, `ota_5t` gives only the
     common-mode limit set by its tail, and leaves out the other limit and
     the ICMR.
-17. `ft_in` divides g<sub>m</sub> by C<sub>gg,total</sub> on every
+18. `ft_in` divides g<sub>m</sub> by C<sub>gg,total</sub> on every
     table that can give it, and by the intrinsic C<sub>gg</sub>, with a
     warning that the result is optimistic, only on a table that cannot
     (§6.2).
-18. On a table without V<sub>dsat</sub>, the validity mask takes
+19. On a table without V<sub>dsat</sub>, the validity mask takes
     V<sub>ov</sub> as the saturation voltage, and on one without either
     it takes V*, which is the most conservative of the three (§9).
-19. A total capacitance assembled from its parts leaves out the
+20. A total capacitance assembled from its parts leaves out the
     gate-bulk overlap, and C<sub>gb,total</sub> is used only when it is
     stored (§6.1).
-20. `DesignKit` takes the Pelgrom constants and the supply from what
+21. `DesignKit` takes the Pelgrom constants and the supply from what
     its tables record, unless they are given as arguments, which then
     win, and a kit that has no Pelgrom constants from either place
     leaves its mismatch figures out with a warning (§10).

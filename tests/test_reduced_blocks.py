@@ -162,7 +162,7 @@ CASES = {
         FOLLOWER_BANDWIDTH,
         ("gmb_gm",),
         ("gmb_gm",),
-        "csb_tot",
+        "cdb_tot",
     ),
     "source_follower_mos_tail": (
         _follower(tail=True),
@@ -425,6 +425,7 @@ TOTALS_NODES = {
     "common_source_resistive",
     "common_source_current_source",
     "common_source_diode",
+    "source_follower_bulk_to_source",
     "source_follower_mos_tail",
     "cascode_stage",
     "ota_5t",

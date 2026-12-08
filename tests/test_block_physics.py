@@ -642,6 +642,47 @@ def test_follower_tail_puts_its_held_drain_on_the_output(device, extended_kit):
     )
 
 
+@pytest.mark.parametrize("device", ["n", "p"])
+def test_follower_with_its_bulk_tied_carries_the_drain_junction(
+    device, extended_kit,
+):
+    result = CASES["source_follower_bulk_to_source"][0](extended_kit, device)
+    m1 = result["devices"]["M1"]
+
+    # The source and the bulk are one node, whose gate follows it, so
+    # csb has no voltage across it and the drain junction loads the
+    # output instead, with what the source and bulk rows add.
+    own = _scaled(m1, "csg", "css", "csb", "cbg", "cbs", "cbb", "capbd")
+
+    assert result["C_out"] == pytest.approx(1e-12 + own, rel=1e-12, abs=0)
+    assert own == pytest.approx(
+        scale_to_width(m1, "capbd") - _scaled(m1, "csd", "cbd"), rel=1e-12,
+    )
+
+    assert any(
+        "own well" in a and "not modelled" in a for a in result["assumptions"]
+    )
+
+
+def test_follower_with_its_bulk_tied_on_a_table_of_totals(totals_kit):
+    result = CASES["source_follower_bulk_to_source"][0](totals_kit, "n")
+    m1 = result["devices"]["M1"]
+
+    # A total can't separate the drain junction from the transcapacitance
+    # to the bulk, so the output takes cdb_tot and says so.
+    assert result["C_out"] == pytest.approx(
+        1e-12 + scale_to_width(m1, "cdb_tot"), rel=1e-12, abs=0,
+    )
+
+    (warning,) = [w for w in result["warnings"] if "upper estimate" in w]
+
+    assert warning.startswith(
+        "C_out and f_3db rest on an upper estimate of the capacitance, as "
+        "the synthetic_nfet (typical) table lacks csg, css, csb, cbg, cbs, "
+        "cbb and capbd,"
+    )
+
+
 def test_a_table_of_totals_falls_back_on_the_terminal_totals(totals_kit):
     result = _cs("current_source")(totals_kit, "n")
 
