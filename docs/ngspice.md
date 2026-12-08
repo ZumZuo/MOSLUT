@@ -133,8 +133,8 @@ with its own slope, so the threshold mismatch of one device is a mix of
 several of them, and we would need a Monte Carlo run to give avt and
 abeta reliably. A table without them works for everything apart from
 the mismatch estimates, and for these the constants have to be given
-to `DesignKit` (as avt_n, avt_p, abeta_n and abeta_p), as it otherwise
-uses the GF180 values.
+to `DesignKit` (as avt_n, avt_p, abeta_n and abeta_p), as the mismatch
+figures otherwise say that the constants are missing.
 
 ---
 
