@@ -159,9 +159,9 @@ PAGE_FIELDS = {
     ),
     "op.use_valid": _field(
         "Restrict to valid region",
-        "With yes, a gate found from gm/ID or V* is looked for only where "
-        "the device carries at least 1 nA/µm and its VDS is above its "
-        "saturation voltage. Other facts are not restricted.",
+        "With yes, a gate found from gm/ID, V* or gm with ID is looked for "
+        "only where the device carries at least 1 nA/µm and its VDS is "
+        "above its saturation voltage. Other facts are not restricted.",
         "choice", "no", "op-fill",
     ),
     "block.topology": _field(
@@ -624,7 +624,8 @@ def calculation_row(key, *, at, section, context, expression=None):
     section, and `context` says how the point was found, with
     "width_given", "width_by" (the row that set the width), "gate",
     "length" and "together" (the rows that set them, as the plan of the
-    facts names them), "forms" (how the table gives each terminal
+    facts names them), "gate_by_gm_id" (whether the gate's row is solved
+    by the table's gm/ID solve, as gm/ID, V* and gm with ID are), "forms" (how the table gives each terminal
     capacitance), "partner" (the overlap or junction of each intrinsic
     capacitance) and "dW" (the offset of the drawn width, as text).
     """
@@ -664,10 +665,23 @@ def calculation_row(key, *, at, section, context, expression=None):
                 f"Solved for, with L, so that <code>{first}</code> and "
                 f"<code>{second}</code> both hold."
             )
-        elif context.get("gate") in ("gm/ID", "V*"):
+        elif context.get("gate_by_gm_id"):
+            gate = context["gate"]
+            if gate == "gm/ID":
+                typed = "gm/ID"
+            elif gate == "V*":
+                typed = "V* (as gm/ID = 2/V*)"
+            else:
+                # gm with ID, in either order, as the plan labels it.
+                first, _, second = gate.partition(" with ")
+                typed = (
+                    f"<code>{html.escape(first)}</code> with "
+                    f"<code>{html.escape(second)}</code>, which together are "
+                    f"gm/ID,"
+                )
             how = (
-                "Solved from gm/ID by the table's own solve, at each grid "
-                "corner around the point, which are then averaged."
+                f"Solved from {typed} by the table's own solve, at each "
+                f"grid corner around the point, which are then averaged."
             )
         elif context.get("gate"):
             how = (
@@ -1404,13 +1418,14 @@ which are worked out at the result and only reported, so a quantity to hold
 is chosen in a row instead (2*ID/gm is V*). They may use sqrt, log10, log,
 exp and abs, and as there is no π, f<sub>T</sub> by hand is
 <code>gm/(6.2832*cgg_tot)</code>.</li>
-<li>Restrict to valid region, set to yes, looks for a gate found from gm/ID
-or V* only among the points where the device carries at least 1 nA/µm
-and its VDS is above its saturation voltage, and leaves every other fact
-alone.</li>
-<li>When a target is met at two gate voltages or two lengths, the lower gate
-or the shorter length is used and a note lists the others, so VGS or L can
-be given to choose between them.</li>
+<li>Restrict to valid region, set to yes, looks for a gate found from gm/ID,
+V* or gm with ID only among the points where the device carries at least 1
+nA/µm and its VDS is above its saturation voltage, and leaves every other
+fact alone.</li>
+<li>When a fact other than gm/ID, V* or gm with ID is met at two gate
+voltages, or a fact is met at two lengths, the lower gate or the shorter
+length is used and a note lists the others, so VGS or L can be given to
+choose between them.</li>
 </ul>
 <h3 id="guide-op-example">Worked examples</h3>
 <p>Each button fills in the tab with the example and calculates it.</p>
@@ -1419,8 +1434,9 @@ be given to choose between them.</li>
 <p>The calculator first sorts the facts without solving anything. VDS and
 VSB, and VGS and L when they are given, are biases that pin the point. A
 quantity that doesn't depend on the width at a fixed bias is a fact that
-sets the gate or the length, where gm/ID and V* = 2/(gm/ID) are taken by the
-table's own gm/ID solve and any other is met by a search. A quantity that
+sets the gate or the length, where gm/ID, V* = 2/(gm/ID) and gm with ID
+(which is gm/ID) are taken by the table's own gm/ID solve and any other is
+met by a search. A quantity that
 scales with a power p of the width (ID, gm, gds, gmb, every capacitance and
 charge with p = 1, and ro with p = -1) is a size fact, and the first one
 sets the width, while each later one becomes its ratio to the first, which
@@ -1431,16 +1447,18 @@ exactly two, which is what the line under the rows checks.</p>
 <li>With VGS and L given, the table is read at that point and nothing is
 solved.</li>
 <li>With L given, the gate is solved from the one fact left, by the gm/ID
-solve for gm/ID or V*, and otherwise by scanning every gate voltage of the
-table for a change of sign of the fact less its target and refining each
-one by Brent's method, where the lowest root is taken and a note lists the
-others.</li>
+solve for gm/ID, V* or gm with ID, and otherwise by scanning every gate
+voltage of the table for a change of sign of the fact less its target and
+refining each one by Brent's method, where the lowest root is taken and a
+note lists the others.</li>
 <li>With VGS given, the length is solved in the same way over the
 characterised lengths, and the shortest root is taken.</li>
-<li>With neither, the gate is solved from the first fact (gm/ID or V* first,
-when one of them is given) at each characterised length, the second fact is
-read there, and the length at which it is met is found by the same
-search.</li>
+<li>With neither, the gate is solved from one fact (gm/ID, V* or gm with ID,
+when one of them is given) at the characterised lengths, the second fact is
+read there, and the length at which it is met is found by the same search.
+A gate that has to be searched for is first found at every other length
+over every fourth gate voltage, so as to be quick, and then solved in full
+at the length found.</li>
 </ul>
 <p>A value is read from the table by linear interpolation in each of L, VSB,
 VDS and VGS between its grid points, and nothing is extrapolated, so a

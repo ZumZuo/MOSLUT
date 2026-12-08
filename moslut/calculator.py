@@ -559,8 +559,8 @@ def _gate_first(facts):
     """
     The two facts that fix the gate and the length when neither is
     given, with the one that the gate is solved from first, which is
-    gm/ID or V* when one of them is given, as the table's own solve
-    then finds the gate.
+    gm/ID, V* or gm with ID when one of them is given, as the table's
+    own solve then finds the gate.
     """
 
     return sorted(facts, key=lambda fact: fact.gm_id is None)
@@ -768,7 +768,8 @@ def plan(lut, given):
                       missing VDS or VSB last
         "gate", "length" : the labels that set each
         "together"  : two labels that set the gate and the length
-                      between them, when neither is gm/ID or V*
+                      between them, when neither is solved by the
+                      gm/ID solve (see "by_gm_id")
         "width"     : the label that sets the width, or None
         "needs"     : for too few, "gate", "length" or "gate and length"
         "competing", "slot", "extra" : for too many, as the labels that
@@ -779,6 +780,9 @@ def plan(lut, given):
                       with two facts that each fix gm/ID
         "pairs"     : {label: (first, second)} for the facts that are
                       the ratio of two size facts, as typed
+        "by_gm_id"  : the labels of the facts that are solved by the
+                      table's own gm/ID solve, which are gm/ID, V* and
+                      gm with ID (in either order)
         "entries"   : every label that sets the gate or the length, in
                       the order given
 
@@ -833,6 +837,9 @@ def plan(lut, given):
         "pairs": {
             fact.label: fact.pair for fact in facts if fact.pair
         },
+        "by_gm_id": [
+            fact.label for fact in facts if fact.gm_id is not None
+        ],
         "entries": [
             label for _, label in sorted(
                 [(at, name) for name, at in pinned.items()]

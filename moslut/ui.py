@@ -3964,6 +3964,9 @@ def _row_context(case, width_given):
         "width_given": width_given,
         "width_by": width_by,
         "gate": first(planned.get("gate")),
+        "gate_by_gm_id": (
+            first(planned.get("gate")) in planned.get("by_gm_id", [])
+        ),
         "length": first(planned.get("length")),
         "together": [
             html.escape(label) for label in planned.get("together") or []
