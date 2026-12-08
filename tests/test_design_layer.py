@@ -269,6 +269,59 @@ def test_a_given_constant_wins_over_the_table(pelgrom_tables):
     assert kit.constants("p")["mismatch_dw"] == -1.0e-7
 
 
+def test_a_coefficient_in_the_wrong_unit_gives_a_warning(kit):
+    # 5.05 mV*um and 0.5 %*um, typed as a manual quotes them.
+    with pytest.warns(UserWarning) as caught:
+        wrong = DesignKit(
+            nmos=kit.nmos, pmos=kit.pmos, VDD=3.3, avt_n=5.05, abeta_n=0.5,
+        )
+
+    messages = [str(warning.message) for warning in caught]
+
+    assert messages == [
+        "avt_n = 5.05 (given) is outside the 1e-10 to 1e-7 V*m of a real "
+        "process, so it may be in the wrong unit, as the kit takes avt in "
+        "V*m (5 mV*um is 5e-9 V*m)",
+        "abeta_n = 0.5 (given) is outside the 1e-10 to 1e-6 m of a real "
+        "process, so it may be in the wrong unit, as the kit takes abeta in "
+        "m (0.5 %*um is 5e-9 m)",
+    ]
+
+    # A block that reports the mismatch says so as well.
+    result = blocks.current_mirror(
+        wrong, device="n", ID_in=20e-6, gm_id=10.0, L=kit.nmos.L[1],
+    )
+
+    assert result["sigma_vth_in"] > 1e3
+    assert messages[0].replace(" (given)", "") in result["warnings"]
+
+
+def test_a_coefficient_from_a_table_in_the_wrong_unit(minimal_kit, tmp_path):
+    nmos = MOSLUT.load(
+        write_reduced_lut(
+            tmp_path / "mv.npz", keep=MINIMAL_ARRAYS,
+            meta={"avt": 5.05, "abeta": 5e-9},
+        )
+    )
+
+    with pytest.warns(UserWarning, match=r"avt_n = 5\.05 \(from the "):
+        DesignKit(nmos=nmos, pmos=minimal_kit.pmos)
+
+
+def test_coefficients_of_a_real_process_give_no_warning(pelgrom_tables):
+    import warnings
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+
+        DesignKit(
+            nmos=MOSLUT.load(pelgrom_tables["nfet"]),
+            pmos=MOSLUT.load(pelgrom_tables["pfet"]),
+            avt_p=20e-9,
+            abeta_p=0.2e-9,
+        )
+
+
 def test_offsets_are_each_devices_own(minimal_kit, tmp_path):
     pmos = MOSLUT.load(
         write_reduced_lut(

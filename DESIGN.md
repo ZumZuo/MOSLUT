@@ -846,6 +846,15 @@ NFET.
 
 ### 10.4 Use
 
+The kit takes A<sub>VT</sub> in V·m and A<sub>β</sub> in m, as every
+quantity in the library is in SI units, so the 5.05 mV·µm of the table
+above is 5.05 × 10⁻⁹ V·m. A coefficient copied from a manual in mV·µm
+or %·µm would then give a threshold spread of megavolts, so `DesignKit`
+warns when A<sub>VT</sub> is outside 10⁻¹⁰ to 10⁻⁷ V·m or
+A<sub>β</sub> outside 10⁻¹⁰ to 10⁻⁶ m, which covers 0.1 to 100 mV·µm
+and 0.01 to 100 %·µm, and a block that reports mismatch repeats the
+warning in its result.
+
 ```
 σ(I_D)/I_D = √( (g_m/I_D · σ_VT)² + σ_β² )
 ```

@@ -52,6 +52,7 @@ from .design import (
     diode_bias,
     new_result,
     node_capacitance,
+    pelgrom_unit_note,
     sigma_id_rel,
     sigma_vth,
     thermal_noise_density,
@@ -770,6 +771,14 @@ def _mismatch_note(result, kit, *devices):
 
     for which in dict.fromkeys(kit._normalise(device) for device in devices):
         constants = kit.constants(which)
+
+        # A coefficient in the wrong unit gives a spread that is off by
+        # orders of magnitude, so the result says so too.
+        for name in ("avt", "abeta"):
+            note = pelgrom_unit_note(f"{name}_{which}", constants[name])
+
+            if note:
+                warn(result, note)
 
         if constants["avt"] is None:
             continue

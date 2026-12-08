@@ -19,6 +19,8 @@ topologies, and it provides:
     print_design
 """
 
+import warnings
+
 import numpy as np
 from scipy.optimize import brentq
 
@@ -40,6 +42,16 @@ _LENGTH_SCALED = frozenset({"cgbo"})
 
 _N_ALIASES = frozenset({"n", "nmos", "nfet"})
 _P_ALIASES = frozenset({"p", "pmos", "pfet"})
+
+# The range in which each Pelgrom coefficient of a real process falls,
+# in the SI unit the kit takes it in, with the same value in the unit a
+# PDK manual usually quotes. A value outside it was most likely given in
+# that other unit (avt = 5.05 for 5.05 mV*um, say), which would give a
+# threshold spread of megavolts without a word.
+_PELGROM_RANGE = {
+    "avt": (1e-10, 1e-7, "1e-10 to 1e-7 V*m", "V*m", "5 mV*um is 5e-9 V*m"),
+    "abeta": (1e-10, 1e-6, "1e-10 to 1e-6 m", "m", "0.5 %*um is 5e-9 m"),
+}
 
 # What a kit says when a device has no Pelgrom coefficients, as the
 # hint of the MissingQuantity it raises.
@@ -72,8 +84,10 @@ class DesignKit:
     (L - mismatch_dl) * (W - mismatch_dw). Left as None, we take each
     device's own from its table (lut.constants), which is where "moslut
     characterise" records them from the PDK profile, and a value given
-    here wins over the table's. mismatch_dl and mismatch_dw apply to
-    both devices when given. A device with no avt or abeta from either
+    here wins over the table's. They are in SI units, avt in V*m and
+    abeta in m, and the kit warns when one is so far outside the range
+    of a real process that it was most likely given in mV*um or %*um.
+    mismatch_dl and mismatch_dw apply to both devices when given. A device with no avt or abeta from either
     place can still be sized and analysed, but every sigma_* raises
     MissingQuantity for it and the blocks leave their mismatch metrics
     out. With no offsets from either place we take them as zero, which
@@ -147,6 +161,21 @@ class DesignKit:
 
         self.mismatch_dw_n = _constant(mismatch_dw, nmos, "mismatch_dw", 0.0)
         self.mismatch_dw_p = _constant(mismatch_dw, pmos, "mismatch_dw", 0.0)
+
+        for name, given in (
+            ("avt_n", avt_n), ("avt_p", avt_p),
+            ("abeta_n", abeta_n), ("abeta_p", abeta_p),
+        ):
+            lut = nmos if name.endswith("_n") else pmos
+
+            note = pelgrom_unit_note(
+                name,
+                getattr(self, name),
+                "given" if given is not None else f"from the {lut.label} table",
+            )
+
+            if note:
+                warnings.warn(note, stacklevel=2)
 
         self.gamma_n = float(gamma_n)
         self.gamma_p = float(gamma_p)
@@ -324,6 +353,31 @@ def _constant(given, lut, name, default=None):
         return default
 
     return float(given)
+
+
+def pelgrom_unit_note(name, value, source=None):
+    """
+    What to say about a Pelgrom coefficient, such as "avt_n", that is so
+    far outside the range of a real process that it was most likely
+    given in the wrong unit, or None when it is in range or not given.
+    `source` says where it came from, as in "given".
+    """
+
+    if value is None:
+        return None
+
+    low, high, span, unit, example = _PELGROM_RANGE[name.split("_")[0]]
+
+    if low <= abs(value) <= high:
+        return None
+
+    where = f" ({source})" if source else ""
+
+    return (
+        f"{name} = {value:g}{where} is outside the {span} of a real "
+        f"process, so it may be in the wrong unit, as the kit takes "
+        f"{name.split('_')[0]} in {unit} ({example})"
+    )
 
 
 def _shared(first, second):
