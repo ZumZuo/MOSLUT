@@ -292,6 +292,16 @@ def test_a_missing_length_says_to_run_again(profile, tmp_path):
         spectre.read(folder, profile, "nfet_03v3")
 
 
+def test_an_uncompressed_result_is_read_when_nothing_says_it_failed(profile, tmp_path):
+    folder = _deck(profile, tmp_path / "deck")
+    values, expected = _spectre_values("nfet")
+    _fabricate(folder, values, "nfet", suffix=".raw")
+    manifest = folder / spectre.MANIFEST
+    manifest.write_text(manifest.read_text() + "L001 failed Mon Dec  7\nL001 done Tue Dec  8\n")
+
+    _assert_table(spectre.read(folder, profile, "nfet_03v3", dtype="float64"), expected, "nfet")
+
+
 def test_plots_out_of_order_are_refused(profile, tmp_path):
     folder = _deck(profile, tmp_path / "deck")
     values, _ = _spectre_values("nfet")
@@ -691,6 +701,35 @@ def test_the_run_script_says_how_many_lengths_are_done(profile, tmp_path, fake_s
 
     assert second.returncode == 0, second.stderr
     assert "Every length is done" in second.stdout
+
+
+@pytest.mark.parametrize("shell", SHELLS, ids=[" ".join(s) for s in SHELLS])
+def test_a_length_that_run_sh_says_failed_is_not_read(profile, tmp_path, fake_spectre, shell):
+    environment, expected, _ = fake_spectre
+    folder = _deck(profile, tmp_path / "deck")
+
+    # Spectre writes the whole file but reports an error, so run.sh
+    # leaves results/L001.raw and says that L001 failed.
+    fake = (tmp_path / "bin" / "spectre").read_text().replace(
+        'echo "spectre completes with 1 error" > "$log"',
+        'cp "$FAKE_STASH/$name.raw" "$raw"; echo "spectre completes with 1 error" > "$log"',
+    )
+    (tmp_path / "bin" / "spectre").write_text(fake)
+
+    run = subprocess.run(
+        [*shell, "run.sh"], cwd=folder, capture_output=True, text=True,
+        env=dict(environment, FAKE_FAIL="L001"),
+    )
+
+    assert run.returncode == 1
+    assert (folder / spectre.RESULTS / "L001.raw").is_file()
+
+    with pytest.raises(ValueError, match=r"\(L001\), where run.sh says that L001 failed \(see results/L001.log\)"):
+        spectre.read(folder, profile, "nfet_03v3")
+
+    # Once it is run again and done, it is read.
+    subprocess.run([*shell, "run.sh"], cwd=folder, env=environment, check=True, capture_output=True)
+    _assert_table(spectre.read(folder, profile, "nfet_03v3", dtype="float64"), expected, "nfet")
 
 
 def test_a_length_that_gzip_fails_on_is_not_done(profile, tmp_path, fake_spectre):

@@ -218,7 +218,10 @@ which reads every length's file, checks that it is the deck and grid of
 this profile and device, and that each plot is the bias it should be
 (the plot names give the sweep indices, the first variable is VGS and
 the drain and bulk nodes give VDS and VSB), and refuses a length that
-is missing or truncated with a message that says which one. In
+is missing or truncated with a message that says which one. A length
+that `run.sh` says has failed is refused as well, even when Spectre
+left a complete file for it, as an error in the log may mean that some
+points didn't converge. In
 addition, it checks that `manifest.txt` is that of this deck (its
 device, its corner and the hash of its netlists) and that each file's
 title, which Spectre takes from the first line of the netlist, names

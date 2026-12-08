@@ -682,12 +682,36 @@ def spectre_version(folder):
     return "spectre"
 
 
-def _result_file(folder, name):
+def _failed(folder):
+    """The lengths whose last entry in the manifest says they failed."""
+
+    path = Path(folder) / MANIFEST
+    last = {}
+
+    if path.is_file():
+        for line in path.read_text(errors="replace").splitlines():
+            match = re.match(r"(L\d{3,}) (done|failed)\b", line)
+
+            if match:
+                last[match.group(1)] = match.group(2)
+
+    return {name for name, status in last.items() if status == "failed"}
+
+
+def _result_file(folder, name, failed=()):
+    """
+    The result of the length `name`, which is None when there is none.
+    run.sh writes the compressed file only once a length is done, while
+    it leaves Spectre's own file in place when a length fails, so we
+    take an uncompressed file (from a deck run by hand, say) only when
+    the manifest doesn't say that the length failed.
+    """
+
     for base in (Path(folder) / RESULTS, Path(folder)):
         for suffix in (".raw.gz", ".raw"):
             path = base / f"{name}{suffix}"
 
-            if path.is_file():
+            if path.is_file() and (suffix == ".raw.gz" or name not in failed):
                 return path
 
     return None
@@ -1137,16 +1161,24 @@ def read(folder, profile, device, corner=None, out=None, *, dtype="float32",
     _check_manifest(folder, info, profile, device, corner)
 
     names = [_length_name(index) for index in range(len(device.L))]
-    paths = [_result_file(folder, name) for name in names]
+    failed = _failed(folder)
+    paths = [_result_file(folder, name, failed) for name in names]
     missing = [name for name, path in zip(names, paths) if path is None]
 
     if missing:
+        failures = [name for name in missing if name in failed]
         raise ValueError(
             f"{folder} has no results for {len(missing)} of the "
             f"{len(device.L)} lengths ({', '.join(missing[:5])}"
-            f"{', ...' if len(missing) > 5 else ''}). Run sh run.sh again on "
-            f"the server, which does only what is missing, and copy "
-            f"results/ back."
+            f"{', ...' if len(missing) > 5 else ''})"
+            + (
+                f", where run.sh says that {', '.join(failures[:5])}"
+                f"{', ...' if len(failures) > 5 else ''} failed (see "
+                f"{RESULTS}/{failures[0]}.log)"
+                if failures else ""
+            )
+            + ". Run sh run.sh again on the server, which does only what "
+            f"is missing, and copy results/ back."
         )
 
     shape = device.shape
