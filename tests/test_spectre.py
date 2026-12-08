@@ -629,6 +629,29 @@ def test_the_run_script_resumes_and_compresses(profile, tmp_path, fake_spectre, 
     _assert_table(path, expected, "nfet")
 
 
+@pytest.mark.parametrize("shell", SHELLS, ids=[" ".join(s) for s in SHELLS])
+def test_the_run_script_says_how_many_lengths_are_done(profile, tmp_path, fake_spectre, shell):
+    environment, _, _ = fake_spectre
+    folder = _deck(profile, tmp_path / "deck")
+
+    def run(*names):
+        return subprocess.run(
+            [*shell, "run.sh", *names], cwd=folder, capture_output=True,
+            text=True, env=environment,
+        )
+
+    first = run("L000")
+
+    assert first.returncode == 0, first.stderr
+    assert "1 of the 3 lengths are done" in first.stdout
+    assert "Every length is done" not in first.stdout
+
+    second = run("L002", "L001")
+
+    assert second.returncode == 0, second.stderr
+    assert "Every length is done" in second.stdout
+
+
 def test_a_length_that_gzip_fails_on_is_not_done(profile, tmp_path, fake_spectre):
     environment, expected, _ = fake_spectre
     folder = _deck(profile, tmp_path / "deck")

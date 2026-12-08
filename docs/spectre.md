@@ -169,7 +169,8 @@ every length whose compressed file is complete and does the rest. A
 length's file is written under another name and renamed only once it is
 complete, so a run that was cut off half way never looks finished. We
 can also run a few lengths only, such as `sh run.sh L000 L001`, which
-lets the work be split between machines that share the folder.
+lets the work be split between machines that share the folder, and the
+script then ends by saying how many of the lengths are done so far.
 
 The output is one file per length, and its size can be worked out
 from the grid. Each point carries 20 values (the VGS sweep, the two

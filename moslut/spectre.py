@@ -330,10 +330,12 @@ version=$("$SPECTRE" -version 2>&1 | head -n 1)
 echo "spectre=$version" >> @MANIFEST@
 echo "started=$(date)" >> @MANIFEST@
 
+all="@LENGTHS@"
+
 if [ $# -gt 0 ]; then
     lengths="$*"
 else
-    lengths="@LENGTHS@"
+    lengths=$all
 fi
 
 failed=0
@@ -395,6 +397,20 @@ done
 if [ $failed -ne 0 ]; then
     echo "Some lengths failed. Running sh run.sh again retries them and skips the rest." >&2
     exit 1
+fi
+
+# When only some lengths were asked for, the others may not be done.
+finished=0
+
+for name in $all; do
+    if [ -s "@RESULTS@/$name.raw.gz" ]; then
+        finished=$((finished + 1))
+    fi
+done
+
+if [ $finished -lt @COUNT@ ]; then
+    echo "$finished of the @COUNT@ lengths are done. Running sh run.sh with no names does the rest."
+    exit 0
 fi
 
 echo "Every length is done. Copy @RESULTS@/ and @MANIFEST@ back to where moslut is."
