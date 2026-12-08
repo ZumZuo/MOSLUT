@@ -93,8 +93,8 @@ moslut characterise --from-raw raw/nfet_all.raw nfet \
     --corner typical --float32 --out data/gf180_nfet_3v3_typical.npz
 ```
 
-or with `--profile gf180mcu --device nfet_03v3 --corner typical` in
-place of the device type and the three options, and
+or with `--profile gf180mcu --device nfet_03v3` in place of the device
+type and those three options, and
 `moslut characterise --from-raw --help` lists the options. An error in
 this form is reported in one line with exit status 1, as it is for a
 profile, rather than as a Python traceback.
@@ -149,8 +149,9 @@ than by their file names, so a table keeps the name that
 takes one from its file name only when the name ends in a corner we
 know. Only another table of the same device at the same corner is set
 aside, the older of the two, with a note, while tables of two devices of
-one kind, such as the 3.3 V and the 6 V NFET, are both kept, and
-`devices=` chooses between them. `CornerSet.load` finds its tables in
+one kind, such as the 3.3 V and the 6 V NFET, are both kept, where
+`devices=` of `CornerSet.load` chooses between them and the interface
+needs a folder for each device. `CornerSet.load` finds its tables in
 this way when no `pattern=` is given, takes its corners from the tables
 it finds rather than from GF180MCU's names (so a SKY130 `tt` corner is
 no longer dropped), says which corners it left out and finds the
@@ -192,12 +193,12 @@ with a triode region and a PFET that carries 0.4 times the NFET's
 current), so it can be tried without building a table. The page takes
 the supply, the defaults of its forms and its header from the tables,
 and the header and the footer give the length and drain ranges, the
-temperature, the width and the number format of each device when its two
-tables differ. The operating point and the first chart start at a length
-that both tables hold, the tail node of the OTA forms starts at no less
-than the tail's V* plus 50 mV, so at a 1.8 V supply the 5T OTA no longer
-starts with its tail out of saturation, and a chart held at a bias
-outside its tables is refused with the calculator's message. The
+temperature, the width and the number format of each device when the
+two tables differ. The operating point and the first chart start at a
+length that both tables hold, the tail node of the OTA forms starts at
+no less than the tail's V* plus 50 mV, so at a 1.8 V supply the 5T OTA
+no longer starts with its tail out of saturation, and a chart held at a
+bias outside its tables is refused with the calculator's message. The
 Matching panel, which needs the Pelgrom constants, says that they have
 to be in the tables when they are missing, as the page has no other way
 to take them.
