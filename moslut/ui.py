@@ -677,9 +677,6 @@ _PROSE_SYMBOLS = (
     "I_D", "I_out", "I_in", "I_tail", "f_3dB", "f_3db", "f_T", "ft_in",
     "f_p2", "f_p_mirror", "A_mis",
     "W_eff", "L_eff", "A_VT", "PM_est", "SR",
-    # Result keys that the library's sentences name, which the page
-    # writes as their rows are labelled.
-    "Av_ideal_load", "mirror_error", "sigma_id_rel", "vn_in",
 )
 
 # Longest first, so V_DS is matched before V_D.
@@ -720,6 +717,13 @@ _PAGE_PELGROM_HINT = (
 # page leaves that out.
 _LIBRARY_VSB_IN_ADVICE = " (pass VSB_in=0 for a pair in its own well)"
 
+# Result keys that the library's sentences name, as a caller in Python
+# reads them, which the page writes as their rows are labelled.
+_PAGE_KEY_PATTERN = re.compile(
+    r"(?<![A-Za-z0-9_])(Av_ideal_load|mirror_error|sigma_id_rel|vn_in)"
+    r"(?![A-Za-z0-9_])"
+)
+
 
 def _prose(text):
     """
@@ -731,7 +735,10 @@ def _prose(text):
     text = text.replace(_LIBRARY_PELGROM_ADVICE, _PAGE_PELGROM_ADVICE)
     text = text.replace(_LIBRARY_VSB_IN_ADVICE, "")
 
-    return typeset(html.escape(text, quote=False))
+    return _PAGE_KEY_PATTERN.sub(
+        lambda match: LABELS[match.group(1)],
+        typeset(html.escape(text, quote=False)),
+    )
 
 
 def typeset(text):
