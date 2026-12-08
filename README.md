@@ -389,7 +389,7 @@ folder by the technology and corner they record, taking the supply
 from their `vdd` unless `--vdd` is given. The mismatch figures, such as
 those of the Matching panel, use the Pelgrom constants the tables
 record (`avt`, `abeta`, `mismatch_dl` and `mismatch_dw`), and when a
-table has none the blocks leave them out with a note saying so, while
+table has none the blocks leave them out with a warning saying so, while
 the Matching panel, which needs them, says that they are missing.
 
 ---
