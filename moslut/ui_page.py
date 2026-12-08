@@ -750,7 +750,7 @@ PAGE = r"""<!doctype html>
           <li>Values take suffixes as in SPICE (<b>10u</b>, <b>817m</b>, <b>1.5Meg</b>), and a comma list on L draws one curve per length.</li>
           <li>Ranges on both gm/ID and L draw a map of the first trace over the gm/ID and length plane, at the VDS and VSB that their rows give. A held bias has to lie inside the tables, as on <b>Operating point</b>, while a swept one draws the part of its range that does.</li>
           <li>Press <b>Plot</b> beside a quantity to add it to the current chart, where several on one chart are overlaid, sharing an axis when they share a unit and taking the right-hand axis otherwise. <b>+</b> adds a chart stacked beneath, and <b>Columns</b> lays them out side by side.</li>
-          <li><b>Y-Expr</b> plots an expression in the quantities (such as <b>gm/cgd</b>, <b>VGS - vth</b> or <b>2*ID/gm</b>), with sqrt, log10, log, exp and abs available.</li>
+          <li><b>Y-Expr</b> plots an expression in the quantities (such as <b>gm/cgd_tot</b>, <b>VGS - vth</b> or <b>2*ID/gm</b>), with sqrt, log10, log, exp and abs available.</li>
           <li>When no ID or W row sets the width, currents, conductances, capacitances and charges are drawn for the characterised width, and a line under the chart names which traces those are and how each scales with W, so they can be rescaled by hand. Ratios, voltages and per-width densities need no such line.</li>
           <li>If no row holds a range, <b>Draw</b> reports the values at that point instead, as <b>Operating point</b> does.</li>
           <li>On the figure, hovering reads off values, dragging zooms in and a double-click resets the view, and typing an x or y value in the readout reads the curves there.</li>
@@ -763,7 +763,7 @@ PAGE = r"""<!doctype html>
         <input type="text" id="qfilter" placeholder="filter" class="qfilter">
         <div class="qlist" id="quantity-table"></div>
         <label class="yexpr"><span class="name">Y-Expr</span>
-          <div class="slot"><input type="text" id="yexpr" placeholder="gm/cgd">
+          <div class="slot"><input type="text" id="yexpr" placeholder="gm/cgd_tot">
             <button class="drop" onclick="addExpression()">Plot</button></div></label>
         <div id="figure-form"></div>
         <button class="run" onclick="runPlot()">Draw</button>
@@ -1037,7 +1037,7 @@ function buildForms() {
       {var: "", value: ""},
     ]) + `</div><p class="plan" id="op-plan"></p>` +
     field({name: "expressions", label: "Also report", type: "text",
-           placeholder: "gm/cgd_tot, 2*ID/gm", hint: EXPRESSIONS_HINT,
+           placeholder: "gm/cgd_tot, cgd_tot/cgg_tot", hint: EXPRESSIONS_HINT,
            hintId: "op-expressions-hint"}) +
     field({name: "use_valid", label: "Restrict to valid region", type: "choice",
            options: ["no", "yes"]}) + cornerField();

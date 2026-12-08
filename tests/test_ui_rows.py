@@ -943,3 +943,14 @@ def test_the_page_shows_what_is_wrong_with_a_row_at_that_row():
     assert 'input.classList.add("wrong");' in at
     assert 'scope.querySelectorAll(".rowmsg").forEach' in at
     assert ".rowmsg {" in PAGE and "input.wrong {" in PAGE
+
+
+def test_the_page_suggests_expressions_that_read_the_physical_cgd():
+    # The intrinsic cgd is about zero in saturation, so gm/cgd is not an
+    # example to give, and 2*ID/gm is V*, which the result already
+    # holds, and which a row sets.
+    assert 'placeholder: "gm/cgd_tot, cgd_tot/cgg_tot"' in _function(
+        "buildForms"
+    )
+    assert 'id="yexpr" placeholder="gm/cgd_tot"' in PAGE
+    assert "<b>gm/cgd</b>" not in PAGE

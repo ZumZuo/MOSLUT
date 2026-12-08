@@ -378,7 +378,7 @@ def _read_name(lut, name):
             raise ConstraintError(
                 f"'{name[1:].strip()}' changes with the device "
                 f"width, so it cannot be held as a fact about the "
-                f"bias. A width-free ratio such as gm/cgd can."
+                f"bias. A width-free ratio such as gm/cgd_tot can."
             )
 
         return "fact", name, 0
