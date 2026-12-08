@@ -69,3 +69,29 @@ def test_the_check_output_the_docs_quote_names_what_check_prints(
 
     assert quoted
     assert [feature for feature in quoted if feature not in features] == []
+
+
+@pytest.mark.parametrize(
+    "path", sorted((ROOT / "examples").glob("*.py")), ids=lambda path: path.name,
+)
+def test_the_examples_take_the_pelgrom_constants_from_the_tables(path):
+    # The tables the examples read record them, and a constant given to
+    # DesignKit wins over the table's, so an example that passed the
+    # GF180MCU ones would carry them over to another PDK's tables.
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+
+    for node in ast.walk(tree):
+        if not (
+            isinstance(node, ast.Call)
+            and getattr(node.func, "id", getattr(node.func, "attr", None))
+            == "DesignKit"
+        ):
+            continue
+
+        given = {keyword.arg for keyword in node.keywords}
+
+        assert None not in given, "a DesignKit(**...) hides what it gives"
+        assert not given & {
+            "avt_n", "avt_p", "abeta_n", "abeta_p",
+            "mismatch_dl", "mismatch_dw",
+        }
