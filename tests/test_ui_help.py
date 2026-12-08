@@ -440,6 +440,32 @@ def test_a_row_says_whether_it_was_given_solved_read_or_scaled(api):
     assert "|cgg| + cgso + cgdo" in rows["cgg_tot"]
 
 
+def _how(api, *facts):
+    result = api.calculate({
+        "device": "nfet",
+        "rows": [{"var": "VDS", "value": "1.2"}, {"var": "VSB", "value": "0"}]
+        + [{"var": name, "value": value} for name, value in facts],
+    })
+
+    return {
+        row["key"]: row["help"]["how"]
+        for section in result["sections"] for row in section["rows"]
+    }
+
+
+def test_the_gate_says_which_fact_set_it_and_the_width_its_ratio(api):
+    # gm with ID is gm/ID, which the table's own solve takes.
+    gate = _how(api, ("gm", "1m"), ("ID", "100u"), ("L", "1u"))["VGS"]
+    assert "which together are gm/ID, by the table's own solve" in gate
+
+    gate = _how(api, ("V*", "133m"), ("L", "1u"), ("ID", "100u"))["VGS"]
+    assert gate.startswith("Solved from V* (as gm/ID = 2/V*)")
+
+    # ro falls as the width grows, so r is the other way up.
+    width = _how(api, ("gm/ID", "15"), ("L", "1u"), ("ro", "100k"))["W"]
+    assert "r = its value at the characterised width over <code>ro</code>" in width
+
+
 def test_every_row_of_a_block_says_how_it_was_found(api):
     forms = api.state({})["block_forms"]
 
@@ -485,6 +511,46 @@ def test_every_row_and_column_of_matching_says_how_it_was_found(api):
         column["help"]["what"] and column["help"]["how"]
         for column in result["columns"]
     )
+
+    # The table marks the length chosen, which is one device's.
+    assert sum(row["chosen"] for row in result["table"]) == 1
+    assert ui_help.matching_row("area")["what"].startswith(
+        "Gate area of one device"
+    )
+
+
+def test_a_block_is_named_and_its_rows_carry_their_units(api):
+    forms = api.state({})
+    assert set(forms["block_names"]) == set(BLOCK_ORDER)
+
+    for name in ("cascode_stage", "telescopic_ota"):
+        result = api.block({"block": name, "values": _form(forms, name, {})})
+        assert result["title"] == forms["block_names"][name]
+
+        values = {
+            row["key"]: row["value"]
+            for section in result["sections"] for row in section["rows"]
+        }
+
+        for key in ("VSB_cas", "W_load_cas", "L_load_cas"):
+            if key in values:
+                assert values[key].endswith(("V", "m")), (key, values[key])
+
+        # The page's sentences name the rows, not the keys.
+        assert not any(
+            re.search(r"Av_ideal_load|vn_in|VSB_in=0", text)
+            for text in result["assumptions"] + result["warnings"]
+        )
+
+
+def test_corners_writes_all_where_every_corner_agrees(api):
+    forms = api.state({})
+    result = api.corners({"block": "ota_5t", "values": _form(forms, "ota_5t", {})})
+
+    # One corner is loaded, so every row is the same at every corner.
+    for section in result["sections"]:
+        for row in section["rows"]:
+            assert row["min_corner"] == row["max_corner"] == "all"
 
 
 # ----------------------------------------------------------------------
