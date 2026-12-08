@@ -485,13 +485,15 @@ def test_matching_refuses_a_miscount_as_its_line_says_it(api, facts, text):
 def test_matching_says_a_length_or_a_list_is_not_its_to_take(api):
     lut = api.session.lut("nfet")
 
-    for facts, message in (
-        ([("gm/ID", "10"), ("ID", "20u"), ("L", "1u")],
+    for facts, VDS, message in (
+        ([("gm/ID", "10"), ("ID", "20u"), ("L", "1u")], None,
          "Matching chooses the length itself"),
-        ([("gm/ID", "10, 12"), ("ID", "20u")],
+        ([("gm/ID", "10, 12"), ("ID", "20u")], None,
          "gm/ID holds a list, but matching takes one value per row."),
+        ([("gm/ID", "10"), ("ID", "20u")], "1, 1.5",
+         "VDS holds a list, but matching takes one value per field."),
     ):
-        rows = _rows(lut, *facts)
+        rows = _rows(lut, *facts, VDS=VDS)
         planned = api.plan({"tab": "matching", "device": "nfet", "rows": rows})
 
         assert message in planned["text"]

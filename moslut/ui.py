@@ -3727,6 +3727,19 @@ def _counted(count):
     return calculator._count_word(count)
 
 
+def _no_list_in_matching(name):
+    """
+    Matching's refusal of a comma list, which may be in a row or in the
+    VDS or VSB field.
+    """
+
+    where = "field" if name in ("VDS", "VSB") else "row"
+
+    return ValueError(
+        f"{name} holds a list, but matching takes one value per {where}."
+    )
+
+
 def _plans(kit, payload, matching):
     """
     The calculator's plan of a form's rows for each device, as
@@ -3745,10 +3758,7 @@ def _plans(kit, payload, matching):
             given.append((varied[0], varied[1][0]))
 
             if matching:
-                problems.append((varied[0], ValueError(
-                    f"{varied[0]} holds a list, but matching takes one "
-                    f"value per row."
-                )))
+                problems.append((varied[0], _no_list_in_matching(varied[0])))
 
         if matching:
             if any(name == "L" for name, _ in given):
@@ -4025,10 +4035,7 @@ class Api:
         given, varied = _given_from_rows(payload.get("rows"), lut)
 
         if varied is not None:
-            raise ValueError(
-                f"{varied[0]} holds a list, but matching takes one "
-                f"value per row."
-            )
+            raise _no_list_in_matching(varied[0])
 
         if any(name == "L" for name, _ in given):
             raise ValueError(
