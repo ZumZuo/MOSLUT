@@ -370,13 +370,13 @@ input devices are biased by a gate voltage from the table and so carry
 a few percent more current in the simulation (Section 4.3), while the
 capacitances agree.
 
-The source follower is not single-pole. Its C<sub>out</sub> takes the
-gate as following the output, which is how we simulated its node, but
+The source follower is not single-pole, as its C<sub>out</sub> takes the
+gate as following the output, which is how we simulated its node, while
 the gate carries the input, which it puts onto the output through the
 source row's coupling to the gate, −C<sub>sg</sub> + C<sub>gs,ovl</sub>
-(with the bulk row's when the bulk is tied to the source). This puts
-the pole at G<sub>out</sub> over 2π times the node with the gate held
-and adds a zero at g<sub>m</sub> over 2π times the coupling
+(with the bulk row's when the bulk is tied to the source). This puts the
+pole at G<sub>out</sub> over 2π times the node with the gate held and
+adds a zero at g<sub>m</sub> over 2π times the coupling
 ([DESIGN.md §12.6](../DESIGN.md#126-node-capacitance)). The coupling is
 263 fF for the 158 µm pfet with its bulk at the rail (the gate row's
 C<sub>gs</sub> is 420 fF, but the matrix is not symmetric), which is a
@@ -388,25 +388,24 @@ low, which is about as low as their g<sub>m</sub> and G<sub>out</sub>,
 as their gain agrees to within 0.1 % (at L = 1 µm the tables give a
 g<sub>m</sub> up to about 3 % below the simulation, as in Tables 1 and
 2). Before, the follower's f<sub>3dB</sub> was between 4.8 % low and
-11.5 % high, as the terminal totals overstated the node by more than
-the missing coupling in some of the cases and by less in others. With
-no load, the crossing of the nfet follower with its bulk at the rail
-would lie at 7.06 GHz, where ngspice gives 8.83 GHz, as the response is
-nearly flat there, and as this is above the device's f<sub>T</sub> of
-0.94 GHz, where the quasi-static capacitances of the table (and of the
-simulation) are no longer a model of the device, the block leaves it
-out with a warning.
+11.5 % high, as the terminal totals overstated the node by more than the
+missing coupling in some of the cases and by less in others. With no
+load, the crossing of the nfet follower with its bulk at the rail would
+lie at 7.06 GHz, where ngspice gives 8.83 GHz, as the response is nearly
+flat there, and as this is above the device's f<sub>T</sub> of 0.94 GHz,
+where the quasi-static capacitances of the table (and of the simulation)
+are no longer a model of the device, the block leaves it out with a
+warning.
 
-Two metrics are further off, for reasons other than the capacitance.
-The f<sub>3dB</sub> of the cascode is 14 % high for the nfet, as its output
+Two metrics are further off, for reasons other than the capacitance. The
+f<sub>3dB</sub> of the cascode is 14 % high for the nfet, as its output
 resistance is about 13 % lower than the simulated one, while its node
-agrees. Finally, the
-f<sub>3dB</sub> of the telescopic OTA is about 20 times the simulated
-one, as its gain is about 20 times lower. The block takes each cascode
-at the V* plus 50 mV it allocates it, while the stack leaves 2.1 V of
-the supply spare, and in the circuit the output sits in the middle of
-that, so the cascodes have about 1.3 V each and a far higher output
-resistance. This comes from the allocation of the headroom
+agrees. Finally, the f<sub>3dB</sub> of the telescopic OTA is about 20
+times the simulated one, as its gain is about 20 times lower. The block
+takes each cascode at the V* plus 50 mV it allocates it, while the stack
+leaves 2.1 V of the supply spare, and in the circuit the output sits in
+the middle of that, so the cascodes have about 1.3 V each and a far
+higher output resistance. This comes from the allocation of the headroom
 ([DESIGN.md §16.1](../DESIGN.md#161-approximations-in-the-analysis),
 item 6) rather than from the capacitance, as the GBW, which is
 A<sub>v</sub> f<sub>3dB</sub>, is within 4 % of the simulation. The

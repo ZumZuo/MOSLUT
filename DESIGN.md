@@ -1136,10 +1136,10 @@ quasi-static capacitances are no longer a model of the device, so the
 block leaves out an f<sub>3dB</sub> above f<sub>T</sub> with a warning
 as well (the NFET at the interface's defaults with no C<sub>L</sub>
 would give 7.06 GHz, where its f<sub>T</sub> is 0.94 GHz and ngspice
-gives 8.83 GHz). The matrix is not symmetric, so the
-coupling is not the gate row's C<sub>gs</sub>, and on that PFET it is
-263 fF where the gate row gives 420 fF, which is a large part of the
-474 fF that the device puts on its node with the gate held. Taking the pole of C<sub>out</sub>
+gives 8.83 GHz). The matrix is not symmetric, so the coupling is not the
+gate row's C<sub>gs</sub>, and on that PFET it is 263 fF where the gate
+row gives 420 fF, which is a large part of the 474 fF that the device
+puts on its node with the gate held. Taking the pole of C<sub>out</sub>
 alone would put f<sub>3dB</sub> up to 22 % above ngspice (for the PFET
 with its bulk tied to its source), while with the pole and the zero it
 is within 3.4 % of it for each of the eight followers we simulated
