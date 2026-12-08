@@ -391,11 +391,13 @@ g<sub>m</sub> up to about 3 % below the simulation, as in Tables 1 and
 11.5 % high, as the terminal totals overstated the node by more than the
 missing coupling in some of the cases and by less in others. With no
 load, the crossing of the nfet follower with its bulk at the rail would
-lie at 7.06 GHz, where ngspice gives 8.83 GHz, as the response is nearly
-flat there, and as this is above the device's f<sub>T</sub> of 0.94 GHz,
-where the quasi-static capacitances of the table (and of the simulation)
-are no longer a model of the device, the block leaves it out with a
-warning.
+lie at 7.06 GHz, as it does in ngspice for copies of the characterised
+device, while the device drawn as one transistor, whose g<sub>m</sub> is
+about 3 % above the table's, crosses at 8.83 GHz, as the response is
+nearly flat there. As this is above the device's f<sub>T</sub> of
+0.94 GHz, where the quasi-static capacitances of the table (and of the
+simulation) are no longer a model of the device, the block leaves it out
+with a warning.
 
 Two metrics are further off, for reasons other than the capacitance. The
 f<sub>3dB</sub> of the cascode is 14 % high for the nfet, as its output

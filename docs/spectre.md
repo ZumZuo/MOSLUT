@@ -327,8 +327,16 @@ CGSO, CAPBD and CAPBS), as Spectre doesn't give us the intrinsic
 matrix. Its cgd and cgs already hold the overlap, so storing them as
 the intrinsic CGD and CGS would count the overlap twice wherever moslut
 adds CGDO to them, and the intrinsic-only values it does report
-(cggbo, cgdbo and the rest) are only nine of the sixteen. The totals are
-what the design features use, so they lose nothing by it.
+(cggbo, cgdbo and the rest) are only nine of the sixteen. The circuit
+blocks, however, take the capacitance of each node from the rows of the
+matrix when a table carries them ([DESIGN.md §12.6](../DESIGN.md#126-node-capacitance)),
+so on a Spectre table they fall back to adding up the totals, which
+overstates a drain whose gate is held by its transcapacitance to the
+bulk (by 26 % to 64 % on GF180 in ngspice), and the blocks say so in a
+warning. The bandwidths of a Spectre table are therefore on the safe
+side. Saving the drain and source rows as well is left until the deck
+can be checked against a live Spectre, as it depends on whether these
+rows hold the overlap as the gate row does.
 
 We check these conventions on the data before using them. The gate row
 of a signed matrix sums to zero, so if the median of |cgg + cgd + cgs +

@@ -1802,7 +1802,10 @@ def source_follower(
         # the response, where a few per cent of error in gm or in a
         # capacitance moves it a long way, and it can lie above the
         # device's ft (7.06 GHz on the NFET at the interface's defaults
-        # with no C_L, where ft is 0.94 GHz and ngspice gives 8.83 GHz).
+        # with no C_L, where ft is 0.94 GHz, and ngspice gives 7.06 GHz
+        # as well for copies of the characterised device, but 8.83 GHz for
+        # the device drawn as one transistor, whose gm is about 3 % above
+        # the table's).
         # The table's quasi-static capacitances are no longer a model of
         # the device there, so we leave such an f_3db out. The ft is that
         # of cgg_tot when the table can give it, else of the intrinsic
