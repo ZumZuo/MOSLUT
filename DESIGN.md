@@ -235,6 +235,36 @@ the six totals of §6.1 rather than the parts. It has not been tested
 against a live Spectre, and [docs/spectre.md](docs/spectre.md)
 describes it in full.
 
+### 1.6 PDK profiles
+
+A profile is the small TOML file that describes one PDK to moslut, and
+we keep the facts about its devices apart from the facts about each
+simulator, so that the same profile can drive ngspice on an open PDK
+and Spectre on the same or another kit. Its `[pdk]` table names the kit
+and, optionally, the folder it is installed in, `[defaults]` gives the
+temperature and the corners that every device takes unless it sets its
+own, and each `[devices.<name>]` table gives the device type, the
+supply, the width and the number of fingers, the grids of L, V<sub>GS</sub>,
+V<sub>DS</sub> and V<sub>SB</sub> and, optionally, the Pelgrom
+constants, which `moslut characterise` then records in each table
+(§10). The `[ngspice]` and `[spectre]` tables give, for each simulator,
+the library lines with the section of each corner, the instance line,
+the path of the device's operating point and the unit that the instance
+line writes lengths in. A grid is a list of values, or a start and a
+stop with a step or a number of points, linear or geometric, and every
+value is in SI units, with the voltages as source-referenced magnitudes
+for both polarities, as in the tables (§4.2 and §4.3).
+
+`moslut.pdk` reads a profile and refuses one that is incomplete or
+inconsistent before any simulator runs, `moslut pdk show` prints a
+profile with the size of the table it implies, and `moslut pdk probe`
+checks a profile against its PDK with a short ngspice run. The profiles
+that ship are in [moslut/pdks/](moslut/pdks/), the docstring of
+`moslut/pdk.py` lists every key, [docs/ngspice.md](docs/ngspice.md)
+describes the profiles that ship (§3) and how to write one for another
+open PDK (§6), and [docs/spectre.md](docs/spectre.md) describes the
+`[spectre]` table (§2).
+
 ---
 
 ## 2. Reading the RAW file
@@ -751,6 +781,53 @@ vsb, vds, use_valid), as a design sweep re-requests fixed load and tail
 devices many times, and the 4662-point OTA sweep of `examples/ota_5t.py` takes about
 fifteen seconds starting from an empty cache and under three when
 repeated, against more than four minutes with the cache disabled.
+
+### 8.4 The operating-point calculator
+
+`moslut/calculator.py`, which the Operating point and Matching tabs of
+the interface use.
+
+A device at a fixed drain and body bias has three unknowns, which are
+the gate voltage, the length and the width, so `calculate()` takes
+V<sub>DS</sub>, V<sub>SB</sub> and any facts that pin those three, and
+the facts need not be the voltages and dimensions themselves. The width
+separates out, as every quantity either does not depend on it (the
+ratios, the densities, the voltages and f<sub>T</sub>) or scales with a
+power of it (the currents, conductances, capacitances and charges, and
+r<sub>o</sub> inversely). Therefore, the facts that do not depend on
+the width are solved for the gate and the length first, at the
+characterised width, and the first fact that does depend on it then
+scales the device by (target / reference)<sup>1/p</sup>, where the
+reference is the quantity's value at the characterised width and p is
+the power of the width that it goes with. A second fact that
+depends on the width is not wasted, as its ratio to the first has no
+width in it, so it pins the gate or the length like any other ratio (an
+I<sub>D</sub> with a W is a current density, and a g<sub>m</sub> with
+an I<sub>D</sub> is g<sub>m</sub>/I<sub>D</sub>). Without such a fact
+the device is the characterised one, and the result says so.
+
+Together with a V<sub>GS</sub> or an L that is given, exactly two
+facts then have to fix the gate and the length, which is checked before
+anything is solved, along with whether the table carries what each fact
+needs, and a set of facts that can't fix a point whatever their values
+is refused with what is missing or what is one too many. The gate
+at a given length is found from g<sub>m</sub>/I<sub>D</sub> or V* by
+the solve of §8.1, and from any other fact by scanning the
+characterised V<sub>GS</sub> grid for a change of sign of
+(fact − target) and refining each one with Brent's method. When both
+the gate and the length are unknown, the gate is solved at each
+characterised length from the fact that pins it best
+(g<sub>m</sub>/I<sub>D</sub> when it is given) and the length is found
+in the same way from the other fact, over the lengths of the table.
+Unlike §8.1, a target that is met at more than one gate voltage or
+length is not taken as noise, as an intrinsic gain or an f<sub>T</sub>
+does have a maximum, so the lowest gate or the shortest length is used
+and a note lists the others, which can then be chosen by pinning
+V<sub>GS</sub> or L. A target out of reach is refused with the span
+that the table reaches there. `use_valid` restricts the solve of
+§8.1, and so a gate given by g<sub>m</sub>/I<sub>D</sub> or V*, to the
+points of §9, while a gate found from any other fact is not checked
+against them.
 
 ---
 
