@@ -25,6 +25,7 @@ import errno
 import html
 import io
 import json
+import math
 import re
 import sys
 import threading
@@ -101,14 +102,22 @@ def _choice(name, label, options, default=None):
     }
 
 
-def _volts(name, label, fraction, hint=None):
+def _volts(name, label, fraction, hint=None, headroom=None):
     """
     A voltage whose default is a fraction of the supply, which
     block_forms() fills in for the tables loaded.
+
+    `headroom` names the inversion field of the device below this node,
+    where the default is then kept at least that device's V* plus
+    TAIL_MARGIN, so that at a low supply the fraction alone does not
+    leave the device out of saturation.
     """
 
     field = _number(name, label, None, "V", hint=hint)
     field["fraction"] = fraction
+
+    if headroom is not None:
+        field["headroom"] = headroom
 
     return field
 
@@ -193,7 +202,7 @@ BLOCK_FORMS = {
         _length("L_load", "Load length", 3.5),
         _inversion("gm_id_tail", "Tail inversion", 10.0),
         _length("L_tail", "Tail length", 7.0),
-        _volts("V_tail", "Tail node", 0.09),
+        _volts("V_tail", "Tail node", 0.09, headroom="gm_id_tail"),
     ],
     "telescopic_ota": [
         _choice("input_device", "Input pair", ["nfet", "pfet"]),
@@ -209,12 +218,16 @@ BLOCK_FORMS = {
         _length("L_load_cas", "Load cascode length", 3.5),
         _inversion("gm_id_tail", "Tail inversion", 10.0),
         _length("L_tail", "Tail length", 7.0),
-        _volts("V_tail", "Tail node", 0.09),
+        _volts("V_tail", "Tail node", 0.09, headroom="gm_id_tail"),
     ],
 }
 
 # The voltage defaults are rounded to this, in V.
 VOLT_STEP = 0.05
+
+# What the blocks add to the tail's V* when they are given no V_tail,
+# in V, which the forms keep as the least default of the tail node.
+TAIL_MARGIN = 0.05
 
 
 def _length_default(length, low, high):
@@ -233,7 +246,11 @@ def block_forms(VDD, L):
     lengths multiples of the shortest one rounded to one significant
     figure. We chose them so that the defaults are the ones the
     interface had before it read them from the tables (such as the
-    output at VDD/2).
+    output at VDD/2). A tail node is kept at least the V* of its tail
+    at the form's default inversion plus TAIL_MARGIN, rounded up to
+    VOLT_STEP, which is the blocks' own default, as at 1.8 V the
+    fraction alone gives 0.15 V, below the 0.2 V of V* that the tail
+    has at gm/ID = 10.
     """
 
     low, high = float(np.min(L)), float(np.max(L))
@@ -248,6 +265,19 @@ def block_forms(VDD, L):
 
             if "fraction" in field:
                 steps = round(field["fraction"] * VDD / VOLT_STEP)
+
+                if "headroom" in field:
+                    gm_id = next(
+                        other["default"] for other in fields
+                        if other["name"] == field["headroom"]
+                    )
+                    least = (2.0 / gm_id + TAIL_MARGIN) / VOLT_STEP
+
+                    # The small allowance keeps a floor that is a whole
+                    # number of steps, such as 0.25 V, from rounding up
+                    # to the next one through a rounding error.
+                    steps = max(steps, math.ceil(least - 1e-9))
+
                 field["default"] = round(steps * VOLT_STEP, 2)
 
             elif "multiple" in field:

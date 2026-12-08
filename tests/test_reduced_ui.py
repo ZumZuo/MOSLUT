@@ -1587,12 +1587,55 @@ def test_form_defaults_are_fractions_of_vdd_and_follow_the_lengths():
     # 7 times the shortest length is past the longest, so it stops there.
     assert low["ota_5t", "L_tail"] == 0.5
 
+    # 9 % of 1.8 V is 0.15 V, below the 0.2 V of V* of a tail at
+    # gm/ID = 10, so the tail node is kept at V* + 50 mV instead, which
+    # is what the blocks take when they are given none.
+    for block in ("ota_5t", "telescopic_ota"):
+        assert defaults[block, "V_tail"] == 0.3
+        assert low[block, "V_tail"] == 0.25
+
     # The module's forms keep only the fractions, so no supply is
     # assumed in them.
     for fields in ui.BLOCK_FORMS.values():
         for field in fields:
             if "fraction" in field or "multiple" in field:
                 assert field["default"] is None
+
+
+def test_the_ota_at_its_defaults_keeps_its_tail_saturated_at_1v8(tmp_path):
+    # A pair swept to a 1.8 V supply, as a core device of most PDKs
+    # would be, from the same law as the other tables.
+    axes = {
+        "L": 0.15e-6 * 1.6 ** np.arange(8),
+        "VSB": np.linspace(0.0, 0.6, 4),
+        "VDS": np.linspace(0.05, 1.8, 36),
+        "VGS": np.linspace(0.0, 1.8, 91),
+    }
+    arrays = reduced_arrays(**axes)
+
+    for device in ("nfet", "pfet"):
+        database.write(
+            tmp_path / f"low_{device}.npz",
+            axes=axes,
+            arrays={name: arrays[name] for name in TOTALS_ARRAYS},
+            meta={
+                "device_type": device, "technology": "low",
+                "corner": "typical", "W": 2e-6, "vdd": 1.8,
+            },
+        )
+
+    api = Api(Session(tmp_path))
+    forms = api.state({})["block_forms"]
+
+    values = {field["name"]: field["default"] for field in forms["ota_5t"]}
+
+    assert values["V_tail"] == 0.25
+
+    result = api.block({"block": "ota_5t", "values": values})
+    shown = _flatten(result)
+
+    assert not any("M5" in text for text in result["warnings"])
+    assert shown["V_icm"]["raw"] >= shown["ICMR_min"]["raw"]
 
 
 def test_the_state_gives_only_what_the_tables_record(tmp_path):
