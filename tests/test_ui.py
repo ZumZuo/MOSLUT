@@ -1379,6 +1379,138 @@ def test_length_sweep_draws_no_grid_markers(api):
 
 
 # ----------------------------------------------------------------------
+# A bias outside the tables
+#
+# Every point of a chart held at such a bias fails, so the chart used to
+# come out as an empty frame with nothing to say why.
+# ----------------------------------------------------------------------
+
+@pytest.mark.parametrize(
+    "row, value",
+    [("L", "20u"), ("VDS", "3.2"), ("VSB", "1.5")],
+)
+def test_a_held_bias_outside_the_table_is_refused_as_the_calculator_does(
+    api, row, value,
+):
+    lut = api.session.lut("nfet")
+
+    with pytest.raises(ValueError) as plotted:
+        api.plot({"charts": [_chart(lut, {"gm/ID": "5:25", row: value})]})
+
+    with pytest.raises(ValueError) as calculated:
+        api.calculate({"device": "nfet", "rows": _known(lut, **{row: value})})
+
+    assert "is outside LUT range" in str(plotted.value)
+    assert str(plotted.value) == str(calculated.value)
+
+
+def test_a_held_gate_or_listed_length_outside_the_table_is_refused(api):
+    lut = api.session.lut("nfet")
+
+    with pytest.raises(ValueError, match=r"^VGS=4 is outside LUT range"):
+        api.plot({"charts": [_chart(
+            lut, {"gm/ID": "", "VGS": "4", "VDS": "0.2:3"},
+        )]})
+
+    with pytest.raises(ValueError, match=r"^L=2e-05 is outside LUT range"):
+        api.plot({"charts": [_chart(
+            lut, {"gm/ID": "5:25", "L": f"{lut.L[1]:.4g},20u"},
+        )]})
+
+
+def test_a_sweep_is_refused_only_when_it_misses_the_table(api):
+    lut = api.session.lut("nfet")
+
+    with pytest.raises(
+        ValueError, match=r"^VDS=3\.5:5 is outside LUT range \[0\.2, 3\]",
+    ):
+        api.plot({"charts": [_chart(lut, {"gm/ID": "10", "VDS": "3.5:5"})]})
+
+    # One that runs past an end draws the part inside the table, as the
+    # page fills a row with the span rounded to three figures.
+    result = api.plot({"charts": [_chart(lut, {"gm/ID": "10", "VDS": "0:3.3"})]})
+    drawn = [
+        y for series in result["chart"]["panels"][0]["series"]
+        for y in series["y"] if y is not None
+    ]
+
+    assert drawn
+    assert result["notes"] == []
+
+
+def test_a_bias_outside_one_of_both_tables_names_that_table(tmp_path):
+    for device, lengths in (("nfet", 4), ("pfet", 3)):
+        write_lut(
+            tmp_path / f"t_{device}.npz",
+            device_type=device,
+            model=f"synthetic_{device}",
+            n_l=lengths,
+        )
+
+    api = Api(Session(tmp_path, VDD=3.3))
+    nfet = api.session.lut("nfet")
+    pfet = api.session.lut("pfet")
+
+    chart = _chart(nfet, {"gm/ID": "5:25", "L": f"{nfet.L[-1]:.6g}"})
+
+    # The NFET alone has that length.
+    assert api.plot({"charts": [chart]})["chart"]["panels"]
+
+    with pytest.raises(ValueError) as caught:
+        api.plot({"charts": [{**chart, "device": "both"}]})
+
+    assert str(caught.value) == (
+        f"PFET: L={nfet.L[-1]:g} is outside LUT range "
+        f"[{pfet.L[0]:g}, {pfet.L[-1]:g}]."
+    )
+
+
+def test_a_chart_with_no_point_solved_says_so(api):
+    lut = api.session.lut("nfet")
+
+    # The synthetic law never reaches a gm/ID of 31.
+    empty = _chart(lut, {"gm/ID": "31:40"})
+
+    result = api.plot({"charts": [empty]})
+
+    assert len(result["notes"]) == 1
+    assert result["notes"][0].startswith("Nothing is drawn")
+
+    # With a chart that draws beside it, the note says which chart.
+    result = api.plot({
+        "charts": [_chart(lut, {"gm/ID": "5:25"}), empty],
+    })
+
+    assert len(result["notes"]) == 1
+    assert result["notes"][0].startswith("Chart 2: Nothing is drawn")
+
+
+def test_the_gm_id_by_length_map_needs_its_bias_and_checks_it(api):
+    lut = api.session.lut("nfet")
+    lengths = f"{lut.L[0]:.4g}:{lut.L[-1]:.4g}"
+
+    # It used to fall back on VDS = 1.2 V, which a table may not reach.
+    for row in ("VDS", "VSB"):
+        with pytest.raises(ValueError, match=f"The {row} row needs a value"):
+            api.plot({"charts": [_chart(
+                lut, {"gm/ID": "5:20", "L": lengths, row: ""},
+            )]})
+
+    with pytest.raises(ValueError, match=r"^VDS=3\.2 is outside LUT range"):
+        api.plot({"charts": [_chart(
+            lut, {"gm/ID": "5:20", "L": lengths, "VDS": "3.2"},
+        )]})
+
+    drawn = api.plot({"charts": [_chart(lut, {"gm/ID": "5:20", "L": lengths})]})
+
+    assert drawn["notes"] == []
+
+    empty = api.plot({"charts": [_chart(lut, {"gm/ID": "31:40", "L": lengths})]})
+
+    assert empty["notes"][0].startswith("Nothing is drawn")
+
+
+# ----------------------------------------------------------------------
 # The calculator
 # ----------------------------------------------------------------------
 

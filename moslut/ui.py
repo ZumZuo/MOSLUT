@@ -1391,6 +1391,23 @@ def _series_values(values):
     ]
 
 
+def _has_points(ax):
+    """
+    Whether a panel drew any point, counting the twin axes beside it
+    that carry a second y scale.
+    """
+
+    for axes in ax.get_shared_x_axes().get_siblings(ax):
+        for line in axes.get_lines():
+            x = np.asarray(line.get_xdata(), dtype=float)
+            y = np.asarray(line.get_ydata(), dtype=float)
+
+            if x.size and np.any(np.isfinite(x) & np.isfinite(y)):
+                return True
+
+    return False
+
+
 def _figure_to_chart(fig):
     """
     Describe a figure as series the page can redraw, or None.
@@ -2198,6 +2215,58 @@ def _slots_from_rows(rows, tables=()):
     return slots
 
 
+def _within_tables(devices, held, ranges, gate_by):
+    """
+    Refuse a held bias that lies outside a chart's tables, with the
+    message the calculator gives for the same value.
+
+    The plots solve each point on its own and leave a gap where one
+    fails, which suits a gm/ID sweep that runs past what the device
+    reaches, however a held bias outside the table fails every point,
+    and the chart would then come out empty with nothing to say why. A
+    swept bias is refused only when it misses the table altogether, as
+    one that runs past an end still draws the part inside it, and the
+    page fills a swept row with the table's span rounded to three
+    figures (the NFET's, when both devices are drawn), which can fall
+    just outside it.
+    """
+
+    values = {
+        name: [held[name]] for name in ("VDS", "VSB", "VGS") if name in held
+    }
+
+    if "L_values" in held:
+        values["L"] = held["L_values"]
+
+    swept = {
+        ("VGS" if name == "gate" else name): span
+        for name, span in ranges.items()
+        if name != "gate" or gate_by == "VGS"
+    }
+
+    for label, lut in devices:
+        prefix = f"{label}: " if len(devices) > 1 else ""
+
+        for name, numbers in values.items():
+            axis = getattr(lut, name)
+
+            for value in numbers:
+                if value < axis[0] or value > axis[-1]:
+                    raise ValueError(
+                        f"{prefix}{name}={value:g} is outside LUT range "
+                        f"[{axis[0]:g}, {axis[-1]:g}]."
+                    )
+
+        for name, (low, high) in swept.items():
+            axis = getattr(lut, name)
+
+            if high < axis[0] or low > axis[-1]:
+                raise ValueError(
+                    f"{prefix}{name}={low:g}:{high:g} is outside LUT "
+                    f"range [{axis[0]:g}, {axis[-1]:g}]."
+                )
+
+
 def _plan_chart(kit, slots, device):
     """
     Turn one chart's rows into what plot_panels() draws.
@@ -2337,6 +2406,8 @@ def _plan_chart(kit, slots, device):
         if slots.get(name) and slots[name][0] == "range"
     }
 
+    _within_tables(devices, held, ranges, gate_by)
+
     on_axis = slots["x"]
 
     if swept_size:
@@ -2425,6 +2496,12 @@ def _plan_chart(kit, slots, device):
         and set(ranges) == {"gate", "L"}
         and gate_by == "gm/ID"
     ):
+        # The map is drawn at one drain and body bias, which have to be
+        # given as on any other chart.
+        for key in ("VDS", "VSB"):
+            if key not in held:
+                raise ValueError(f"The {key} row needs a value.")
+
         return {
             "contour": True, "devices": devices, "held": held,
             "ranges": ranges, "x_quantity": None, "x_range": None,
@@ -3734,26 +3811,53 @@ class Api:
             low_l, high_l = plan["ranges"]["L"]
             _sane("L", high_l)
 
-            fig, _ = plotting.plot_gmid_length_map(
+            fig, ax = plotting.plot_gmid_length_map(
                 device,
                 quantity,
-                VDS=plan["held"].get("VDS", 1.2),
-                VSB=plan["held"].get("VSB", 0.0),
+                VDS=plan["held"]["VDS"],
+                VSB=plan["held"]["VSB"],
                 gm_id_min=low_g,
                 gm_id_max=high_g,
                 L_values=np.geomspace(low_l, high_l, 40),
             )
 
+            # The contours are paths, and a map with no point solved
+            # has none.
+            if not any(
+                len(path.vertices)
+                for collection in ax.collections
+                for path in collection.get_paths()
+            ):
+                notes[0] = (
+                    "Nothing is drawn, as no point of this map gave a "
+                    "value, which happens when the device does not reach "
+                    "the gm/ID asked for at this bias, or when what is "
+                    "mapped is not finite there."
+                )
+
         else:
             # We leave out the markers at the characterised lengths, as
             # with 74 of them the dots bury the curve they were meant to
             # annotate.
-            fig, _ = plotting.plot_panels(
+            fig, axes = plotting.plot_panels(
                 specs[0]["devices"],
                 specs,
                 columns=columns,
                 show_grid_points=False,
             )
+
+            # A chart whose every point failed would be an empty frame,
+            # so it says why in place of its other note.
+            for number, ax in enumerate(axes):
+                if not _has_points(ax):
+                    notes[number] = (
+                        f"{f'Chart {number + 1}: ' if len(axes) > 1 else ''}"
+                        f"Nothing is drawn, as no point of this chart "
+                        f"gave a value, which happens when the device "
+                        f"does not reach the gm/ID, V* or current density "
+                        f"asked for at this bias, or when what is plotted "
+                        f"is not finite there."
+                    )
 
         # This is extracted before the PNG, as _figure_to_png closes
         # the figure.
