@@ -1945,7 +1945,7 @@ def test_the_header_and_footer_give_each_devices_own_figures():
     assert "W drawn ${um(n.W)} (NFET) and ${um(p.W)} (PFET)" in PAGE
 
     # Both A_VT values carry their unit.
-    assert 'pText + " mV&middot;um"' in PAGE
+    assert 'pText + " mV&middot;&micro;m"' in PAGE
 
     # A table that records no technology is read as "unspecified",
     # which the header leaves out rather than name.
