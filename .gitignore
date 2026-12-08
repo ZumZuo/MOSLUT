@@ -11,8 +11,8 @@ dist/
 # Characterisation data. An ngspice RAW sweep is about 2 GB per device
 # and the database built from it about 550 MB; both are regenerable.
 # See "Characterisation" in the README.
-/raw/
-/data/
+/raw
+/data
 
 # Environment state and build logs (see environment/README.md)
 environment/current_pdk

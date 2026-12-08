@@ -7,6 +7,8 @@ These read the source and the Markdown files, so they need no tables.
 
 import ast
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -183,3 +185,34 @@ def test_the_links_to_other_files_reach_them(doc):
                 broken.append(target)
 
     assert broken == []
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+@pytest.mark.parametrize("name", ["data", "raw"])
+def test_a_link_to_the_tables_is_ignored_as_a_folder_is(tmp_path, name):
+    # A pattern that ends in a slash matches only a folder, so a link
+    # named data, which a worktree may well have to the tables, showed
+    # as untracked and git add -A took it. We try the .gitignore in a
+    # repository of its own, as the checkout's own exclude file may
+    # ignore the link already.
+    if not (ROOT / ".gitignore").is_file():
+        pytest.skip("needs the checkout's .gitignore")
+
+    repository = tmp_path / "repository"
+    subprocess.run(["git", "init", "-q", str(repository)], check=True)
+    shutil.copy(ROOT / ".gitignore", repository / ".gitignore")
+    (tmp_path / "tables").mkdir()
+
+    try:
+        (repository / name).symlink_to(
+            tmp_path / "tables", target_is_directory=True
+        )
+    except OSError:
+        pytest.skip("can't make a link here")
+
+    status = subprocess.run(
+        ["git", "status", "--porcelain", "--untracked-files=all"],
+        cwd=repository, capture_output=True, text=True, check=True,
+    )
+
+    assert status.stdout.splitlines() == ["?? .gitignore"]
