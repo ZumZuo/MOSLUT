@@ -343,6 +343,10 @@ _TEMPLATE_NGSPICE = '''
 #           the instance line writes micrometres, and 1 otherwise.
 # models    The model name of each device, when it isn't the device's
 #           own name.
+#
+# For a PDK of plain .model cards rather than subcircuits, the instance
+# line is "M1 d g s b {model} L={L} W={W}" and the device is "m1", with
+# nf={nf} only when the model takes it (BSIM3 doesn't).
 
 [ngspice]
 library = '.lib "{pdk_root}/<path of the model library inside the PDK folder>" {section}'
@@ -699,12 +703,27 @@ def check_library(profile, device, pdk_root, result):
 
 
 def _errors(text):
-    keep = ("error", "could not", "cannot", "not found", "no such")
+    """
+    The lines of ngspice's output that say why the netlist didn't load,
+    with the netlist line that follows "Error on line", which is where
+    ngspice names the line it couldn't read.
+    """
+
+    keep = ("error", "could not", "cannot", "not found", "no such", "unknown")
+    lines = text.splitlines()
+
+    # ngspice writes the netlist line out with every parameter, so we
+    # keep only the start of it.
+    def short(line):
+        line = " ".join(line.split())
+
+        return line if len(line) <= 100 else line[:96] + " ..."
 
     return [
-        line.strip()
-        for line in text.splitlines()
+        short(line)
+        for index, line in enumerate(lines)
         if any(word in line.lower() for word in keep)
+        or (index and lines[index - 1].lstrip().startswith("Error on line"))
     ]
 
 
@@ -724,12 +743,14 @@ def assess(profile, device, stdout, stderr, returncode, result=None, corner=None
     errors = _errors(stderr) + _errors(sections.get("start", ""))
 
     if "listing" not in sections:
+        # ngspice reads the library and the instance line together, so
+        # either may be what stopped it.
         result.add(
             "problem",
-            f"the library doesn't load (ngspice exit status {returncode})",
+            f"the netlist doesn't load (ngspice exit status {returncode})",
         )
 
-        for line in errors[:6]:
+        for line in errors[:8]:
             result.add("", line)
 
         if any("valid modelname" in line for line in errors):
@@ -739,6 +760,21 @@ def assess(profile, device, stdout, stderr, returncode, result=None, corner=None
                 f"{_length(device.W)}, so either these are outside the bins or "
                 f"the scale is wrong (it is 1e-6 when the library sets "
                 f".option scale=1.0u, else 1)",
+            )
+
+        if any("unknown subckt" in line.lower() for line in errors):
+            result.add(
+                "",
+                "the instance line places a subcircuit that the library "
+                "doesn't define, and for a PDK of plain .model cards it is "
+                "\"M1 d g s b {model} L={L} W={W}\" with the device \"m1\"",
+            )
+
+        if any("unknown parameter" in line.lower() for line in errors):
+            result.add(
+                "",
+                "the instance line gives a parameter that the model doesn't "
+                "take, such as nf for a BSIM3 model",
             )
 
         return result

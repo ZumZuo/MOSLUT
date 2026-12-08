@@ -364,7 +364,10 @@ parts that need some care are the following.
   the nodes d, g, s and b, put `{model}`, `{L}`, `{W}` and `{nf}` where
   it has `@model`, `@L`, `@W` and `@nf`, and keep the areas, the
   perimeters and the other parameters as the symbol's `template`
-  works them out, as the junction capacitances depend on them.
+  works them out, as the junction capacitances depend on them. A PDK
+  of plain `.model` cards rather than subcircuits takes
+  `M1 d g s b {model} L={L} W={W}` with the device path `m1`, and
+  `nf={nf}` only when the model takes it, which BSIM3 doesn't.
 - The device path is the name of the device's operating point. When
   the instance line places a subcircuit `XM1`, it is `m.xm1.` followed
   by the name of the element inside the subcircuit, which the PDK
@@ -412,18 +415,21 @@ path is wrong, the probe runs once more at the path ngspice gave, so
 the rest of the checks are still done. The problems we expect, and what
 to do about each, are:
 
-- The library doesn't load. The probe prints the errors that ngspice
-  gave. "could not find a valid modelname" means that no model bin
-  takes the shortest length at this width, which is either a length or
-  a width outside the bins or, more likely when nothing loads at all, a
-  wrong scale (the length is scaled twice, or not at all). With the
-  GF180 profile set to `scale = 1e-6`, for example, the probe gives
+- The netlist doesn't load. ngspice reads the library lines and the
+  instance line together, so either may be wrong, and the probe prints
+  the errors that ngspice gave, with the line it couldn't read. "could
+  not find a valid modelname" means that no model bin takes the
+  shortest length at this width, which is either a length or a width
+  outside the bins or, more likely when nothing loads at all, a wrong
+  scale (the length is scaled twice, or not at all). With the GF180
+  profile set to `scale = 1e-6`, for example, the probe gives
 
   ```
-  gf180mcu nfet_03v3 (ngspice, corner typical), 0.04 s
+  gf180mcu nfet_03v3 (ngspice, corner typical), 0.02 s
     ok       sm141064.ngspice has the sections typical, ff, ss, fs, sf for the corners typical, ff, ss, fs, sf
-    problem  the library doesn't load (ngspice exit status 1)
+    problem  the netlist doesn't load (ngspice exit status 1)
              Error on line 1576 or its substitute:
+             m.xm1.m0 d g s b nfet_03v3 ad= 5.040000000000000e-07 as= 5.040000000000000e-07 delvto= 0.0000000 ...
              could not find a valid modelname
              Simulation interrupted due to error!
              Error: incomplete or empty netlist
@@ -431,6 +437,13 @@ to do about each, are:
 
   The probe found a problem with nfet_03v3, and docs/ngspice.md, section 7, says what to do about each.
   ```
+
+  "unknown subckt" means that the instance line places a subcircuit
+  that the library doesn't define, which is what the template's line
+  gives for a PDK of plain `.model` cards, and "unknown parameter"
+  means that the instance line gives a parameter that the model
+  doesn't take, such as `nf` for BSIM3, and section 6 says what the
+  line is for such a PDK.
 
   A file that cannot be found means that `PDK_ROOT` or the library
   line is wrong, and the probe checks this before running ngspice.

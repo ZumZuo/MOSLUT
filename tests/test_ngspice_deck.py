@@ -973,3 +973,33 @@ def test_a_grid_of_points_is_swept_in_full_by_ngspice(tmp_path):
 
     assert len(lut.VGS) == 28
     assert lut.VGS[-1] == pytest.approx(1.8, abs=1e-9)
+
+
+@needs_only_ngspice
+@pytest.mark.parametrize(
+    "instance, device, hint",
+    [
+        ("XM1 d g s b {model} L={L} W={W} nf={nf}", "m.xm1.m0", "subcircuit"),
+        ("M1 d g s b {model} L={L} W={W} nf={nf}", "m1", "parameter"),
+    ],
+)
+def test_the_probe_says_why_an_instance_line_of_the_template_does_not_load(
+    tmp_path, instance, device, hint
+):
+    # The template places a subcircuit and gives nf, neither of which a
+    # PDK of plain BSIM3 cards takes.
+    from moslut import pdk_tools
+
+    profile = _toy(
+        tmp_path,
+        instance=f'instance = "{instance}"',
+        device=f'device = "{device}"',
+    )
+
+    probed, = pdk_tools.probe(profile, "nch", pdk_root=tmp_path / "pdk")
+    messages = [message for _, message in probed.checks]
+
+    assert not probed.ok
+    assert "the netlist doesn't load (ngspice exit status 1)" in messages
+    assert any(f"the instance line places a {hint}" in message
+               or f"gives a {hint}" in message for message in messages)

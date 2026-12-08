@@ -390,8 +390,43 @@ def test_a_library_that_does_not_load_says_why(tmp_path):
     result = pdk_tools.assess(_gf180(tmp_path), "nfet_03v3", "Circuit: x\n", stderr, 1)
 
     assert not result.ok
-    assert result.checks[0] == ("problem", "the library doesn't load (ngspice exit status 1)")
+    assert result.checks[0] == ("problem", "the netlist doesn't load (ngspice exit status 1)")
+    assert ("", "m.xm1.m0 d g s b nfet_03v3 l= 2.8e-13") in result.checks
     assert any("the scale is wrong" in message for _, message in result.checks)
+
+
+@pytest.mark.parametrize(
+    "stderr, kept, hint",
+    [
+        # The template's instance line, for a PDK of plain .model cards.
+        (
+            "Error: unknown subckt: xm1 d g s b nch l={l_val} w=2e-06 nf=1\n"
+            "    Simulation interrupted due to error!\n",
+            "Error: unknown subckt: xm1 d g s b nch l={l_val} w=2e-06 nf=1",
+            'for a PDK of plain .model cards it is "M1 d g s b {model} '
+            'L={L} W={W}" with the device "m1"',
+        ),
+        # nf on a BSIM3 model, which doesn't take it.
+        (
+            "Error on line 2 or its substitute:\n"
+            "  m1 d g s b nch l=    5.000000000000000e-07     w=2e-06 nf=1\n"
+            "  unknown parameter (nf) \n"
+            "    Simulation interrupted due to error!\n",
+            "unknown parameter (nf)",
+            "the instance line gives a parameter that the model doesn't take",
+        ),
+    ],
+    ids=["subcircuit", "parameter"],
+)
+def test_an_instance_line_that_does_not_load_says_why(
+    tmp_path, stderr, kept, hint
+):
+    result = pdk_tools.assess(_gf180(tmp_path), "nfet_03v3", "Circuit: x\n", stderr, 1)
+    messages = [message for _, message in result.checks]
+
+    assert messages[0] == "the netlist doesn't load (ngspice exit status 1)"
+    assert kept in messages
+    assert any(hint in message for message in messages)
 
 
 def test_a_corner_without_a_library_section_is_found_before_ngspice(tmp_path):
