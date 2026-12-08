@@ -84,15 +84,18 @@ class Discovery:
     """
     What discover() found in a folder.
 
-    tables      {technology: {corner: {"nfet": info, "pfet": info}}},
-                where info is what database.describe() gives, and only
-                corners that have both devices are listed
+    tables      {technology: {corner: {"nfet": {device: info}, "pfet":
+                {device: info}}}}, where device is the name of the
+                device the table records (or its model when it records
+                no device name), info is what database.describe() gives,
+                and only corners that have both kinds of device are
+                listed
     set_aside   [(path, the path kept instead)] for tables that another
-                one of the same technology, device and corner replaced,
+                one of the same technology, corner and device replaced,
                 as it is newer (by its schema, then "created", then the
                 time its file was written) or as new and first by name
     unpaired    [(technology, corner, device found)] for a corner that
-                has only one of the two devices
+                has only one of the two kinds of device
     skipped     [(path, reason)] for the files that are not tables
     """
 
@@ -102,19 +105,35 @@ class Discovery:
     unpaired: list = field(default_factory=list)
     skipped: list = field(default_factory=list)
 
-    # The tables of set_aside that are as new as the one kept instead.
-    _tied: set = field(default_factory=set, repr=False)
+    # Why each table of set_aside was set aside, one sentence each.
+    _why: dict = field(default_factory=dict, repr=False)
 
     @property
     def technologies(self):
         return sorted(self.tables)
 
-    def choose(self, technology=None):
+    def devices(self, technology):
+        """{"nfet": [device, ...], "pfet": [...]} of one technology."""
+
+        corners = self.tables.get(technology, {})
+
+        return {
+            kind: sorted(
+                {name for found in corners.values() for name in found[kind]}
+            )
+            for kind in ("nfet", "pfet")
+        }
+
+    def choose(self, technology=None, *, devices=None):
         """
-        The technology to use and its {corner: {"nfet": info, ...}}.
+        The technology to use and its {corner: {"nfet": info, "pfet":
+        info}}.
 
         With one technology in the folder we take it, and with several
         we need to be told which, so we raise ValueError listing them.
+        The same holds for the devices of each kind, where `devices`
+        names the ones to use (such as ["nfet_03v3", "pfet_03v3"]), and
+        only the corners that have both of them are given.
         """
 
         if not self.tables:
@@ -140,7 +159,63 @@ class Discovery:
                 f"{', '.join(self.technologies)}."
             )
 
-        return technology, self.tables[technology]
+        names = self.devices(technology)
+
+        if isinstance(devices, str):
+            devices = [devices]
+
+        if devices is not None:
+            devices = list(devices)
+
+            unknown = [
+                name for name in devices
+                if name not in names["nfet"] + names["pfet"]
+            ]
+
+            if unknown:
+                raise ValueError(
+                    f"No tables of {_spoken(unknown)} in "
+                    f"{self.directory}. Its {technology} tables are of "
+                    f"{_spoken(map(_shown, names['nfet'] + names['pfet']))}."
+                )
+
+        chosen = {}
+
+        for kind in ("nfet", "pfet"):
+            options = names[kind]
+
+            if devices is not None:
+                options = [
+                    name for name in options if name in devices
+                ] or options
+
+            if len(options) > 1:
+                raise ValueError(
+                    f"The {technology} tables in {self.directory} are of "
+                    f"{len(options)} {kind} devices "
+                    f"({_spoken(map(_shown, options))}). Choose one with "
+                    f"devices=, or keep the tables of each device in a "
+                    f"folder of its own."
+                )
+
+            chosen[kind] = options[0]
+
+        pairs = {
+            corner: {
+                kind: found[kind][chosen[kind]] for kind in ("nfet", "pfet")
+            }
+            for corner, found in self.tables[technology].items()
+            if all(chosen[kind] in found[kind] for kind in ("nfet", "pfet"))
+        }
+
+        if not pairs:
+            raise ValueError(
+                f"No corner of the {technology} tables in {self.directory} "
+                f"has both {_shown(chosen['nfet'])} and "
+                f"{_shown(chosen['pfet'])}."
+            )
+
+        return technology, pairs
 
     @property
     def notes(self):
@@ -149,18 +224,13 @@ class Discovery:
         notes = []
 
         for path, kept in self.set_aside:
-            if path in self._tied:
-                notes.append(
-                    f"{Path(path).name} and {Path(kept).name} are the "
-                    f"same table and neither is newer, so "
-                    f"{Path(kept).name} was taken, as its name comes "
-                    f"first, and {Path(path).name} was set aside."
+            notes.append(
+                self._why.get(
+                    path,
+                    f"{Path(path).name} was set aside for "
+                    f"{Path(kept).name}.",
                 )
-            else:
-                notes.append(
-                    f"{Path(path).name} was set aside, as "
-                    f"{Path(kept).name} is the same table and newer."
-                )
+            )
 
         for technology, corner, device in self.unpaired:
             notes.append(
@@ -172,6 +242,42 @@ class Discovery:
             notes.append(f"{reason} It was skipped.")
 
         return notes
+
+
+def _device_name(info):
+    # The tables of one device share this name, which is the one
+    # lut.label starts with, the profile's device or else the model. A
+    # table that records neither goes with the others that don't.
+    return info["device"] or info["model"] or ""
+
+
+def _shown(name):
+    return name or "an unnamed device"
+
+
+def _why_set_aside(other, kept):
+    """The note for a table that `kept` replaced in discover()."""
+
+    other_name = Path(other["path"]).name
+    kept_name = Path(kept["path"]).name
+
+    # A table of the same device that was characterised at another
+    # width, or with another model, is not the same table.
+    if (other["model"], other["W"]) == (kept["model"], kept["W"]):
+        one, both = "the same table", "the same table"
+    else:
+        device = _shown(_device_name(kept))
+        one = f"a table of the same device, {device}, at the same corner,"
+        both = f"tables of the same device, {device}, at the same corner,"
+
+    if _newness(other) == _newness(kept):
+        return (
+            f"{other_name} and {kept_name} are {both} and neither is "
+            f"newer, so {kept_name} was taken, as its name comes first, "
+            f"and {other_name} was set aside."
+        )
+
+    return f"{other_name} was set aside, as {kept_name} is {one} and newer."
 
 
 def _newness(info):
@@ -238,10 +344,14 @@ def discover(directory):
 
         info["corner"] = corner
 
+        # Two tables of different devices of one kind, such as the
+        # 3.3 V and the 6 V NFET, are both kept, and only another table
+        # of the same device at the same corner is set aside.
         key = (
             info["technology"] or UNSPECIFIED,
             corner,
             info["device_type"],
+            _device_name(info),
         )
 
         candidates.setdefault(key, []).append(info)
@@ -256,20 +366,25 @@ def discover(directory):
 
         for other in infos[1:]:
             found.set_aside.append((other["path"], infos[0]["path"]))
+            found._why[other["path"]] = _why_set_aside(other, infos[0])
 
-            if _newness(other) == _newness(infos[0]):
-                found._tied.add(other["path"])
+    grouped = {}
 
-    for (technology, corner, device), info in sorted(chosen.items()):
-        other = "pfet" if device == "nfet" else "nfet"
+    for (technology, corner, kind, name), info in sorted(chosen.items()):
+        grouped.setdefault(
+            (technology, corner), {"nfet": {}, "pfet": {}}
+        )[kind][name] = info
 
-        if (technology, corner, other) not in chosen:
-            found.unpaired.append((technology, corner, device))
+    for (technology, corner), devices in grouped.items():
+        if not (devices["nfet"] and devices["pfet"]):
+            found.unpaired += [
+                (technology, corner, kind)
+                for kind in ("nfet", "pfet")
+                if devices[kind]
+            ]
             continue
 
-        found.tables.setdefault(technology, {}).setdefault(corner, {})[
-            device
-        ] = info
+        found.tables.setdefault(technology, {})[corner] = devices
 
     return found
 

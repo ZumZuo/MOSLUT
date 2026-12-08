@@ -341,6 +341,95 @@ def test_two_tables_that_are_as_new_are_not_called_newer(tmp_path):
     )
 
 
+def _device(directory, name, device, corner="typical", **meta):
+    write_reduced_lut(
+        directory / name,
+        keep=MINIMAL_ARRAYS,
+        device_type=device.split("_")[0],
+        corner=corner,
+        meta={"device": device, "model": device, **meta},
+    )
+
+
+def test_two_devices_of_one_kind_are_both_kept_and_chosen_between(tmp_path):
+    from moslut.corners import discover
+
+    for device in ("nfet_03v3", "nfet_06v0", "pfet_03v3", "pfet_06v0"):
+        _device(tmp_path, f"gf180mcu_{device}_typical.npz", device)
+
+    found = discover(tmp_path)
+
+    # Neither is set aside, as they are different devices.
+    assert found.set_aside == [] and found.notes == []
+    assert found.devices("synthetic") == {
+        "nfet": ["nfet_03v3", "nfet_06v0"],
+        "pfet": ["pfet_03v3", "pfet_06v0"],
+    }
+
+    with pytest.raises(
+        ValueError, match=r"2 nfet devices \(nfet_03v3 and nfet_06v0\)"
+    ):
+        found.choose()
+
+    _, pairs = found.choose(devices=["nfet_06v0", "pfet_06v0"])
+
+    assert pairs["typical"]["nfet"]["path"].name == (
+        "gf180mcu_nfet_06v0_typical.npz"
+    )
+    assert pairs["typical"]["pfet"]["path"].name == (
+        "gf180mcu_pfet_06v0_typical.npz"
+    )
+
+    # Naming one is not enough while the other kind has two.
+    with pytest.raises(ValueError, match="2 pfet devices"):
+        found.choose(devices=["nfet_03v3"])
+
+    with pytest.raises(ValueError, match="No tables of nfet_05v0 in"):
+        found.choose(devices=["nfet_05v0", "pfet_03v3"])
+
+
+def test_a_kind_with_one_device_needs_no_choice(tmp_path):
+    from moslut.corners import discover
+
+    for corner in ("tt", "ss"):
+        for device in ("nfet_01v8", "nfet_01v8_lvt", "pfet_01v8"):
+            _device(tmp_path, f"sky130_{device}_{corner}.npz", device, corner)
+
+    # The lvt device is only at tt, so its pair is only there.
+    (tmp_path / "sky130_nfet_01v8_lvt_ss.npz").unlink()
+
+    found = discover(tmp_path)
+
+    assert found.set_aside == []
+
+    _, pairs = found.choose(devices="nfet_01v8_lvt")
+
+    assert list(pairs) == ["tt"]
+    assert pairs["tt"]["nfet"]["device"] == "nfet_01v8_lvt"
+    assert pairs["tt"]["pfet"]["device"] == "pfet_01v8"
+
+    _, pairs = found.choose(devices=["nfet_01v8"])
+
+    assert list(pairs) == ["ss", "tt"]
+
+
+def test_a_table_of_the_same_device_at_another_width_is_not_the_same(
+    tmp_path,
+):
+    from moslut.corners import discover
+
+    _pair(tmp_path, "narrow_{device}.npz", W=1e-6, created="2026-12-01")
+    _pair(tmp_path, "wide_{device}.npz", W=10e-6, created="2026-12-07")
+
+    found = discover(tmp_path)
+
+    assert (
+        "narrow_nfet.npz was set aside, as wide_nfet.npz is a table of the "
+        "same device, synthetic_nfet, at the same corner, and newer."
+        in found.notes
+    )
+
+
 def test_a_newer_schema_wins_over_a_later_date(tmp_path):
     from moslut.corners import discover
 
