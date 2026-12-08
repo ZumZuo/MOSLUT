@@ -1660,6 +1660,10 @@ def source_follower(
             + ", and gmb, gmb_gm and body_effect_loss are not given",
         )
 
+    # The level of the source above the rail, which a tied bulk keeps
+    # even though it takes away the body bias.
+    level = VSB
+
     if bulk_to_source:
         assume(
             result,
@@ -1672,9 +1676,10 @@ def source_follower(
         if VSB != 0.0:
             warn(
                 result,
-                f"VSB={VSB:.3f} V was given with bulk_to_source=True; a "
-                f"bulk tied to its source has no body bias, so the "
-                f"device was re-sized at VSB=0",
+                f"VSB={VSB:.3f} V was given with bulk_to_source=True, and "
+                f"a bulk tied to its source has no body bias, so the "
+                f"device was re-sized at VSB=0 while its source stays "
+                f"{VSB:.3f} V from its rail",
             )
 
             VSB = 0.0
@@ -1859,10 +1864,11 @@ def source_follower(
             **bandwidth,
             "V_shift": float(m1["VGS"]),
             # The source is the output node, and it sits VSB above the
-            # bulk rail, with the input one VGS higher.
-            "V_out_dc": float(_node(kit, device, VSB)),
-            "V_in_dc": float(_node(kit, device, VSB + m1["VGS"])),
-            "V_drain": float(_node(kit, device, VSB + VDS)),
+            # rail (also with a tied bulk, which only takes the body bias
+            # away), with the input one VGS higher.
+            "V_out_dc": float(_node(kit, device, level)),
+            "V_in_dc": float(_node(kit, device, level + m1["VGS"])),
+            "V_drain": float(_node(kit, device, level + VDS)),
             "VGS": float(m1["VGS"]),
             "VDS": float(VDS),
             "ID": float(ID),

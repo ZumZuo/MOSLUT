@@ -950,6 +950,13 @@ def test_follower_overrides_a_contradictory_body_bias(extended_kit):
     assert stage["devices"]["M1"]["VSB"] == 0.0
     assert any("re-sized at VSB=0" in w for w in stage["warnings"])
 
+    # The tied bulk takes the body bias away, but the source stays at the
+    # level that was asked for, with the input and the drain above it.
+    M1 = stage["devices"]["M1"]
+    assert stage["V_out_dc"] == pytest.approx(0.4)
+    assert stage["V_in_dc"] == pytest.approx(0.4 + M1["VGS"])
+    assert stage["V_drain"] == pytest.approx(0.4 + lut.VDS[3])
+
 
 def test_validity_uses_the_model_saturation_voltage_when_present(
     extended_lut, lut,
