@@ -2,6 +2,8 @@
 The PDK profile: reading it, the grids it describes and its refusals.
 """
 
+from pathlib import Path
+
 import pytest
 
 from moslut import pdk
@@ -122,8 +124,10 @@ def test_the_pdk_root_comes_from_the_option_the_profile_or_the_environment(
 
     monkeypatch.setenv("PDK_ROOT", "/from/env")
 
-    assert str(profile.root()) == "/from/env"
-    assert str(profile.root("/given")) == "/given"
+    # Paths rather than strings, as Windows writes the separators the
+    # other way round.
+    assert profile.root() == Path("/from/env")
+    assert profile.root("/given") == Path("/given")
 
 
 def test_the_local_pdk_root_is_absolute_wherever_ngspice_runs(
@@ -144,8 +148,8 @@ def test_the_local_pdk_root_is_absolute_wherever_ngspice_runs(
 
     assert profile.local_root() == tmp_path / "work" / "env_pdks"
     assert profile.local_root("../pdks") == tmp_path / "pdks"
-    assert str(profile.local_root("/abs/pdks")) == "/abs/pdks"
-    assert str(profile.root()) == "env_pdks"
+    assert profile.local_root(str(tmp_path / "abs")) == tmp_path / "abs"
+    assert profile.root() == Path("env_pdks")
 
     text = PROFILE.replace(
         'description = "a profile for the tests"',
@@ -155,7 +159,7 @@ def test_the_local_pdk_root_is_absolute_wherever_ngspice_runs(
 
     assert profile.local_root() == tmp_path / "pdks"
     assert profile.local_root("given") == tmp_path / "work" / "given"
-    assert str(profile.root()) == "../pdks"
+    assert profile.root() == Path("../pdks")
 
 
 @pytest.mark.parametrize(

@@ -11,6 +11,7 @@ runner turns what ngspice does silently into errors.
 """
 
 import inspect
+import os
 import re
 
 import numpy as np
@@ -1419,6 +1420,7 @@ def test_what_a_good_run_may_print_is_not_an_error(tmp_path, line):
     _check_run(0, log, raw)
 
 
+@pytest.mark.skipif(os.name != "posix", reason="SIGXFSZ and SIGKILL are POSIX signals")
 def test_ngspice_stopped_by_a_signal_is_named(tmp_path):
     from moslut.characterise import _check_run
 
