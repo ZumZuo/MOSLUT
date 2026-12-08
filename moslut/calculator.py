@@ -18,6 +18,10 @@ width-dependent fact then scales the device. A second width-dependent
 fact is not wasted, as its ratio to the first has no width in it, so
 it pins the gate or the length like any other ratio (ID and W together
 are a current density, and gm and ID together are gm/ID).
+
+plan() reads the facts in the same way but solves nothing, and says
+what each of them sets, or which ones compete and what is missing,
+which is what the interface shows under the rows as they are typed.
 """
 
 import numpy as np
@@ -203,7 +207,9 @@ class _Fact:
 
     `gm_id` is set when the fact is gm/ID itself (or V*, which is the
     same thing), so the gate can be solved by the table's own gm/ID
-    solve rather than by root-finding on the gate voltage.
+    solve rather than by root-finding on the gate voltage. `position`
+    is its place among the facts given, and `pair` names the two size
+    facts that a ratio of them was made from.
     """
 
     def __init__(self, label, evaluate, target, gm_id=None):
@@ -211,6 +217,8 @@ class _Fact:
         self.evaluate = evaluate
         self.target = float(target)
         self.gm_id = gm_id
+        self.position = None
+        self.pair = None
 
     def residual(self, read):
         try:
@@ -341,27 +349,59 @@ def _check_expression(lut, expression):
                     purpose=f"the expression {text}")
 
 
-def _classify(lut, given):
+def _read_name(lut, name):
     """
-    Split the given facts into biases, width-independent facts and the
-    width anchor.
+    What a given name is, whatever value it is given.
 
-    Returns (bias, facts, anchor, labels), where bias maps VDS, VSB, VGS
-    and L to values, facts are the _Fact list and anchor is (name,
-    power, target, label) or None.
+    Returns (kind, table name, power), where kind is "bias" for VDS,
+    VSB, VGS and L, "size" for a fact that scales with a power of the
+    width, which is then its power, and "fact" for one that doesn't,
+    whose power is 0. The table name of an expression is the
+    expression itself. A name that can't be a fact about the device
+    raises ConstraintError, and one the table can't give raises
+    MissingFact.
     """
 
-    bias = {}
-    extensive = []
-    facts = []
+    if name in ("VDS", "VSB", "VGS", "L"):
+        return "bias", name, 0
 
-    for name, value in given:
-        value = float(value)
+    if name in ("W", "W_eff"):
+        return "size", "W_eff", 1
 
-        if name in ("VDS", "VSB", "VGS", "L"):
-            bias[name] = value
-            continue
+    if name == "ID":
+        return "size", "id", 1
 
+    if plotting.is_expression(name):
+        _check_expression(lut, name)
+
+        if depends_on_width(name):
+            raise ConstraintError(
+                f"'{name[1:].strip()}' changes with the device "
+                f"width, so it cannot be held as a fact about the "
+                f"bias. A width-free ratio such as gm/cgd can."
+            )
+
+        return "fact", name, 0
+
+    table_name = _resolve_name(lut, name)
+    power = width_exponent(table_name.lower())
+
+    return ("size" if power else "fact"), table_name, power
+
+
+def _classify_one(lut, name, value):
+    """
+    One given fact with its value, as ("bias", value), ("size", (table
+    name, power, target, label)) or ("fact", _Fact).
+    """
+
+    value = float(value)
+    kind, table_name, power = _read_name(lut, name)
+
+    if kind == "bias":
+        return kind, value
+
+    if kind == "size":
         if name in ("W", "W_eff"):
             if name == "W":
                 value -= lut.dW
@@ -371,111 +411,241 @@ def _classify(lut, given):
                     f"W = {value:g} m leaves no effective width."
                 )
 
-            extensive.append(("W_eff", 1, value, name))
-            continue
+            return kind, (table_name, power, value, name)
 
-        if name == "ID":
-            if value == 0:
-                raise ConstraintError("ID must be non-zero.")
+        if value == 0:
+            raise ConstraintError(f"{name} must be non-zero.")
 
-            extensive.append(("id", 1, abs(value), "ID"))
-            continue
+        return kind, (table_name, power, abs(value), name)
 
-        if plotting.is_expression(name):
-            _check_expression(lut, name)
+    if plotting.is_expression(name):
+        return kind, _Fact(name[1:].strip(), _expression(name), value)
 
-            if depends_on_width(name):
-                raise ConstraintError(
-                    f"'{name[1:].strip()}' changes with the device "
-                    f"width, so it cannot be held as a fact about the "
-                    f"bias. A width-free ratio such as gm/cgd can."
-                )
+    gm_id = None
 
-            facts.append(
-                _Fact(name[1:].strip(), _expression(name), value)
-            )
-            continue
+    if table_name == "gm_id":
+        if value <= 0:
+            raise ConstraintError("gm/ID must be positive.")
+        gm_id = value
 
-        table_name = _resolve_name(lut, name)
-        power = width_exponent(table_name.lower())
+    elif table_name == "vstar":
+        if value <= 0:
+            raise ConstraintError("V* must be positive.")
+        gm_id = 2.0 / value
 
-        if power:
-            if value == 0:
-                raise ConstraintError(f"{name} must be non-zero.")
+    return kind, _Fact(name, _quantity(table_name), value, gm_id=gm_id)
 
-            extensive.append((table_name, power, abs(value), name))
-            continue
 
-        gm_id = None
+def _place(kind, item, name, position, sorted_into):
+    """Put one classified fact where _classify() and plan() keep it."""
 
-        if table_name == "gm_id":
-            if value <= 0:
-                raise ConstraintError("gm/ID must be positive.")
-            gm_id = value
+    bias, pinned, sizes, facts = sorted_into
 
-        elif table_name == "vstar":
-            if value <= 0:
-                raise ConstraintError("V* must be positive.")
-            gm_id = 2.0 / value
+    if kind == "bias":
+        bias[name] = item
 
-        facts.append(
-            _Fact(name, _quantity(table_name), value, gm_id=gm_id)
+        if name in ("VGS", "L"):
+            pinned[name] = position
+
+    elif kind == "size":
+        sizes.append((item, position))
+
+    else:
+        item.position = position
+        facts.append(item)
+
+
+def _anchor(sizes, facts):
+    """
+    The first size fact, which sets the width, where each of the others
+    joins the width-independent facts as its ratio to the first, as
+    that ratio has no width in it.
+    """
+
+    if not sizes:
+        return None
+
+    anchor_name, anchor_power, anchor_target, anchor_label = sizes[0][0]
+
+    for (name, power, target, label), position in sizes[1:]:
+        fact = _Fact(
+            f"{label} with {anchor_label}",
+            _ratio(name, power, anchor_name, anchor_power),
+            target ** (1.0 / power)
+            / anchor_target ** (1.0 / anchor_power),
+            # ID and W together are a current density, gm and ID
+            # together are gm/ID, where the latter solves as one.
+            gm_id=(
+                target / anchor_target
+                if (name, anchor_name) == ("gm", "id")
+                else anchor_target / target
+                if (name, anchor_name) == ("id", "gm")
+                else None
+            ),
         )
+
+        fact.position = position
+        fact.pair = (anchor_label, label)
+        facts.append(fact)
+
+    return sizes[0][0]
+
+
+def _classify(lut, given):
+    """
+    Split the given facts into biases, width-independent facts and the
+    width anchor.
+
+    Returns (bias, facts, anchor, pinned), where bias maps VDS, VSB, VGS
+    and L to values, facts are the _Fact list, anchor is (name, power,
+    target, label) or None, and pinned maps a given VGS or L to its
+    place among the facts given.
+    """
+
+    sorted_into = ({}, {}, [], [])
+    bias, pinned, sizes, facts = sorted_into
+
+    for position, (name, value) in enumerate(given):
+        kind, item = _classify_one(lut, name, value)
+        _place(kind, item, name, position, sorted_into)
 
     for name in ("VDS", "VSB"):
         if name not in bias:
             raise ConstraintError(f"{name} needs a value.")
 
-    anchor = None
+    anchor = _anchor(sizes, facts)
 
-    if extensive:
-        anchor_name, anchor_power, anchor_target, anchor_label = extensive[0]
-        anchor = extensive[0]
+    return bias, facts, anchor, pinned
 
-        for name, power, target, label in extensive[1:]:
-            facts.append(
-                _Fact(
-                    f"{label} with {anchor_label}",
-                    _ratio(name, power, anchor_name, anchor_power),
-                    target ** (1.0 / power)
-                    / anchor_target ** (1.0 / anchor_power),
-                    # ID and W together are a current density, gm and
-                    # ID together are gm/ID, where the latter solves
-                    # as one.
-                    gm_id=(
-                        target / anchor_target
-                        if (name, anchor_name) == ("gm", "id")
-                        else anchor_target / target
-                        if (name, anchor_name) == ("id", "gm")
-                        else None
-                    ),
-                )
+
+def _gate_first(facts):
+    """
+    The two facts that fix the gate and the length when neither is
+    given, with the one that the gate is solved from first, which is
+    gm/ID or V* when one of them is given, as the table's own solve
+    then finds the gate.
+    """
+
+    return sorted(facts, key=lambda fact: fact.gm_id is None)
+
+
+_COUNTS = ("no", "one", "two", "three", "four", "five", "six")
+
+
+def _count_word(count):
+    return _COUNTS[count] if count < len(_COUNTS) else str(count)
+
+
+def _tally(pinned, facts):
+    """
+    How the facts stand against the gate and the length, which they
+    have to fix between them, before anything is solved.
+
+    `pinned` maps a given VGS or L to its place among the facts given,
+    and `facts` are the width-independent facts, each with its own
+    place. Returns a dict with "status", which is "ok", "too many" or
+    "too few", and for too many also "competing" (the labels that
+    compete, in the order they were given), "slot" (what they compete
+    for, "gate", "length" or "gate and length") and "extra" (how many
+    too many there are).
+    """
+
+    count = len(pinned) + len(facts)
+    by_gm_id = [fact for fact in facts if fact.gm_id is not None]
+
+    # Two facts that each fix gm/ID (gm/ID, V*, or gm with ID) say the
+    # same thing twice, so they can't fix the length between them as
+    # well, and the length would then be met everywhere or nowhere.
+    if len(by_gm_id) > 1:
+        return {
+            "status": "too many",
+            "competing": [fact.label for fact in by_gm_id],
+            "slot": "gate",
+            "extra": max(len(by_gm_id) - 1, count - 2),
+        }
+
+    if count < 2:
+        return {"status": "too few"}
+
+    if count == 2:
+        return {"status": "ok"}
+
+    # Each fact goes with what it sets on its own, the gate for VGS,
+    # gm/ID and V*, the length for L, and either for any other, which
+    # then sets whichever of the two is left.
+    entries = sorted(
+        [(at, name, name == "VGS") for name, at in pinned.items()]
+        + [(fact.position, fact.label, fact.gm_id is not None)
+           for fact in facts]
+    )
+
+    gate = [label for _, label, sets_gate in entries if sets_gate]
+    free = [
+        label for _, label, sets_gate in entries
+        if not sets_gate and label != "L"
+    ]
+    everything = [label for _, label, _ in entries]
+
+    extra = count - 2
+
+    if extra > 1:
+        competing, slot = everything, "gate and length"
+
+    elif len(gate) > 1:
+        competing, slot = gate, "gate"
+
+    elif "L" in pinned:
+        if gate:
+            competing = [label for label in everything if label not in gate]
+            slot = "length"
+        else:
+            competing, slot = free, "gate"
+
+    else:
+        competing, slot = free, ("length" if gate else "gate and length")
+
+    return {
+        "status": "too many",
+        "competing": competing,
+        "slot": slot,
+        "extra": extra,
+    }
+
+
+def _count_message(bias, facts, standing):
+    """What calculate() says for a tally that isn't "ok", or None."""
+
+    if standing["status"] == "ok":
+        return None
+
+    if standing["status"] == "too many":
+        competing = standing["competing"]
+        extra = _count_word(standing["extra"])
+
+        if standing["slot"] == "gate and length":
+            message = (
+                f"{_spoken(competing)} are {len(competing)} facts, but "
+                f"only the gate and the length are free to satisfy them, "
+                f"which is {extra} too many."
+            )
+        else:
+            together = "both" if len(competing) == 2 else "all"
+            message = (
+                f"{_spoken(competing)} {together} set the "
+                f"{standing['slot']}, which is {extra} too many, so give "
+                f"only one of them."
             )
 
-    return bias, facts, anchor
+        if any(fact.pair for fact in facts):
+            message += (
+                " Two size quantities count as one fact (their ratio), "
+                "so ID and W together fix the current density."
+            )
 
-
-def _count_check(bias, facts, anchor):
-    """Exactly two facts between the gate and the length, or say why."""
-
-    pinned = [name for name in ("VGS", "L") if name in bias]
-    needed = 2 - len(pinned)
-    labels = [fact.label for fact in facts]
-
-    if len(facts) > needed:
-        held = pinned + labels
-        raise ConstraintError(
-            f"{', '.join(held)} are {len(held)} facts, but only the gate "
-            f"and the length are free to satisfy them, which is one too "
-            f"many. Two size quantities count as one fact (their ratio), "
-            f"so ID and W together fix the current density."
-        )
-
-    if len(facts) == needed:
-        return
+        return message
 
     if "L" in bias:
-        raise ConstraintError(
+        return (
             "The gate is not set: give gm/ID, V* or VGS, or any "
             "width-independent quantity such as gm/gds or fT, or two "
             "size quantities, such as ID and W, whose ratio fixes the "
@@ -483,16 +653,157 @@ def _count_check(bias, facts, anchor):
         )
 
     if "VGS" in bias or facts:
-        raise ConstraintError(
+        return (
             "L is not set: give it, or a second width-independent "
             "quantity (gm/gds, fT, ...) or a second size quantity (ID "
             "with W, gm with Cgg, ...) and the length is solved from it."
         )
 
-    raise ConstraintError(
+    return (
         "Neither the gate nor the length is set: give two of L, VGS, "
         "gm/ID, V*, or any width-independent quantity such as gm/gds."
     )
+
+
+def _count_check(bias, facts, pinned):
+    """Exactly two facts between the gate and the length, or say why."""
+
+    message = _count_message(bias, facts, _tally(pinned, facts))
+
+    if message is not None:
+        raise ConstraintError(message)
+
+
+def _spoken(names):
+    """["a", "b", "c"] -> "a, b and c"."""
+
+    names = list(names)
+
+    if len(names) <= 1:
+        return "".join(names)
+
+    return f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+def plan(lut, given):
+    """
+    What each given fact sets, read as calculate() reads it but without
+    solving anything, so that the page can say it while the facts are
+    being typed.
+
+    A fact that can't be one, such as a quantity the table can't give,
+    is noted in "problems" and left out, and the rest are still read,
+    so the page can say what they set as well as what is wrong. A fact
+    whose value is wrong (a current of zero, say) is noted as well but
+    kept, as what it sets doesn't depend on its value.
+
+    Returns a dict
+        "status"    : "ok", "too many" or "too few", for the facts that
+                      are left, as calculate() counts them
+        "message"   : what calculate() raises for that status, or None
+        "problems"  : [(name, message)], in the order given, with a
+                      missing VDS or VSB last
+        "gate", "length" : the labels that set each
+        "together"  : two labels that set the gate and the length
+                      between them, when neither is gm/ID or V*
+        "width"     : the label that sets the width, or None
+        "needs"     : for too few, "gate", "length" or "gate and length"
+        "competing", "slot", "extra" : for too many, as the labels that
+                      compete, what for and how many too many
+        "pairs"     : {label: (first, second)} for the facts that are
+                      the ratio of two size facts, as typed
+        "entries"   : every label that sets the gate or the length, in
+                      the order given
+
+    The labels are the names given, apart from an expression, which is
+    labelled without its "=", and the ratio of two size facts, which is
+    labelled "W with ID" as calculate() labels it.
+    """
+
+    problems = []
+    sorted_into = ({}, {}, [], [])
+    bias, pinned, sizes, facts = sorted_into
+
+    for position, (name, value) in enumerate(given):
+        try:
+            _read_name(lut, name)
+
+        except ValueError as error:
+            # ConstraintError and MissingFact are ValueErrors, and so is
+            # an expression that doesn't parse.
+            problems.append((name, str(error)))
+            continue
+
+        try:
+            kind, item = _classify_one(lut, name, value)
+
+        except (ValueError, TypeError) as error:
+            problems.append((name, str(error)))
+            kind, item = _classify_one(lut, name, 1.0)
+
+        _place(kind, item, name, position, sorted_into)
+
+    for name in ("VDS", "VSB"):
+        if name not in bias:
+            problems.append((name, f"{name} needs a value."))
+
+    anchor = _anchor(sizes, facts)
+    standing = _tally(pinned, facts)
+
+    planned = {
+        "status": standing["status"],
+        "message": _count_message(bias, facts, standing),
+        "problems": problems,
+        "gate": ["VGS"] if "VGS" in bias else [],
+        "length": ["L"] if "L" in bias else [],
+        "together": [],
+        "width": anchor[3] if anchor is not None else None,
+        "needs": None,
+        "competing": standing.get("competing", []),
+        "slot": standing.get("slot"),
+        "extra": standing.get("extra", 0),
+        "pairs": {
+            fact.label: fact.pair for fact in facts if fact.pair
+        },
+        "entries": [
+            label for _, label in sorted(
+                [(at, name) for name, at in pinned.items()]
+                + [(fact.position, fact.label) for fact in facts]
+            )
+        ],
+    }
+
+    # The roles follow the branches of _calculate().
+    if standing["status"] == "ok":
+        if "VGS" in bias and "L" in bias:
+            pass
+
+        elif "L" in bias:
+            planned["gate"] = [facts[0].label]
+
+        elif "VGS" in bias:
+            planned["length"] = [facts[0].label]
+
+        else:
+            inner, outer = _gate_first(facts)
+
+            if inner.gm_id is None:
+                planned["together"] = [inner.label, outer.label]
+            else:
+                planned["gate"] = [inner.label]
+                planned["length"] = [outer.label]
+
+    elif standing["status"] == "too few":
+        if facts:
+            planned["gate"] = [facts[0].label]
+
+        planned["needs"] = (
+            "gate" if "L" in bias
+            else "length" if "VGS" in bias or facts
+            else "gate and length"
+        )
+
+    return planned
 
 
 # ----------------------------------------------------------------------
@@ -671,8 +982,8 @@ def calculate(lut, given, *, use_valid=False):
 
 
 def _calculate(lut, given, *, use_valid):
-    bias, facts, anchor = _classify(lut, given)
-    _count_check(bias, facts, anchor)
+    bias, facts, anchor, pinned = _classify(lut, given)
+    _count_check(bias, facts, pinned)
 
     VDS, VSB = bias["VDS"], bias["VSB"]
     notes = []
@@ -711,8 +1022,7 @@ def _calculate(lut, given, *, use_valid):
         # The gate is solved at every length from the fact that pins it
         # best (gm/ID by the table's own solve), and the length from the
         # other one.
-        ordered = sorted(facts, key=lambda fact: fact.gm_id is None)
-        inner, outer = ordered
+        inner, outer = _gate_first(facts)
 
         coarse = inner.gm_id is None
         grid = np.asarray(lut.L if not coarse else lut.L[::2], dtype=float)

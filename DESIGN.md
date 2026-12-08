@@ -810,7 +810,15 @@ Together with a V<sub>GS</sub> or an L that is given, exactly two
 facts then have to fix the gate and the length, which is checked before
 anything is solved, along with whether the table carries what each fact
 needs, and a set of facts that can't fix a point whatever their values
-is refused with what is missing or what is one too many. The gate
+is refused with what is missing or with the facts that compete, such as
+g<sub>m</sub>/I<sub>D</sub> and V<sub>GS</sub>, which both set the
+gate. Two facts that each fix g<sub>m</sub>/I<sub>D</sub>
+(g<sub>m</sub>/I<sub>D</sub>, V* or a g<sub>m</sub> with an
+I<sub>D</sub>) are refused as well, even without an L, as they say the
+same thing twice and so can't fix the length between them. `plan()`
+makes the same checks without solving anything and says what each fact
+sets (the gate, the length or the width), and the interface shows this
+under its rows as they are typed. The gate
 at a given length is found from g<sub>m</sub>/I<sub>D</sub> or V* by
 the solve of §8.1, and from any other fact by scanning the
 characterised V<sub>GS</sub> grid for a change of sign of

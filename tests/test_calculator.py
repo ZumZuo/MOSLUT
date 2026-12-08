@@ -6,7 +6,7 @@ about it.
 import numpy as np
 import pytest
 
-from moslut.calculator import ConstraintError, calculate
+from moslut.calculator import ConstraintError, calculate, plan
 
 
 def _bias(lut):
@@ -208,3 +208,194 @@ def test_unreachable_target_reports_the_reachable_span(extended_lut):
 
     with pytest.raises(ValueError, match="the table spans"):
         calculate(lut, _bias(lut) + [("gm/ID", 12.0), ("gm_gds", 1e9)])
+
+
+# ----------------------------------------------------------------------
+# The plan, which reads the facts as calculate() does but solves nothing
+# ----------------------------------------------------------------------
+
+def _pool(lut):
+    return [
+        ("VGS", 1.0),
+        ("L", float(lut.L[1])),
+        ("gm/ID", 12.0),
+        ("V*", 0.2),
+        ("gm_gds", 30.0),
+        ("ft", 1e9),
+        ("ID", 20e-6),
+        ("W", 5e-6),
+        ("gm", 2e-4),
+        ("=gm/cgg", 1e10),
+    ]
+
+
+def _agrees(lut, given):
+    """
+    Whether plan() says what calculate() does with the same facts, which
+    is that the facts are right when it solves them or finds a value out
+    of reach, and its message when it refuses them.
+    """
+
+    planned = plan(lut, given)
+
+    try:
+        calculate(lut, given)
+
+    except ConstraintError as error:
+        if planned["problems"]:
+            return str(error) == planned["problems"][0][1]
+
+        return planned["status"] != "ok" and str(error) == planned["message"]
+
+    except ValueError:
+        pass
+
+    return planned["status"] == "ok" and not planned["problems"]
+
+
+def test_the_plan_says_what_the_solver_does_with_any_facts(extended_lut):
+    import itertools
+
+    lut = extended_lut
+    pool = _pool(lut)
+    disagree = []
+    statuses = set()
+
+    # Every set of up to four facts, which is right, one or two too
+    # many, or too few, with and without a width.
+    for size in range(5):
+        for facts in itertools.combinations(pool, size):
+            given = _bias(lut) + list(facts)
+
+            if not _agrees(lut, given):
+                disagree.append([name for name, _ in facts])
+
+            statuses.add(plan(lut, given)["status"])
+
+    assert disagree == []
+    assert statuses == {"ok", "too many", "too few"}
+
+
+def test_the_plan_reads_a_missing_quantity_as_the_solver_does(minimal_lut):
+    import itertools
+
+    lut = minimal_lut
+    pool = [
+        ("L", float(lut.L[1])), ("gm/ID", 12.0), ("ID", 20e-6),
+        ("gmb", 1e-5), ("cgg", 1e-14), ("=gm/cgg", 1e10),
+    ]
+
+    for size in range(1, 4):
+        for facts in itertools.combinations(pool, size):
+            assert _agrees(lut, _bias(lut) + list(facts)), facts
+
+    planned = plan(lut, _bias(lut) + [("gm/ID", 12.0), ("L", 1e-6),
+                                      ("gmb", 1e-5)])
+
+    # The table can't give gmb, which is said, and the facts it can give
+    # are still read.
+    assert [name for name, _ in planned["problems"]] == ["gmb"]
+    assert "does not carry gmb" in planned["problems"][0][1]
+    assert planned["status"] == "ok"
+    assert planned["gate"] == ["gm/ID"] and planned["length"] == ["L"]
+    assert planned["width"] is None
+
+
+@pytest.mark.parametrize(
+    "facts, roles",
+    [
+        # The rows the page opens with.
+        ([("gm/ID", 15.0), ("L", 1e-6), ("ID", 1e-4)],
+         {"gate": ["gm/ID"], "length": ["L"], "width": "ID"}),
+        ([("V*", 0.15), ("L", 1e-6), ("ID", 1e-4)],
+         {"gate": ["V*"], "length": ["L"], "width": "ID"}),
+        ([("gm/ID", 15.0), ("gm_gds", 30.0), ("ID", 1e-4)],
+         {"gate": ["gm/ID"], "length": ["gm_gds"], "width": "ID"}),
+        # Without gm/ID or V*, the gate is solved from the first and the
+        # length from the second, so they set both together.
+        ([("gm_gds", 30.0), ("ft", 1e9)],
+         {"together": ["gm_gds", "ft"], "width": None}),
+        # At a given VGS, gm/ID sets the length.
+        ([("VGS", 1.0), ("gm/ID", 12.0)],
+         {"gate": ["VGS"], "length": ["gm/ID"]}),
+        # The first size fact sets the width, and the second joins the
+        # others as its ratio to the first.
+        ([("ID", 2e-5), ("W", 5e-6), ("L", 1e-6)],
+         {"gate": ["W with ID"], "length": ["L"], "width": "ID"}),
+    ],
+)
+def test_the_plan_says_what_each_fact_sets(extended_lut, facts, roles):
+    planned = plan(extended_lut, _bias(extended_lut) + facts)
+
+    assert planned["status"] == "ok"
+    assert planned["problems"] == []
+
+    for key, value in roles.items():
+        assert planned[key] == value, key
+
+
+@pytest.mark.parametrize(
+    "facts, competing, slot, extra",
+    [
+        ([("gm/ID", 15.0), ("L", 1e-6), ("ID", 1e-4), ("VGS", 0.8)],
+         ["gm/ID", "VGS"], "gate", 1),
+        ([("gm/ID", 15.0), ("L", 1e-6), ("gm_gds", 30.0)],
+         ["L", "gm_gds"], "length", 1),
+        ([("L", 1e-6), ("gm_gds", 30.0), ("ft", 1e9)],
+         ["gm_gds", "ft"], "gate", 1),
+        ([("gm_gds", 30.0), ("ft", 1e9), ("=gm/cgg", 1e10)],
+         ["gm_gds", "ft", "gm/cgg"], "gate and length", 1),
+        # gm/ID and V* say the same thing twice, so they can't fix the
+        # length between them, even though they are two facts.
+        ([("gm/ID", 12.0), ("V*", 0.2)], ["gm/ID", "V*"], "gate", 1),
+        ([("VGS", 0.8), ("gm/ID", 15.0), ("L", 1e-6), ("gm_gds", 30.0)],
+         ["VGS", "gm/ID", "L", "gm_gds"], "gate and length", 2),
+    ],
+)
+def test_the_plan_names_the_facts_that_compete(
+    extended_lut, facts, competing, slot, extra,
+):
+    lut = extended_lut
+    planned = plan(lut, _bias(lut) + facts)
+
+    assert planned["status"] == "too many"
+    assert planned["competing"] == competing
+    assert planned["slot"] == slot
+    assert planned["extra"] == extra
+
+    with pytest.raises(ConstraintError) as caught:
+        calculate(lut, _bias(lut) + facts)
+
+    assert str(caught.value) == planned["message"]
+    assert "too many" in planned["message"]
+
+
+@pytest.mark.parametrize(
+    "facts, needs",
+    [
+        ([("gm/ID", 15.0), ("ID", 1e-4)], "length"),
+        ([("VGS", 0.8)], "length"),
+        ([("L", 1e-6), ("ID", 1e-4)], "gate"),
+        ([("ID", 1e-4)], "gate and length"),
+        ([], "gate and length"),
+    ],
+)
+def test_the_plan_says_what_is_missing(extended_lut, facts, needs):
+    planned = plan(extended_lut, _bias(extended_lut) + facts)
+
+    assert planned["status"] == "too few"
+    assert planned["needs"] == needs
+
+
+def test_the_plan_notes_a_missing_bias_and_a_wrong_value(extended_lut):
+    planned = plan(
+        extended_lut,
+        [("VDS", 1.0), ("gm/ID", 15.0), ("L", 1e-6), ("ID", 0.0)],
+    )
+
+    # A current of zero is wrong, but it still sets the width.
+    assert planned["problems"] == [
+        ("ID", "ID must be non-zero."), ("VSB", "VSB needs a value."),
+    ]
+    assert planned["status"] == "ok"
+    assert planned["width"] == "ID"
