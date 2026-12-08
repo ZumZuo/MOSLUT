@@ -94,6 +94,7 @@ def write_sweep(
     titled=False,
     plot_order=None,
     flagged=(),
+    zeros=(),
     device_path="m.xm1.m0",
 ):
     """
@@ -146,7 +147,7 @@ def write_sweep(
             for order, (name, vector) in enumerate(names.items()):
                 columns[vector] = _marker(
                     order, l_idx, vsb_idx, n_vds, n_vgs
-                ).ravel()
+                ).ravel() * (name not in zeros)
 
             geometry = {
                 GEOMETRY_VECTORS["W_EFF"]: W_EFFECTIVE,
@@ -915,6 +916,28 @@ def test_a_device_with_only_the_current_and_conductances_gives_a_table(
     assert MOSLUT(built["output_file"]).lookup(
         "GM", L=SMALL_LENGTHS[1], VSB=0.0, VDS=0.2, VGS=0.5
     ) == pytest.approx(_marker(list(names).index("GM"), 1, 0, 2, 3)[1, 1])
+
+
+def test_an_optional_array_that_is_0_everywhere_is_left_out(tmp_path, capsys):
+    # SKY130 reports qinv as 0 at every point, as its models run with
+    # tnoimod=1, where it isn't computed. A required array is kept, as
+    # it is, and CGBO, which is a constant of the model and is 0 for a
+    # device without a gate-bulk overlap, is kept too.
+    raw = write_sweep(
+        tmp_path / "sweep.raw",
+        lengths=SMALL_LENGTHS,
+        vsb_values=SMALL_VSB,
+        zeros={"QINV", "CGB", "GDS"},
+    )
+
+    built = _build(tmp_path, raw, VSB_values=SMALL_VSB, verbose=True, **SMALL)
+
+    assert "QINV" not in built["arrays"] and "CGB" not in built["arrays"]
+    assert not np.any(built["arrays"]["GDS"])
+    assert "Left out as 0 at every point: CGB, QINV" in capsys.readouterr().out
+
+    with np.load(built["output_file"]) as data:
+        assert "QINV" not in data.files and "CGBO" in data.files
 
 
 def test_another_device_path_is_read(tmp_path):

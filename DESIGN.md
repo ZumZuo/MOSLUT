@@ -328,7 +328,9 @@ writes
 - the axes `L`, `VSB`, `VDS` and `VGS`, always float64,
 - 34 quantities on the (L, V<sub>SB</sub>, V<sub>DS</sub>,
   V<sub>GS</sub>) grid, or as many of them as the device reports, as
-  only ID, GM and GDS are needed,
+  only ID, GM and GDS are needed, where any other that is 0 at every
+  point is left out, as that is how ngspice reports a quantity the
+  model doesn't compute,
 - the geometry, with `W`, `W_EFF` and `NF` as scalars and `L_EFF` and
   `CGBO` as 1-D arrays along the length axis.
 

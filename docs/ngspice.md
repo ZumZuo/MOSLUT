@@ -271,7 +271,11 @@ The ngspice setup of the profile works.
 
 The two notes are what we expect from these models, as SKY130 runs
 with tnoimod=1, where the model doesn't compute qinv, and the PFET has
-no gate-bulk overlap. For `gf180mcu` it gives
+no gate-bulk overlap. A table leaves out any array other than ID, GM
+and GDS that is 0 at every point, as a quantity the model doesn't
+compute is reported this way, so the SKY130 tables don't carry qinv,
+while cgbo is kept, as it is one value of the model per length rather
+than a result at each bias. For `gf180mcu` it gives
 
 ```
 gf180mcu nfet_03v3 (ngspice, corner typical), 0.02 s

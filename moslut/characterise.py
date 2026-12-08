@@ -848,6 +848,18 @@ def build_lut(
 
         extras[name] = values
 
+    # A quantity the model doesn't compute may still be reported, as 0
+    # at every point (SKY130 runs with tnoimod=1, where qinv isn't
+    # computed), so we leave out an optional array that is 0 everywhere
+    # rather than have the table carry it as data.
+    zeros = [
+        name for name in arrays
+        if name not in REQUIRED_ARRAYS and not np.any(arrays[name])
+    ]
+
+    for name in zeros:
+        del arrays[name]
+
     log()
     log(
         f"LUT arrays: {len(arrays)} quantities of shape {shape} "
@@ -875,6 +887,9 @@ def build_lut(
         log(
             f"Not recorded by this deck: {', '.join(missing)}"
         )
+
+    if zeros:
+        log(f"Left out as 0 at every point: {', '.join(sorted(zeros))}")
 
     # ------------------------------------------------------------------
     # Integrity
