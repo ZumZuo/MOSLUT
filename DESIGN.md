@@ -825,7 +825,8 @@ par_w = −100 nm the area it uses is
 At the 280 nm minimum length the mismatch length is 130 nm, so a
 minimum-length device matches 1.46× worse than A/√(WL) would predict,
 which happens at exactly the geometry where the simple form is most
-often applied.
+often applied. `mismatch_area()` refuses a device whose length or width
+is at or below its offset, as the area is not defined there.
 
 ### 10.3 Pair and single-device coefficients
 

@@ -943,6 +943,15 @@ def mismatch_area(kit, *, W, L, m=1, device=None):
             f"mismatch area is not defined here."
         )
 
+    # A positive width offset at or above W would give a negative area,
+    # and with it a NaN spread, so we refuse it as we do the length.
+    if W - dw <= 0:
+        raise ValueError(
+            f"W={W * 1e6:.4f} um is at or below the mismatch width "
+            f"offset of {dw * 1e6:.4f} um, so the PDK's mismatch area is "
+            f"not defined here."
+        )
+
     width = m * (W - dw)
 
     return length * width

@@ -349,6 +349,24 @@ def test_offsets_are_each_devices_own(minimal_kit, tmp_path):
     )
 
 
+def test_a_width_at_or_below_its_offset_is_refused(kit):
+    kit = with_pelgrom(kit, mismatch_dw=2e-6)
+
+    # The length is checked against its offset in the same way.
+    with pytest.raises(ValueError, match="mismatch width offset of 2.0000 um"):
+        mismatch_area(kit, W=1e-6, L=1e-6, device="n")
+
+    with pytest.raises(ValueError, match="mismatch width offset"):
+        sigma_vth(kit, device="n", W=2e-6, L=1e-6)
+
+    assert mismatch_area(kit, W=3e-6, L=1e-6, device="n") == pytest.approx(
+        (1e-6 - 1.5e-7) * 1e-6, rel=1e-12,
+    )
+
+    with pytest.raises(ValueError, match="mismatch length offset"):
+        mismatch_area(kit, W=3e-6, L=1e-7, device="n")
+
+
 def test_a_kit_without_pelgrom_data_takes_the_drawn_area(kit):
     assert kit.avt_n is None
     assert kit.abeta_p is None
