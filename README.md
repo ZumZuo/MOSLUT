@@ -606,15 +606,16 @@ given in the `gf180mcu` profile, so `moslut characterise` records them
 in each table and `DesignKit` takes them from there. The SKY130
 profile gives none, and neither do the tables built before the
 profiles, so for those the constants have to be given to `DesignKit`
-(as `avt_n`, `avt_p`, `abeta_n` and `abeta_p`, which also win over
-what a table records), and without them the mismatch figures are left
-out with a warning. The constants are in SI units, A<sub>VT</sub> in
-V·m and A<sub>β</sub> in m (so a manual's 5 mV·µm is 5 × 10⁻⁹ V·m), and
-`DesignKit` and the blocks warn when one is so far outside the range of
-a real process that it was most likely given in mV·µm or %·µm, while
-`DesignKit` refuses a negative one. The mismatch describes random
-device-to-device variation only, while systematic process variation is
-handled by the corners.
+(as `avt_n`, `avt_p`, `abeta_n` and `abeta_p`, and for GF180MCU
+`mismatch_dl` and `mismatch_dw` as well, as the area is otherwise the
+drawn one, and these also win over what a table records), and without
+them the mismatch figures are left out with a warning. The constants
+are in SI units, A<sub>VT</sub> in V·m and A<sub>β</sub> in m (so a
+manual's 5 mV·µm is 5 × 10⁻⁹ V·m), and `DesignKit` and the blocks warn
+when one is so far outside the range of a real process that it was
+most likely given in mV·µm or %·µm, while `DesignKit` refuses a
+negative one. The mismatch describes random device-to-device variation
+only, while systematic process variation is handled by the corners.
 
 ### Body effect
 
