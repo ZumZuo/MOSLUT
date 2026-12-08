@@ -231,10 +231,20 @@ TAIL_MARGIN = 0.05
 
 
 def _length_default(length, low, high):
-    # One significant figure in um, kept inside the tables' range.
+    # One significant figure in um, kept inside the tables' range. An
+    # end of the range is written with four figures, or more where four
+    # would round it past the end (1.7496 um to 1.75 um, say), as the
+    # form's value is read back in metres and checked against the table.
     um = float(f"{length * 1e6:.1g}")
+    um = min(max(um, low * 1e6), high * 1e6)
 
-    return float(f"{min(max(um, low * 1e6), high * 1e6):.4g}")
+    for digits in range(4, 18):
+        shown = float(f"{um:.{digits}g}")
+
+        if low <= shown * 1e-6 <= high:
+            return shown
+
+    return um
 
 
 def block_forms(VDD, L):

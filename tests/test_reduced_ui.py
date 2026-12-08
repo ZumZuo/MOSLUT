@@ -1603,6 +1603,39 @@ def test_form_defaults_are_fractions_of_vdd_and_follow_the_lengths():
                 assert field["default"] is None
 
 
+def test_a_length_default_at_an_end_of_the_tables_stays_inside_them():
+    # 7 times 0.3 um is past the longest length of 1.7496 um, which four
+    # figures would round to 1.75 um, outside the table.
+    low, high = 0.3e-6, 0.3e-6 * 1.8 ** 3
+
+    forms = ui.block_forms(3.3, [low, high])
+    lengths = [
+        field["default"]
+        for fields in forms.values()
+        for field in fields
+        if "multiple" in field
+    ]
+
+    assert 1.7496 in lengths
+
+    for um in lengths:
+        assert low <= um * 1e-6 <= high
+
+
+def test_every_block_runs_at_its_defaults_on_a_table_of_short_lengths(
+    tmp_path,
+):
+    _pair(tmp_path)
+
+    api = ui.Api(ui.Session(tmp_path))
+    forms = api.state({})["block_forms"]
+
+    for name in ui.BLOCK_ORDER:
+        values = {field["name"]: field["default"] for field in forms[name]}
+
+        assert api.block({"block": name, "values": values})["sections"]
+
+
 def test_the_ota_at_its_defaults_keeps_its_tail_saturated_at_1v8(tmp_path):
     # A pair swept to a 1.8 V supply, as a core device of most PDKs
     # would be, from the same law as the other tables.
