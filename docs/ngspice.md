@@ -217,7 +217,13 @@ and runs one operating point at the shortest length of the grid and
 one at the longest, and it checks what ngspice reports against the
 profile:
 
-1. The library loads.
+1. The library loads, and ngspice prints none of the lines that
+   `moslut characterise` stops at, which are its error lines and what
+   it prints when a step of the deck fails. A model parameter that
+   ngspice doesn't know only gives
+   "unrecognized parameter (x) - ignored", which is common in model
+   cards written for other simulators and does no harm, so both let it
+   through.
 2. The device is at the path the profile gives, which we compare with
    what `listing e` shows. ngspice names a device inside a subcircuit
    by the path of the subcircuit and the element inside it, in lower

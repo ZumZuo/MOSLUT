@@ -612,3 +612,28 @@ def test_a_bsim3_device_gives_a_table_without_what_it_lacks(tmp_path, device):
 
     with np.load(table) as data:
         assert np.all(data["ID"][:, 0, -1, -1] > 0)
+
+
+@needs_only_ngspice
+def test_a_model_parameter_ngspice_ignores_does_not_stop_the_run(tmp_path):
+    # ngspice prints "unrecognized parameter (hspicever) - ignored" for
+    # this card, which the probe and characterise both let through.
+    from moslut import pdk_tools
+
+    profile = _toy(
+        tmp_path,
+        library=TOY_LIBRARY.replace("u0=0.04", "u0=0.04 hspicever=2016"),
+    )
+
+    probed, = pdk_tools.probe(
+        profile, "nch", pdk_root=tmp_path / "pdk", corner="b4"
+    )
+
+    assert probed.ok, probed.lines()
+
+    table = characterise(
+        profile, "nch", "b4", pdk_root=tmp_path / "pdk",
+        out_dir=tmp_path / "out", verbose=False,
+    )
+
+    assert not database.check(table).errors

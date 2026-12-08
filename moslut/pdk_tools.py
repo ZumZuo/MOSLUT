@@ -15,7 +15,8 @@ The probe is what a user should run first with a new profile. For each
 device it writes a small deck with the profile's library line and
 instance line, runs one operating point at the shortest length and one
 at the longest, and then checks what ngspice says against the profile:
-that the library loads and has a section for every corner, that the
+that the library loads and has a section for every corner, that
+ngspice prints none of the lines moslut characterise stops at, that the
 device sits at the path the profile gives (which we find from
 "listing e"), that the lengths and the width come out as asked (which
 they don't when the scale is wrong or a length is outside the model
@@ -46,6 +47,7 @@ from pathlib import Path
 import numpy as np
 
 from . import pdk
+from .characterise import log_problems
 
 
 __all__ = [
@@ -741,6 +743,21 @@ def assess(profile, device, stdout, stderr, returncode, result=None, corner=None
         return result
 
     result.add("ok", "the library loads")
+
+    # moslut characterise refuses a run whose output has any of these
+    # lines, so we report them here too, from what ngspice printed
+    # while it loaded the deck.
+    problems = log_problems(stderr + "\n" + sections.get("start", ""))
+
+    if problems:
+        result.add(
+            "problem",
+            "ngspice says that something went wrong, which moslut "
+            "characterise would stop at",
+        )
+
+        for line in problems:
+            result.add("", line)
 
     elements, scale = parse_listing(sections["listing"])
     transistors = _transistors(elements)

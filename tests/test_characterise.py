@@ -1276,6 +1276,7 @@ def test_guard_exit_status_names_the_length(tmp_path):
         "could not find a valid modelname",
         "Error during 'write': no writable vector found.",
         "    command 'alterparam' skipped",
+        "Error: parameter 'l_val' not found,",
         "Warning from checkvalid: vector @m.xm1.m0[foo] is not available",
         "out.raw: No such file or directory",
     ],
@@ -1287,6 +1288,25 @@ def test_silent_failures_with_exit_status_0_are_errors(tmp_path, line):
 
     with pytest.raises(RuntimeError, match="went wrong"):
         _check_run(0, log, raw)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        # ngspice prints this for each parameter of a model card that it
+        # doesn't know, which is common in cards written for HSPICE or
+        # Spectre, and the run is fine.
+        "unrecognized parameter (hspicever) - ignored",
+        "Warning: Pd = 0 is less than W.",
+        "Note: Simulation executed from .control section",
+    ],
+)
+def test_what_a_good_run_may_print_is_not_an_error(tmp_path, line):
+    from moslut.characterise import _check_run
+
+    log, raw = _run_files(tmp_path, f"Circuit: deck\n{line}\nngspice done\n")
+
+    _check_run(0, log, raw)
 
 
 def test_a_run_without_a_raw_file_is_an_error(tmp_path):

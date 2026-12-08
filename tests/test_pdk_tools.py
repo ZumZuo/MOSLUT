@@ -356,6 +356,30 @@ def test_missing_names_and_a_failed_longest_length_are_reported(tmp_path):
     )
 
 
+def test_the_probe_reports_what_characterise_would_stop_at(tmp_path):
+    # moslut characterise refuses a run whose log has such a line, so
+    # the probe has to say so too, while a model parameter that ngspice
+    # doesn't know and ignores is fine for both.
+    profile = _gf180(tmp_path)
+    stdout = _canned(_all_names())
+
+    result = pdk_tools.assess(
+        profile, "nfet_03v3", stdout,
+        "unrecognized parameter (hspicever) - ignored\n", 0,
+    )
+
+    assert result.ok, result.lines()
+
+    result = pdk_tools.assess(
+        profile, "nfet_03v3", stdout,
+        "Error: parameter 'l_val' not found,\n   command 'alterparam' skipped\n",
+        0,
+    )
+
+    assert not result.ok
+    assert ("", "command 'alterparam' skipped") in result.checks
+
+
 def test_a_library_that_does_not_load_says_why(tmp_path):
     stderr = (
         "Error on line 1576 or its substitute:\n"

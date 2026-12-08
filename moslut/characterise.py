@@ -981,11 +981,14 @@ def build_lut(
 # block, so we look for these in its output. They are what the decks
 # print when a step of the loop fails (a length outside the model's
 # bins, a vector or parameter that isn't there, a write that failed),
-# and a run that went well prints none of them.
+# and a run that went well prints none of them. We don't take every
+# "ignored", as ngspice prints "unrecognized parameter (x) - ignored"
+# for each parameter of a model card it doesn't know, which is common
+# in cards written for other simulators and does no harm to the run.
 _SILENT_FAILURES = re.compile(
-    r"^\s*Error\b|skipped|ignored|could not find a valid modelname|"
-    r"no writable vector|is not available|No such file or directory|"
-    r"circuit not parsed",
+    r"^\s*Error\b|command '\w+' skipped|alterparam.*\b(?:skipped|ignored)\b|"
+    r"could not find a valid modelname|no writable vector|is not available|"
+    r"No such file or directory|circuit not parsed",
     re.IGNORECASE,
 )
 
@@ -1005,14 +1008,23 @@ def _ngspice(executable=None):
     return found
 
 
+def log_problems(text, limit=6):
+    """
+    The lines of what ngspice printed that say a step went wrong, which
+    moslut pdk probe also looks for, so that the two agree.
+    """
+
+    return [
+        line.strip()
+        for line in text.splitlines()
+        if _SILENT_FAILURES.search(line)
+    ][:limit]
+
+
 def _log_problems(log_file, limit=6):
     """The lines of an ngspice log that say a step went wrong."""
 
-    lines = Path(log_file).read_text(errors="replace").splitlines()
-
-    return [line.strip() for line in lines if _SILENT_FAILURES.search(line)][
-        :limit
-    ]
+    return log_problems(Path(log_file).read_text(errors="replace"), limit)
 
 
 def _check_run(status, log_file, raw_file):
