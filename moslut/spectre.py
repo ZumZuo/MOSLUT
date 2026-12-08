@@ -55,16 +55,15 @@ We therefore store the six totals, which are
     CGG_TOT = cgg            CGD_TOT = -cgd          CGS_TOT = -cgs
     CGB_TOT = |cgb|          CDB_TOT = cjd - cdb     CSB_TOT = cjs - csb
 
-and not the intrinsic matrix with CGDO, CGSO, CAPBD and CAPBS. We take
-the magnitude of cgb, as on a real Spectre file it took the other sign
-at about 6 % of the points, and the design features use the magnitude
-of every total in any case. The
+and not the intrinsic matrix with CGDO, CGSO, CAPBD and CAPBS. The
 reason is that Spectre doesn't give us the intrinsic matrix: its cgd and
 cgs already hold the overlap, so storing them as the intrinsic CGD and
 CGS would count the overlap twice once a feature adds CGDO to them, and
 the intrinsic-only values (cggbo, cgdbo and the rest) are only nine of
 the sixteen and are untested. The totals are what the design features
-use, so nothing is lost for them.
+use, so nothing is lost for them. We take the magnitude of cgb, as on a
+real Spectre file it took the other sign at about 6 % of the points,
+and the design features use the magnitude of every total in any case.
 
 We check the convention on the data before using it. The gate row of a
 signed matrix sums to zero, so if |cgg + cgd + cgs + cgb| is small we
@@ -381,8 +380,8 @@ check_names() {
 
     echo "$1: the results have no @PATH@:ids, so the profile's [spectre] device" >&2
     echo "may not be the name Spectre gives the transistor (an inline subcircuit" >&2
-    echo "gives it the name of its own instance, for example). The names it has" >&2
-    echo "are near the top of the file, which this shows:" >&2
+    echo "gives it the name of its own instance, for example). The names that" >&2
+    echo "Spectre wrote are near the top of the file, which this shows:" >&2
     echo "    gzip -dc @RESULTS@/$1.raw.gz | head -c 4000" >&2
     echo "The other lengths were not run. Correct the profile, then write the" >&2
     echo "deck again into a new folder and run that." >&2
@@ -889,8 +888,7 @@ def _read_length(path, device, device_path, index, title, hint=""):
         )
 
     found = {}
-    saved_path = device_path
-    device_path = _device_prefix(plots[0].variables, saved_path)
+    device_path = _device_prefix(plots[0].variables, device_path)
 
     for position, plot in enumerate(plots):
         j, k = divmod(position, n_vds)
