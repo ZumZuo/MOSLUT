@@ -707,13 +707,17 @@ class CornerSet:
 
             raise ValueError(f"Missing corner databases: {detail}.")
 
+        if not paths and pattern is None:
+            raise ValueError(
+                f"None of the corners {list(missing)} is among the tables "
+                f"in {directory}."
+            )
+
         if not paths:
             raise ValueError(
                 f"No corner databases matched '{pattern}' under "
-                f"{directory}. Looked for corners {list(missing)}."
-                if pattern is not None
-                else f"None of the corners {list(missing)} is among the "
-                f"tables in {directory}."
+                f"{directory}."
+                + (f" Looked for corners {list(missing)}." if missing else "")
             )
 
         if missing:

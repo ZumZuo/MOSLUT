@@ -660,6 +660,24 @@ def test_a_pattern_finds_the_corners_its_files_have(tmp_path):
     ]
 
 
+def test_a_pattern_that_matches_no_file_says_so(tmp_path):
+    with pytest.raises(
+        ValueError,
+        match=r"No corner databases matched 'x_\{device\}_\{corner\}\.npz' "
+        r"under .*\.$",
+    ):
+        CornerSet.load(tmp_path, VDD=3.3, pattern="x_{device}_{corner}.npz")
+
+    with pytest.raises(ValueError, match=r"Looked for corners \['ff'\]\."):
+        CornerSet.load(
+            tmp_path, VDD=3.3, pattern="x_{device}_{corner}.npz",
+            corners=["ff"],
+        )
+
+    with pytest.raises(ValueError, match="has no {corner}"):
+        CornerSet.load(tmp_path, VDD=3.3, pattern="x_{device}.npz")
+
+
 def test_the_supply_is_taken_from_the_tables(tmp_path):
     from moslut.corners import discover
 
