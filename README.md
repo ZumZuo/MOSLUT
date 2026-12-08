@@ -412,12 +412,15 @@ moslut ui
 
 Each panel has its own instructions under "How to use this tab", the
 results are typeset as symbols with subscripts, and every quantity is
-labelled with the width it refers to. The Matching panel and the
-mismatch figures of the blocks need the Pelgrom constants that the
-tables record, which the interface takes from nowhere else, so on
-tables that record none (such as those the `sky130` profile builds)
-Matching says that they are missing, and they have to be added to the
-devices of the profile and the tables built again.
+labelled with the width it refers to, while
+[docs/user-guide.md](docs/user-guide.md) goes through the panels one at
+a time, with a worked example for each on the GF180MCU tables and a
+screenshot of each panel. The Matching panel and the mismatch figures of
+the blocks need the Pelgrom constants that the tables record, which the
+interface takes from nowhere else, so on tables that record none (such
+as those the `sky130` profile builds) Matching says that they are
+missing, and they have to be added to the devices of the profile and the
+tables built again.
 
 `--data` names the directory holding the tables, which are found by
 the technology, device and corner they record (`--technology` picks one
@@ -644,7 +647,8 @@ moslut/         the package
 moslut/pdks/    the PDK profiles that ship, gf180mcu.toml and sky130.toml
 examples/       runnable design examples
 tests/          the test suite
-docs/           characterising with ngspice and with Spectre, importing, and the table format
+docs/           characterising with ngspice and with Spectre, importing, the table format,
+                the validation and the guide to the interface
 DESIGN.md       the technical reference
 environment/    optional: installing the open-source tools and PDKs
 data/           tables, built locally and not tracked
@@ -659,6 +663,11 @@ characterisation procedure, the numerical methods, the conventions the
 data obeys, the equations of every circuit block, the rationale for the
 search and corner strategies, the testing approach, and every assumption
 in one place.
+
+[docs/user-guide.md](docs/user-guide.md) is a guide to the browser
+interface, which goes through its five tabs with a worked example for
+each on the GF180MCU tables, and says what `moslut ui --demo` gives
+when there is no PDK.
 
 [docs/ngspice.md](docs/ngspice.md) describes how we build tables with
 ngspice from an open PDK, which covers the profiles that ship, the
