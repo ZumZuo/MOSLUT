@@ -1,6 +1,6 @@
 # CMOS sizing assistant: design reference
 
-Disclaimer: Although the lookup table generation was mostly done by Ziad Elgendy, the rest of this utility has been made by ChatGPT+Claude andit's validity on actual designs hasn't been tested yet.
+Disclaimer: The lookup table generation was mostly done by Ziad Elgendy, the rest of this utility has been made by ChatGPT+Claude, with Ziad directing how it should behave and look. It's validity on Spectre hasn't been tested yet.
 
 In this document we describe the methods implemented in the CMOS sizing
 assistant (the moslut package), which are how the devices are
