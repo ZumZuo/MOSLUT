@@ -902,7 +902,7 @@ OTA and the telescopic OTA add γ<sub>load</sub>g<sub>m,load</sub> /
 (γ<sub>in</sub>g<sub>m,in</sub>) of the input device's own noise for
 their load. The telescopic OTA left its load pair out before this was
 corrected, which on the GF180MCU tables at the interface's defaults
-gave 12.13 nV/√Hz rather than 15.67 nV/√Hz. It still leaves out its
+gave 12.14 nV/√Hz rather than 15.67 nV/√Hz. It still leaves out its
 cascodes, whose noise hardly reaches the output as each is degenerated
 by the output resistance of the device below it, and its tail, whose
 noise is common mode.
@@ -966,7 +966,9 @@ corrected, and on the GF180MCU tables, at the defaults of the
 interface's Circuit blocks panel, this made the conductance of the
 NFET diode load 692.5 µS rather than 501.7 µS, and put the mirror pole
 of the 5T OTA of the README at 161.9 MHz rather than 109.9 MHz, with a
-phase margin of 85.9° rather than 83.9°.
+phase margin of 85.9° rather than 83.9°, which were its figures while
+the nodes still added up terminal capacitances (§12.6), and which are
+113.3 MHz and 84.1° now.
 
 ### 12.3 Topologies
 
