@@ -613,12 +613,36 @@ _PROSE_PATTERN = re.compile(
 )
 
 
+# The interface has no way to take the Pelgrom constants other than
+# from the tables, so where the library's advice is to give them to
+# DesignKit, the page says how to get them into the tables instead.
+_PELGROM_NAMES = frozenset({"avt", "abeta"})
+
+_LIBRARY_PELGROM_ADVICE = (
+    "give them to DesignKit, or build the table from a profile with avt "
+    "and abeta"
+)
+
+_PAGE_PELGROM_ADVICE = (
+    "the interface takes them only from the tables, so add avt and abeta "
+    "to the device in its profile and build the tables again"
+)
+
+_PAGE_PELGROM_HINT = (
+    "The interface takes them only from the tables, so add avt and abeta "
+    "to the device in its profile and build the tables again, or record "
+    "them in the table as docs/table-format.md describes."
+)
+
+
 def _prose(text):
     """
     A message for the page, which sets it as markup. A table's name
     comes from its file and may hold < or &, so we escape the text
     before typeset() adds its subscripts.
     """
+
+    text = text.replace(_LIBRARY_PELGROM_ADVICE, _PAGE_PELGROM_ADVICE)
 
     return typeset(html.escape(text, quote=False))
 
@@ -3509,8 +3533,19 @@ class Api:
                     W=op["W"], L=float(L),
                 )
 
-            except MissingQuantity:
-                raise
+            except MissingQuantity as error:
+                if not set(error.missing) <= _PELGROM_NAMES:
+                    raise
+
+                # The library's hint is to give them to DesignKit,
+                # which the page cannot do.
+                raise MissingQuantity(
+                    error.quantity,
+                    missing=error.missing,
+                    table=error.table,
+                    purpose=error.purpose,
+                    hint=_PAGE_PELGROM_HINT,
+                ) from error
 
             except ValueError:
                 continue

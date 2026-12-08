@@ -389,7 +389,8 @@ folder by the technology and corner they record, taking the supply
 from their `vdd` unless `--vdd` is given. The mismatch figures, such as
 those of the Matching panel, use the Pelgrom constants the tables
 record (`avt`, `abeta`, `mismatch_dl` and `mismatch_dw`), and when a
-table has none they are left out with a note saying so.
+table has none the blocks leave them out with a note saying so, while
+the Matching panel, which needs them, says that they are missing.
 
 ---
 
@@ -411,7 +412,12 @@ moslut ui
 
 Each panel has its own instructions under "How to use this tab", the
 results are typeset as symbols with subscripts, and every quantity is
-labelled with the width it refers to.
+labelled with the width it refers to. The Matching panel and the
+mismatch figures of the blocks need the Pelgrom constants that the
+tables record, which the interface takes from nowhere else, so on
+tables that record none (such as those the `sky130` profile builds)
+Matching says that they are missing, and they have to be added to the
+devices of the profile and the tables built again.
 
 `--data` names the directory holding the tables, which are found by
 the technology, device and corner they record (`--technology` picks one

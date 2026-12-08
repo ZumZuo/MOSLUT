@@ -736,6 +736,7 @@ PAGE = r"""<!doctype html>
           <li>Every characterised length is tried, with the gate and the width solved at each as the rows say, and the shortest one whose σ(I<sub>D</sub>)/I<sub>D</sub> meets the <b>mismatch budget</b> is chosen, with the whole trade tabulated beneath.</li>
           <li>With the device held at a current and a gm/ID, the width follows the length, so the gate area, and with it the mismatch, depends on L alone.</li>
           <li>The figure is for a single device, and a matched pair is √2 worse.</li>
+          <li>It needs the Pelgrom constants (avt and abeta) that the tables record, which the profile of the device gives when the tables are built, as the interface takes them from nowhere else.</li>
         </ul></details>
         <div id="match-form"></div>
         <button class="run" onclick="runMatch()">Choose a length</button>

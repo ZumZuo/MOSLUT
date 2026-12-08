@@ -1717,22 +1717,13 @@ def test_missing_mismatch_data_is_null_in_the_state_and_said_on_the_page(
     assert "mismatchText(STATE.constants)" in PAGE
 
 
-def test_the_matching_tab_gives_the_missing_pelgrom_message(
-    tmp_path, monkeypatch,
-):
+def test_the_matching_tab_gives_the_missing_pelgrom_message(tmp_path):
+    # Tables that record no Pelgrom constants, as the SKY130 profile
+    # builds them.
     _pair(tmp_path)
 
     api = ui.Api(ui.Session(tmp_path))
     lut = api.session.lut("nfet")
-
-    def no_pelgrom(*args, **kwargs):
-        raise MissingQuantity(
-            "avt", missing=("avt",), table=lut.label,
-            purpose="the threshold mismatch",
-            hint="Give it as DesignKit(avt_n=...).",
-        )
-
-    monkeypatch.setattr(ui, "sigma_id_rel", no_pelgrom)
 
     status, error = _post(
         api,
@@ -1742,8 +1733,35 @@ def test_the_matching_tab_gives_the_missing_pelgrom_message(
     )
 
     assert status == 400, error
-    assert "The threshold mismatch needs avt" in error
-    assert "DesignKit(avt_n=...)" in error
+    assert error.startswith(
+        f"The current mismatch needs avt and abeta, which the {lut.label} "
+        f"table does not carry."
+    )
+
+    # The page has no way to give them to DesignKit, so it says how to
+    # get them into the tables instead.
+    assert "DesignKit" not in error
+    assert "add avt and abeta to the device in its profile" in error
+
+
+def test_the_blocks_say_how_the_page_gets_pelgrom_constants(tmp_path):
+    _pair(tmp_path)
+
+    api = ui.Api(ui.Session(tmp_path))
+    values = _block_values(api, "ota_5t")
+
+    for result in (
+        api.block({"block": "ota_5t", "values": values}),
+        api.corners({"block": "ota_5t", "values": values}),
+    ):
+        lost = [text for text in result["warnings"] if "sigma_offset" in text]
+
+        assert lost
+        assert not any("DesignKit" in text for text in lost)
+        assert all(
+            "the interface takes them only from the tables" in text
+            for text in lost
+        )
 
 
 def test_the_pages_default_length_comes_from_the_tables():
