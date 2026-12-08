@@ -141,6 +141,32 @@ def test_a_sweep_that_does_not_start_where_the_name_says_is_refused(tmp_path):
         nutbin.read(path)
 
 
+@pytest.mark.parametrize(
+    "start", ["200m", "200 mV", "0.2", "0.2 V", "200e-3", "2e-1 V"]
+)
+@pytest.mark.parametrize("order", [">", "<"])
+def test_a_plot_name_may_give_its_start_with_a_scale_factor(tmp_path, start, order):
+    name, variables, units, data = _plots(1)[0]
+    data = data.copy()
+    data[:, 0] = np.linspace(0.2, 1.8, len(data))
+    name = name.replace("(0 -> 1.2)", f"({start} -> 1.8)")
+    path = nutbin.write(tmp_path / "x.raw", [(name, variables, units, data)], byte_order=order)
+
+    plot = nutbin.read(path)[0]
+
+    assert plot.byte_order == order
+    np.testing.assert_array_equal(plot.data, data)
+
+
+def test_a_scaled_start_that_does_not_match_is_still_refused(tmp_path):
+    name, variables, units, data = _plots(1)[0]
+    name = name.replace("(0 ->", "(500m ->")
+    path = nutbin.write(tmp_path / "x.raw", [(name, variables, units, data)])
+
+    with pytest.raises(ValueError, match="plot name says 500 or 0.5"):
+        nutbin.read(path)
+
+
 def test_a_repeated_name_must_hold_the_same_values(tmp_path):
     name, variables, units, data = _plots(1)[0]
     variables = ["moslut_gs", "M1:ids", "M1:ids", "d"]

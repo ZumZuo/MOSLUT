@@ -20,7 +20,8 @@ a plausible size, as values decoded in the wrong order have almost
 random exponents. When both orders pass, which can happen with very few
 values, we keep the one whose sweep runs one way, and we check that the
 plot name's range "(a -> b)" starts at the sweep's first value when it
-gives one. We refuse a file where neither order passes.
+gives one (where a may carry a scale factor, as in "200m" or "200 mV").
+We refuse a file where neither order passes.
 
 We read the plots one after another from the byte counts in their
 headers, rather than searching the file for "Binary:", as the binary
@@ -61,7 +62,19 @@ _ENCODING = "latin-1"
 _PLAUSIBLE = 1e30
 _TINY = 1e-60
 
-_RANGE = re.compile(r"=\s*\(\s*([-+0-9.eE]+)\s*[^\s]*\s*->")
+# The start of a plot name's range "(a -> b)", which may be followed by
+# a unit or by a scale factor, as in "(0 s -> 5 ns)" or "(200m -> 1.8)".
+_RANGE = re.compile(
+    r"=\s*\(\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)\s*(\S*?)\s*->"
+)
+
+# Spectre's scale factors, which are case-sensitive (m is milli and M
+# is mega).
+_SCALE = {
+    "T": 1e12, "G": 1e9, "M": 1e6, "K": 1e3, "k": 1e3, "c": 1e-2,
+    "m": 1e-3, "u": 1e-6, "\u00b5": 1e-6, "n": 1e-9, "p": 1e-12,
+    "f": 1e-15, "a": 1e-18,
+}
 
 
 @dataclass
@@ -246,16 +259,35 @@ def _score(values):
     return float(np.mean((size > _TINY) & (size < _PLAUSIBLE)))
 
 
-def _start(name):
-    """The first value of the sweep as the plot name gives it, if it does."""
+def _starts(name):
+    """
+    The first value of the sweep as the plot name gives it, which is an
+    empty list when it doesn't give one. A letter after the number may
+    be a scale factor ("200m" or "200 mV") or a unit ("0 s"), and as we
+    can't always tell which ("1 m" could be either), we give the value
+    both ways and accept either of them.
+    """
 
     match = _RANGE.search(name or "")
 
+    if not match:
+        return []
+
     try:
-        return float(match.group(1)) if match else None
+        value = float(match.group(1))
 
     except ValueError:
-        return None
+        return []
+
+    scale = _SCALE.get(match.group(2)[:1])
+
+    return [value] if scale is None else [value, value * scale]
+
+
+def _starts_at(first, starts):
+    return not starts or any(
+        np.isclose(first, start, rtol=1e-6, atol=1e-12) for start in starts
+    )
 
 
 def _ordered(values, n_variables, name):
@@ -269,11 +301,7 @@ def _ordered(values, n_variables, name):
         if not (np.all(step >= 0) or np.all(step <= 0)):
             return False
 
-    start = _start(name)
-
-    return start is None or not sweep.size or bool(
-        np.isclose(sweep[0], start, rtol=1e-6, atol=1e-12)
-    )
+    return not sweep.size or bool(_starts_at(sweep[0], _starts(name)))
 
 
 def _byte_order(buffer, info, where):
@@ -312,15 +340,14 @@ def _byte_order(buffer, info, where):
         )
 
     order = candidates[0]
-    start = _start(name)
+    starts = _starts(name)
     first = decoded[order][0] if count else None
 
-    if start is not None and first is not None and not np.isclose(
-        first, start, rtol=1e-6, atol=1e-12
-    ):
+    if first is not None and not _starts_at(first, starts):
         raise ValueError(
             f"{where}: the sweep starts at {first:g}, but the plot name "
-            f"says {start:g}, so the file is damaged."
+            f"says {' or '.join(f'{start:g}' for start in starts)}, so the "
+            f"file is damaged."
         )
 
     return order
