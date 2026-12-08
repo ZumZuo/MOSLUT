@@ -274,7 +274,9 @@ grid to sweep. moslut writes an ngspice deck from it for each device,
 runs ngspice, and builds and checks the table, which goes to
 `data/gf180mcu_<device>_typical.npz` (the profile, the device and the
 corner). `--device nfet_03v3` builds one device only, and `--pdk-root`
-can be given instead of setting PDK_ROOT.
+can be given instead of setting PDK_ROOT. Without `--corner` the
+command builds all five corners (`typical`, `ff`, `ss`, `fs` and `sf`),
+and `--corner` can be given more than once.
 
 One corner of one device takes about two and a half minutes, of which
 ngspice takes all but about twenty seconds, and building the table
@@ -295,10 +297,9 @@ moslut characterise --from-raw data/gf180mcu_nfet_03v3_typical.raw \
     --float32 --out data/gf180mcu_nfet_03v3_typical.npz
 ```
 
-Without `--corner` the command builds all five corners (`typical`,
-`ff`, `ss`, `fs` and `sf`), and `--corner` can be given more than once.
-Each corner of both devices occupies about 1.5 GB of memory once
-loaded, so it is best to build only the ones we will use. The
+Here `--corner` is needed, as the RAW file doesn't record the corner it
+was simulated at. Each corner of both devices occupies about 1.5 GB of
+memory once loaded, so it is best to build only the ones we will use. The
 interface and `moslut.corners` find the tables in a folder by the
 technology, device and corner each one records, so a table keeps the
 name the command gives it, and the tables built before the profiles,

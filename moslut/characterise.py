@@ -1361,7 +1361,8 @@ def _from_raw_main(argv, prog):
     parser.add_argument(
         "--corner",
         default=None,
-        help="corner name recorded as metadata, e.g. typical, ff, ss",
+        help="the corner the RAW file was simulated at, e.g. typical, ff, ss "
+        "(needed with --profile)",
     )
 
     parser.add_argument(
@@ -1406,8 +1407,13 @@ def _from_raw_main(argv, prog):
         VSB_values=vsb,
     )
 
-    if args.profile and not args.device:
-        parser.error("--profile needs --device")
+    # A RAW file doesn't record the corner it was simulated at, so we
+    # can't take the device's first corner for it.
+    if args.profile and not (args.device and args.corner):
+        parser.error(
+            "--profile needs --device and --corner, as the RAW file doesn't "
+            "record the corner"
+        )
 
     if not args.profile and args.device_type is None:
         parser.error("give the device type (nfet or pfet) or --profile")
@@ -1418,13 +1424,12 @@ def _from_raw_main(argv, prog):
 
             profile = _pdk.load(args.profile)
             device = profile.device(args.device)
-            corner = args.corner or device.corners[0]
 
             built = build_lut(
                 device_type=device.type,
                 device_path=profile.simulator("ngspice").device_path(device),
                 L=device.L,
-                meta=profile.table_meta(device, corner, "ngspice"),
+                meta=profile.table_meta(device, args.corner, "ngspice"),
                 **{
                     **options,
                     "VSB_values": options["VSB_values"] or device.VSB,

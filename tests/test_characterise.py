@@ -936,7 +936,8 @@ def test_from_raw_with_a_profile(tmp_path, capsys):
     # traceback.
     assert main([
         "--from-raw", str(raw), "--profile", "gf180mcu",
-        "--device", "pfet_03v3", "--out", str(out), "--quiet",
+        "--device", "pfet_03v3", "--corner", "typical", "--out", str(out),
+        "--quiet",
     ], prog="moslut characterise") == 1
 
     err = capsys.readouterr().err
@@ -950,8 +951,18 @@ def test_from_raw_with_a_profile(tmp_path, capsys):
     "arguments, message",
     [
         (["nfet"], "Read as nfet, "),
-        (["--profile", "gf180mcu", "--device", "nope"], "no device 'nope'"),
-        (["--profile", "nowhere.toml", "--device", "x"], "No profile file"),
+        (
+            ["--profile", "gf180mcu", "--device", "nope", "--corner", "ss"],
+            "no device 'nope'",
+        ),
+        (
+            ["--profile", "nowhere.toml", "--device", "x", "--corner", "ss"],
+            "No profile file",
+        ),
+        (
+            ["--profile", "gf180mcu", "--device", "pfet_03v3", "--corner", "tt"],
+            "not 'tt'",
+        ),
     ],
 )
 def test_from_raw_reports_an_error_in_one_line(
@@ -973,6 +984,39 @@ def test_from_raw_reports_an_error_in_one_line(
 
     assert err.startswith("moslut characterise")
     assert message in err and "Traceback" not in err
+
+
+def test_from_raw_with_a_profile_needs_the_corner(tmp_path, capsys):
+    # The RAW file doesn't say which corner it was simulated at, so an
+    # ss sweep would otherwise become a table of the device's first
+    # corner.
+    raw = write_sweep(
+        tmp_path / "sweep.raw",
+        lengths=SMALL_LENGTHS,
+        vsb_values=SMALL_VSB,
+        titled=True,
+        device_path="m.xm1.msmall__nch",
+    )
+
+    out = tmp_path / "t.npz"
+    profile = str(_small_profile(tmp_path))
+
+    with pytest.raises(SystemExit) as caught:
+        main([
+            "--from-raw", str(raw), "--profile", profile, "--device", "nch",
+            "--out", str(out), "--quiet",
+        ])
+
+    assert caught.value.code == 2
+    assert "--profile needs --device and --corner" in capsys.readouterr().err
+    assert not out.exists()
+
+    assert main([
+        "--from-raw", str(raw), "--profile", profile, "--device", "nch",
+        "--corner", "ss", "--out", str(out), "--quiet",
+    ]) == 0
+
+    assert MOSLUT(out).corner == "ss"
 
 
 def _small_profile(tmp_path, device="m.xm1.m{model}", instance=None):

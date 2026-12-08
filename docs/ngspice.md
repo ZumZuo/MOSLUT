@@ -178,7 +178,9 @@ long the PDK takes to load:
 A table that was already simulated can be rebuilt from its RAW file,
 without running ngspice again, with the `--from-raw RAW` form of the
 command, which keeps the build options that `moslut-characterise` took
-before (`moslut characterise --help` lists them).
+before (`moslut characterise --help` lists them). With `--profile` it
+also needs `--device` and `--corner`, as the RAW file doesn't record
+the corner it was simulated at.
 
 The corners are the names in the profile's `[defaults]` (or in a
 device's own table), and the `[ngspice] corners` table maps each of
