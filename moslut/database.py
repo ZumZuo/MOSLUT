@@ -267,7 +267,10 @@ METADATA = {
     "source": ("source", str, "where the numbers came from"),
     "profile": ("profile", str, "the PDK profile the table was built from"),
     "profile_sha256": ("profile_sha256", str, "the hash of that profile"),
-    "created": ("created", str, "the date the table was written"),
+    "created": (
+        "created", str,
+        "the date and time the table was written, in UTC",
+    ),
     "generator": ("generator", str, "the moslut version that wrote it"),
     "notes": ("notes", str, "anything else worth keeping"),
 }
@@ -606,9 +609,13 @@ def write(path, *, axes, arrays, meta, dtype="float32"):
             f"missing."
         )
 
+    # The time of day is there so that of two tables written on the same
+    # day, moslut.corners can tell which is the newer.
     members.setdefault(
         "created",
-        datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d"),
+        datetime.datetime.now(datetime.timezone.utc).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"
+        ),
     )
 
     if "generator" not in members:

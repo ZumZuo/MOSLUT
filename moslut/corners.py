@@ -88,7 +88,9 @@ class Discovery:
                 where info is what database.describe() gives, and only
                 corners that have both devices are listed
     set_aside   [(path, the path kept instead)] for tables that another
-                one of the same technology, device and corner replaced
+                one of the same technology, device and corner replaced,
+                as it is newer (by its schema, then "created", then the
+                time its file was written) or as new and first by name
     unpaired    [(technology, corner, device found)] for a corner that
                 has only one of the two devices
     skipped     [(path, reason)] for the files that are not tables
@@ -99,6 +101,9 @@ class Discovery:
     set_aside: list = field(default_factory=list)
     unpaired: list = field(default_factory=list)
     skipped: list = field(default_factory=list)
+
+    # The tables of set_aside that are as new as the one kept instead.
+    _tied: set = field(default_factory=set, repr=False)
 
     @property
     def technologies(self):
@@ -144,10 +149,18 @@ class Discovery:
         notes = []
 
         for path, kept in self.set_aside:
-            notes.append(
-                f"{Path(path).name} was set aside, as {Path(kept).name} "
-                f"is the same table and newer."
-            )
+            if path in self._tied:
+                notes.append(
+                    f"{Path(path).name} and {Path(kept).name} are the "
+                    f"same table and neither is newer, so "
+                    f"{Path(kept).name} was taken, as its name comes "
+                    f"first, and {Path(path).name} was set aside."
+                )
+            else:
+                notes.append(
+                    f"{Path(path).name} was set aside, as "
+                    f"{Path(kept).name} is the same table and newer."
+                )
 
         for technology, corner, device in self.unpaired:
             notes.append(
@@ -163,8 +176,22 @@ class Discovery:
 
 def _newness(info):
     # A newer schema wins, then the later "created", which is an ISO
-    # time so it sorts as text, and a table that has none comes last.
-    return (info["schema"], info["provenance"].get("created", ""))
+    # date and time so it sorts as text, and a table that has none comes
+    # last. A table written before "created" had the time of day in it
+    # gives the date alone, which sorts before any time of the same day,
+    # and two tables written on the same day by such a version are told
+    # apart by the time their files were last written.
+    try:
+        written = Path(info["path"]).stat().st_mtime
+
+    except OSError:
+        written = 0.0
+
+    return (
+        info["schema"],
+        info["provenance"].get("created", ""),
+        written,
+    )
 
 
 def discover(directory):
@@ -222,11 +249,16 @@ def discover(directory):
     chosen = {}
 
     for key, infos in candidates.items():
+        # The sort is stable, so of two tables that are as new as each
+        # other, the one whose name comes first is kept.
         infos = sorted(infos, key=_newness, reverse=True)
         chosen[key] = infos[0]
 
         for other in infos[1:]:
             found.set_aside.append((other["path"], infos[0]["path"]))
+
+            if _newness(other) == _newness(infos[0]):
+                found._tied.add(other["path"])
 
     for (technology, corner, device), info in sorted(chosen.items()):
         other = "pfet" if device == "nfet" else "nfet"

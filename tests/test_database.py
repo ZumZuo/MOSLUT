@@ -130,10 +130,6 @@ def _set(values, index, value):
     return values
 
 
-def _today():
-    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
-
-
 # ----------------------------------------------------------------------
 # write(): what goes in comes back out
 # ----------------------------------------------------------------------
@@ -242,14 +238,22 @@ def test_write_matches_names_without_regard_to_case(tmp_path):
     np.testing.assert_array_equal(table.get("gm"), arrays["GM"])
 
 
-def test_write_records_the_schema_the_date_and_the_generator(tmp_path):
-    before = _today()
+def test_write_records_the_schema_the_time_and_the_generator(tmp_path):
+    # The time of day is to the second, so the bounds are too.
+    now = datetime.datetime.now(datetime.timezone.utc)
+    before = now.replace(microsecond=0)
     path = _write(tmp_path / "dated.npz", keep=MINIMAL_ARRAYS)
-    after = _today()
+    after = datetime.datetime.now(datetime.timezone.utc)
 
     with np.load(path) as data:
         assert int(data["schema"]) == 2
-        assert str(data["created"]) in (before, after)
+        assert re.fullmatch(
+            r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", str(data["created"])
+        )
+        created = datetime.datetime.strptime(
+            str(data["created"]), "%Y-%m-%dT%H:%M:%SZ"
+        ).replace(tzinfo=datetime.timezone.utc)
+        assert before <= created <= after
         assert str(data["generator"]) == f"moslut {moslut.__version__}"
 
 

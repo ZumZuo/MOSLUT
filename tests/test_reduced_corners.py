@@ -10,6 +10,7 @@ biased, so the MissingQuantity goes through.
 """
 
 import io
+import os
 
 import pytest
 
@@ -280,6 +281,63 @@ def test_the_newer_of_two_same_tables_is_kept_and_the_other_noted(tmp_path):
     assert any(
         "old_nfet.npz was set aside" in note and "new_nfet.npz" in note
         for note in found.notes
+    )
+
+
+def _written_at(directory, name, seconds):
+    for device in ("nfet", "pfet"):
+        path = directory / name.format(device=device)
+        os.utime(path, (seconds, seconds))
+
+
+def test_of_two_tables_created_the_same_day_the_later_written_is_kept(
+    tmp_path,
+):
+    from moslut.corners import discover
+
+    # "created" was only a date before it had the time of day, so two
+    # such tables of one day are told apart by when their files were
+    # written, and not by their names.
+    _pair(tmp_path, "a_{device}.npz", created="2026-12-07")
+    _pair(tmp_path, "z_{device}_rebuilt.npz", created="2026-12-07")
+    _written_at(tmp_path, "a_{device}.npz", 1_796_000_000)
+    _written_at(tmp_path, "z_{device}_rebuilt.npz", 1_796_000_060)
+
+    found = discover(tmp_path)
+    _, pairs = found.choose()
+
+    assert pairs["typical"]["nfet"]["path"].name == "z_nfet_rebuilt.npz"
+    assert (
+        "a_nfet.npz was set aside, as z_nfet_rebuilt.npz is the same table "
+        "and newer." in found.notes
+    )
+
+    # The time of day in "created" comes before the file's time, and a
+    # date alone is older than any time of the same day.
+    _pair(tmp_path, "m_{device}.npz", created="2026-12-07T09:30:00Z")
+    _written_at(tmp_path, "m_{device}.npz", 1_795_000_000)
+
+    _, pairs = discover(tmp_path).choose()
+
+    assert pairs["typical"]["nfet"]["path"].name == "m_nfet.npz"
+
+
+def test_two_tables_that_are_as_new_are_not_called_newer(tmp_path):
+    from moslut.corners import discover
+
+    for name in ("a_{device}.npz", "b_{device}.npz"):
+        _pair(tmp_path, name, created="2026-12-07T09:30:00Z")
+        _written_at(tmp_path, name, 1_796_000_000)
+
+    found = discover(tmp_path)
+    _, pairs = found.choose()
+
+    assert pairs["typical"]["nfet"]["path"].name == "a_nfet.npz"
+    assert not any("newer." in note for note in found.notes)
+    assert (
+        "b_nfet.npz and a_nfet.npz are the same table and neither is "
+        "newer, so a_nfet.npz was taken, as its name comes first, and "
+        "b_nfet.npz was set aside." in found.notes
     )
 
 

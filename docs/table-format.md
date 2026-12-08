@@ -414,7 +414,7 @@ Table 5. The description.
 | `source` | `source` | where the numbers came from |
 | `profile` | `profile` | the PDK profile the table was built from |
 | `profile_sha256` | `profile_sha256` | the hash of that profile |
-| `created` | `created` | the date the table was written |
+| `created` | `created` | the date and time the table was written, in UTC |
 | `generator` | `generator` | the moslut version that wrote it |
 | `notes` | `notes` | anything else worth keeping |
 
@@ -461,8 +461,10 @@ with a warning.
 
 `simulator`, `source` and `notes` say where the numbers came from, which
 matters as soon as a table is shared. `write()` fills in `created` with
-the date (in UTC) and `generator` with the moslut version, such as
-"moslut 0.2.0", unless they are given. `moslut characterise` records
+the date and time in UTC, such as "2026-12-07T21:04:13Z" (a table
+written by an earlier version gives the date alone), and `generator`
+with the moslut version, such as "moslut 0.2.0", unless they are
+given. `moslut characterise` records
 the `Command:` line of the RAW file's header as `simulator`, which
 ngspice fills with its name, version and build date, and as `source`
 the profile it wrote the deck from, such as "ngspice deck written by
@@ -607,7 +609,7 @@ my_nfet.npz
   W = 10 um
   VDD = 1.8 V, T = 27 C
   source: the EKV formula, as an example
-  created: 2026-12-07
+  created: 2026-12-07T21:04:13Z
   generator: moslut 0.2.0
 
 Grid: 3 x 3 x 18 x 181 = 29,322 points
