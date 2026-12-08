@@ -370,7 +370,7 @@ def test_semicolons_with_engineering_suffixes(tmp_path):
         formatter=suffixed,
     )
 
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
 
     assert "µA" in text and "mS" in text and "fF" in text
 

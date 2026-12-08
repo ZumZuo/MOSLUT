@@ -118,6 +118,55 @@ def test_no_message_joins_its_clauses_with_a_semicolon(module):
     assert joined == []
 
 
+def _in_the_locale_encoding(call):
+    """
+    Whether a call reads or writes text without naming the encoding, as
+    read_text(), write_text(), open() in text mode and a subprocess run
+    with text=True do.
+    """
+
+    keywords = {keyword.arg: keyword.value for keyword in call.keywords}
+    name = getattr(call.func, "attr", getattr(call.func, "id", None))
+
+    if "encoding" in keywords:
+        return False
+
+    if name in ("read_text", "write_text"):
+        return True
+
+    # Only the built-in open(), as the open() of a zip archive or of the
+    # web browser takes no encoding.
+    if name == "open" and isinstance(call.func, ast.Name):
+        mode = call.args[1] if len(call.args) > 1 else keywords.get("mode")
+
+        return not (
+            isinstance(mode, ast.Constant)
+            and isinstance(mode.value, str)
+            and "b" in mode.value
+        )
+
+    return "text" in keywords or "universal_newlines" in keywords
+
+
+@pytest.mark.parametrize(
+    "module", sorted(path.name for path in (ROOT / "moslut").glob("*.py")),
+)
+def test_text_files_are_read_and_written_as_utf_8(module):
+    # Without an encoding Python takes the locale's, which is cp1252 on
+    # most Windows machines, so the logs, manifests and decks that moslut
+    # reads and writes there would not be the UTF-8 they are everywhere
+    # else, and a byte that cp1252 has no character for would stop it.
+    tree = ast.parse((ROOT / "moslut" / module).read_text(encoding="utf-8"))
+
+    lines = [
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and _in_the_locale_encoding(node)
+    ]
+
+    assert lines == []
+
+
 # A line of "What it offers", as moslut check prints it.
 _OFFER = re.compile(r"^  (yes|no)\s+(.+?)(?::\s(.*))?$")
 

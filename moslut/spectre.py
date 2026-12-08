@@ -722,7 +722,7 @@ def _manifest(folder):
     entries = {}
 
     if path.is_file():
-        for line in path.read_text(errors="replace").splitlines():
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
             if "=" in line:
                 key, value = line.split("=", 1)
                 entries.setdefault(key.strip(), []).append(value.strip())
@@ -744,7 +744,7 @@ def spectre_version(folder):
         return version if "spectre" in version.lower() else f"spectre {version}"
 
     for log in sorted((folder / RESULTS).glob("*.log")):
-        for line in log.read_text(errors="replace").splitlines()[:40]:
+        for line in log.read_text(encoding="utf-8", errors="replace").splitlines()[:40]:
             if re.search(r"spectre.*version|version.*spectre", line, re.I):
                 return line.strip()
 
@@ -761,7 +761,7 @@ def _failed(folder):
     last = {}
 
     if path.is_file():
-        for line in path.read_text(errors="replace").splitlines():
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
             match = re.match(r"(L\d{3,}) (done|failed)\b", line)
 
             if match:
@@ -1244,7 +1244,7 @@ def read(folder, profile, device, corner=None, out=None, *, dtype="float32",
     info = None
 
     if info_path.is_file():
-        info = json.loads(info_path.read_text())
+        info = json.loads(info_path.read_text(encoding="utf-8"))
 
         for key, wanted in (
             ("profile", profile.name), ("device", device.name), ("corner", corner),

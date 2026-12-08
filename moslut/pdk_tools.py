@@ -657,7 +657,7 @@ def _library_sections(path):
 
     sections = set()
 
-    with open(path, errors="replace") as handle:
+    with open(path, encoding="utf-8", errors="replace") as handle:
         for line in handle:
             match = re.match(r"^\s*\.lib\s+(\S+)\s*$", line, re.IGNORECASE)
 
@@ -967,7 +967,7 @@ def assess(profile, device, stdout, stderr, returncode, result=None, corner=None
 
 def _run(ngspice, deck_text, folder, timeout, name="probe"):
     deck = folder / f"{name}.spice"
-    deck.write_text(deck_text)
+    deck.write_text(deck_text, encoding="utf-8")
 
     started = time.perf_counter()
 
@@ -976,13 +976,16 @@ def _run(ngspice, deck_text, folder, timeout, name="probe"):
         cwd=folder,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         errors="replace",
         timeout=timeout,
     )
 
     seconds = time.perf_counter() - started
 
-    (folder / f"{name}.log").write_text(completed.stdout + completed.stderr)
+    (folder / f"{name}.log").write_text(
+        completed.stdout + completed.stderr, encoding="utf-8"
+    )
 
     return completed, seconds
 

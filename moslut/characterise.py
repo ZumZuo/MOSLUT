@@ -1088,7 +1088,9 @@ def log_problems(text, limit=6):
 def _log_problems(log_file, limit=6):
     """The lines of an ngspice log that say a step went wrong."""
 
-    return log_problems(Path(log_file).read_text(errors="replace"), limit)
+    return log_problems(
+        Path(log_file).read_text(encoding="utf-8", errors="replace"), limit
+    )
 
 
 def _check_run(status, log_file, raw_file):
@@ -1096,7 +1098,7 @@ def _check_run(status, log_file, raw_file):
 
     from .ngspice_deck import FAIL_MARK, FAIL_STATUS
 
-    text = Path(log_file).read_text(errors="replace")
+    text = Path(log_file).read_text(encoding="utf-8", errors="replace")
 
     if status == FAIL_STATUS:
         found = [line for line in text.splitlines() if FAIL_MARK in line]
@@ -1346,7 +1348,7 @@ def characterise(
     try:
         for name, text, log_file in zip(names, decks, logs):
             deck = work / f"{name}.spice"
-            deck.write_text(text)
+            deck.write_text(text, encoding="utf-8")
 
             with open(log_file, "wb") as handle:
                 processes.append(

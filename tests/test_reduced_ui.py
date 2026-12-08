@@ -1700,7 +1700,7 @@ def test_the_interface_names_no_particular_pdk():
         # A comment may cite a measurement, but the code may not assume
         # a process or its supply.
         code = [
-            line for line in Path(module.__file__).read_text().splitlines()
+            line for line in Path(module.__file__).read_text(encoding="utf-8").splitlines()
             if not line.strip().startswith(("#", "//"))
         ]
 
