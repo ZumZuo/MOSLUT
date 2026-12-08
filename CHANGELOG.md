@@ -280,9 +280,12 @@ unit, how to type it and an example, with a link to the Guide. The i is
 a real button, so Tab reaches it, Enter or Space opens its note and
 Escape closes the note again. A row of What is known, and of the Plots
 and Matching tabs, says under it what its quantity is and what it sets
-(the gate, the length or the width, or a bias), and its dropdown groups
-the quantities by what they set, so that it can be seen which quantity
-can take the place of another, and the name of each row of a result says
+(the gate, the length or the width, or a bias, and for a second row
+that scales with the width, what it sets with the first), and its
+dropdown groups the quantities by what they set and gives a few words on
+each beside its name, such as gm_gds (intrinsic gain), so that it can be
+seen which quantity can take the place of another, and the name of each
+row of a result says
 what it is and how its value was found (given, solved for, read from the
 table, worked out from others, scaled with the width, or a block metric
 with its formula) when it is pointed at, focused or clicked. The Guide
@@ -300,6 +303,18 @@ result that no row sizes, and the calculator's refusal of a missing
 length, now name cgg_tot rather than Cgg among the quantities that size
 a device, as cgg is the intrinsic term and sizing by it gives a device
 whose gate capacitance is larger than asked for.
+
+Along with the help, the page names each block (Five-transistor OTA
+rather than `ota_5t`), labels the traces of a chart with their symbols
+on buttons that take them off, marks the length Matching chose in its
+table, writes "all" in place of a corner on Corners when every corner
+gives the same value, writes lengths and widths in µm in its header,
+its footer and the legends of a chart, and gives VSB,cas of the cascode
+stage and the load cascodes of the telescopic OTA their units. A number
+typed with its unit, such as `1um`, is refused with the number as it
+should be typed, and `calculator.plan()` gives in "by_gm_id" the facts
+that the table's own g<sub>m</sub>/I<sub>D</sub> solve takes, which are
+gm/ID, V* and gm with ID.
 
 ### The corrected circuit blocks
 

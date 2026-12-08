@@ -44,7 +44,7 @@ memory, and the header then gives what the tables record, which for
 these is
 
 ```
-gf180mcu at 3.3 V · nfet_03v3 / pfet_03v3 · 27 °C · L 0.280–9.862 um (74) · VDS 0.10–3.30 V · corners: typical · float32 · overlap and junction capacitance included
+gf180mcu at 3.3 V · nfet_03v3 / pfet_03v3 · 27 °C · L 0.280–9.862 µm (74) · VDS 0.10–3.30 V · corners: typical · float32 · overlap and junction capacitance included
 ```
 
 while the footer gives the drawn and effective width of each device and
@@ -79,7 +79,9 @@ was meant is refused under its own row or field, apart from the line
 under the rows, with the same digits at the scale that would make sense,
 so a width of `2`, which is 2 m, gives "Did you mean 2u (2 µm)?", a
 length of `500` gives 500n and a current of `100` beside gm/ID and L
-gives 100u. A width is taken from half the shortest length of the
+gives 100u. Nothing may follow the suffix, so a value typed with its
+unit, such as `1um` or `100uA`, is refused with the number as it should
+be typed ("Did you mean 1u?"). A width is taken from half the shortest length of the
 tables up to 1 mm, and a current or a size quantity such as `cgg_tot`
 up to what such a width gives, while a value just past the end of the
 tables (L = `20u`, say) is refused with their range written in the
@@ -102,8 +104,12 @@ Escape closes the note and gives the focus back.
 A row of What is known, and of the Plots and Matching tabs, says under
 it what its quantity is, in which unit, and what it sets (the gate, the
 length or the width, or a bias), and its dropdown groups the quantities
-by what they set, so it can be seen which quantity can take the place
-of another. The meanings and units come from the table format in
+by what they set and gives a few words on each beside its name, such as
+gm_gds (intrinsic gain) or cgg_tot (total gate capacitance), so it can
+be seen which quantity can take the place of another. A second row that
+scales with the width counts as its ratio to the first, so under ID
+beside a W row the line says "with W, sets the gate", as the line under
+the rows does. The meanings and units come from the table format in
 `moslut.database` and the derived quantities of `moslut.lut`, and what
 each quantity sets from `calculator.role()`, which agrees with the line
 under the rows. On a result, the name of each row explains itself when
@@ -250,13 +256,14 @@ where with no it gives a device in triode with g<sub>ds</sub> =
 
 ## 3. Circuit blocks
 
-The Circuit blocks tab analyses one of eight topologies, which are
-`current_mirror`, `diode_load`, `common_source`, `source_follower`,
-`differential_pair`, `cascode_stage`, `ota_5t` and `telescopic_ota`,
-where each device is sized from the g<sub>m</sub>/I<sub>D</sub> and the
+The Circuit blocks tab analyses one of eight topologies, which are the
+current mirror, the diode load, the common-source stage, the source
+follower, the differential pair, the cascode stage, the five-transistor
+OTA and the telescopic OTA (`current_mirror` to `telescopic_ota` in
+Python), where each device is sized from the g<sub>m</sub>/I<sub>D</sub> and the
 current it is given. The analysis lists the gain, bandwidth, noise and
 headroom, then each device's operating point under Devices, with the
-assumptions and warnings at the end. Each field gives its unit in
+warnings and the assumptions at the end. Each field gives its unit in
 brackets (µA, µm and V, and pF for a load capacitance), and each
 inversion field takes gm/ID in 1/V or, with its chooser set to V*,
 V* = 2/(gm/ID) as a voltage.
@@ -266,7 +273,7 @@ each block, and
 
 ### 3.1 The five-transistor OTA
 
-The tab opens on `ota_5t` with the form of Figure 2, which is an NFET
+The tab opens on the Five-transistor OTA (`ota_5t`) with the form of Figure 2, which is an NFET
 input pair with a 20 µA tail and a 2 pF load, with the pair at
 g<sub>m</sub>/I<sub>D</sub> = 15 and L = 1 µm, the mirror load at 10
 and 1 µm, the tail at 10 and 2 µm and the tail node at 0.3 V. Pressing
@@ -282,7 +289,8 @@ in ngspice.
 
 ![The Circuit blocks tab analysing the five-transistor OTA](images/circuit-blocks.png)
 
-Figure 2: The Circuit blocks tab with the `ota_5t` form as it opens.
+Figure 2: The Circuit blocks tab with the Five-transistor OTA form as it
+opens.
 
 The assumptions under the result say what the analysis leaves out, for
 example that PM<sub>est</sub> includes the mirror pole only, with no
@@ -321,7 +329,8 @@ The Plots tab draws any quantity against any other. Each row of the
 operating point names one thing and holds a number or a range
 `low:high`, and the swept row is the x axis, so the chart that the tab
 opens with (Device nfet, gm/ID `5:25`, L `1u`, VDS `1.22`, VSB `0` and
-an empty ID row, with `gm_gds` as its trace) draws the intrinsic gain
+an empty ID row, with `gm_gds` as its trace, which its button above the
+chart names g<sub>m</sub>/g<sub>ds</sub> and takes off when pressed) draws the intrinsic gain
 against g<sub>m</sub>/I<sub>D</sub> at 1 µm. Pressing Draw gives one
 curve, which is about 356 at g<sub>m</sub>/I<sub>D</sub> = 15, as in
 [Section 2.1](#21-sizing-for-a-current).
@@ -390,7 +399,7 @@ gives L = 948.2 nm and a drawn width of 8.80 µm, for
 σ(I<sub>D</sub>)/I<sub>D</sub> = 1.905 % and a gate area of 8.347 µm²,
 and the table beneath has one row per length, where the shortest
 length, 0.28 µm, gives 8.067 % with an intrinsic gain of 29, and the
-chosen one 1.905 % with a gain of 328.
+chosen one, which is marked, 1.905 % with a gain of 328.
 
 ![The Matching tab choosing the shortest length for a 2 % mismatch budget](images/matching.png)
 
@@ -436,10 +445,12 @@ which is 7.6 GB for all five
 ([DESIGN.md §3.4](../DESIGN.md#34-precision)), so it is best to build
 only the corners we will use.
 
-With `ota_5t` chosen and its form as it opens, Sweep corners gives
-Figure 5, which starts with "ota_5t across ff, ss, typical (nominal
-typical)", and each metric has its minimum and its maximum with the
-corner that gives each, its nominal value and its spread, which is (max
+With the Five-transistor OTA chosen and its form as it opens, Sweep
+corners gives Figure 5, which starts with "Five-transistor OTA across
+ff, ss, typical (nominal typical)", and each metric has its minimum and
+its maximum with the corner that gives each (or "all" when every corner
+gives the same value, as for G<sub>m</sub>), its nominal value and its
+spread, which is (max
 − min) as a fraction of the nominal corner. As each corner sizes the
 devices again from the same g<sub>m</sub>/I<sub>D</sub>, currents and
 lengths, the widths are the ones that each corner needs (W<sub>in</sub>
@@ -460,5 +471,5 @@ rather than stopping the sweep.
 
 ![The Corners tab sweeping the five-transistor OTA across typical, ff and ss](images/corners.png)
 
-Figure 5: The Corners tab with the `ota_5t` form as it opens, across the
-typical, ff and ss corners.
+Figure 5: The Corners tab with the Five-transistor OTA form as it opens,
+across the typical, ff and ss corners.
