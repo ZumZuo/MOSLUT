@@ -618,7 +618,7 @@ def test_page_is_served(server):
         page = response.read().decode()
 
     assert response.status == 200
-    assert "<title>CMOS sizing assistant</title>" in page
+    assert "<title>MOSLUT</title>" in page
     assert "Times New Roman" in page
 
 
@@ -723,7 +723,7 @@ def test_requests_addressed_to_another_name_are_refused(server, host):
     status, body = raw_request(server, "GET", "/", {"Host": host})
 
     assert status == 403
-    assert "CMOS sizing assistant" not in body
+    assert "MOSLUT" not in body
 
     status, body = raw_request(
         server,

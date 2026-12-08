@@ -1,11 +1,11 @@
-# CMOS sizing assistant
+# MOSLUT
 
 Disclaimer: The lookup table generation was mostly done by Ziad Elgendy, the rest of this utility has been made by ChatGPT+Claude, with Ziad directing how it should behave and look. It's validity on Spectre hasn't been tested yet.
 
-CMOS sizing assistant is a toolkit for sizing analogue CMOS circuits by
-g<sub>m</sub>/I<sub>D</sub> from lookup tables, and moslut is the Python
-package and the command that it provides, which is the name we use for
-it in the rest of this page and in the code.
+MOSLUT is a CMOS sizing assistant, a toolkit for sizing analogue CMOS
+circuits by g<sub>m</sub>/I<sub>D</sub> from lookup tables, where its
+Python package and its command are both called moslut, in lower case, as
+in the rest of this page and in the code.
 
 We characterise a transistor once, with ngspice or with Spectre, and
 store the result as a dense multidimensional table, so that the design
@@ -76,8 +76,8 @@ or later), SciPy (1.10 or later), Matplotlib (3.7 or later) and, before
 Python 3.11, tomli. We install it from a clone of the repository,
 
 ```bash
-git clone https://github.com/ZumZuo/moslut.git
-cd moslut
+git clone https://github.com/ZumZuo/MOSLUT.git
+cd MOSLUT
 
 python3 -m venv .venv
 source .venv/bin/activate

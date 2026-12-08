@@ -1,14 +1,14 @@
-# CMOS sizing assistant: design reference
+# MOSLUT: design reference
 
 Disclaimer: The lookup table generation was mostly done by Ziad Elgendy, the rest of this utility has been made by ChatGPT+Claude, with Ziad directing how it should behave and look. It's validity on Spectre hasn't been tested yet.
 
-In this document we describe the methods implemented in the CMOS sizing
-assistant (the moslut package), which are how the devices are
-characterised, how the resulting tables are stored and queried, the
-equations behind each circuit block, and the assumptions that bound the
-validity of every number the library produces. It is intended for a
-reader who needs to trust the results or extend the implementation,
-while the [README](README.md) is the short introduction.
+In this document we describe the methods implemented in MOSLUT (the
+moslut package), which are how the devices are characterised, how the
+resulting tables are stored and queried, the equations behind each
+circuit block, and the assumptions that bound the validity of every
+number the library produces. It is intended for a reader who needs to
+trust the results or extend the implementation, while the
+[README](README.md) is the short introduction.
 
 ## Contents
 

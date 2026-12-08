@@ -50,9 +50,9 @@ dependencies = [
 dev = ["pytest>=7"]
 
 [project.urls]
-Homepage = "https://github.com/ZumZuo/moslut"
-Documentation = "https://github.com/ZumZuo/moslut/blob/main/DESIGN.md"
-Issues = "https://github.com/ZumZuo/moslut/issues"
+Homepage = "https://github.com/ZumZuo/MOSLUT"
+Documentation = "https://github.com/ZumZuo/MOSLUT/blob/main/DESIGN.md"
+Issues = "https://github.com/ZumZuo/MOSLUT/issues"
 
 [project.scripts]
 moslut = "moslut.cli:main"

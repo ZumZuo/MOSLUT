@@ -492,7 +492,7 @@ def test_ui_takes_the_options_of_moslut_ui(capsys):
 
     out = capsys.readouterr().out
 
-    assert "Browser interface of the CMOS sizing assistant." in out
+    assert "Browser interface of MOSLUT." in out
     assert "--no-browser" in out
     assert out.startswith("usage: moslut ui")
 

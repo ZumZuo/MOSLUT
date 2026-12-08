@@ -4254,7 +4254,7 @@ def _serve(data_dir, port, VDD, open_browser, *, technology, demo):
 def main(argv=None, *, prog=None):
     parser = argparse.ArgumentParser(
         prog=prog,
-        description="Browser interface of the CMOS sizing assistant.",
+        description="Browser interface of MOSLUT.",
     )
 
     parser.add_argument(

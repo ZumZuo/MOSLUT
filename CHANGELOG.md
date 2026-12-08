@@ -5,7 +5,7 @@
 In this release moslut stops being tied to GF180MCU and ngspice, so a
 table can now come from any Process Design Kit (PDK), with ngspice, with
 Spectre or from another tool's export, and the browser interface, which
-now calls the tool the CMOS sizing assistant, has a guide of its own.
+now calls the tool MOSLUT, has a guide of its own.
 We describe below what changed since 0.1.0 in the order a user would
 meet it. The changes that can move a number or stop a script of 0.1.0
 from running are the options that `--from-raw` now needs, the Pelgrom
@@ -194,8 +194,8 @@ way to leave a term out.
 
 ### The browser interface
 
-The page now calls the tool the CMOS sizing assistant, while the package
-and the command stay moslut, and docs/user-guide.md goes through it one
+The page now calls the tool MOSLUT, as the repository is named, while
+the package and the command are moslut in lower case, and docs/user-guide.md goes through it one
 tab at a time with a worked example for each. `moslut ui --demo` opens
 it on a synthetic pair of devices (the law is in `moslut.synthetic`,
 with a triode region and a PFET that carries 0.4 times the NFET's
