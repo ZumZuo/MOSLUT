@@ -3,9 +3,10 @@
 This page goes through the browser interface of the CMOS sizing
 assistant one tab at a time, with a short worked example for each that
 can be followed on the GF180MCU tables that
-`moslut characterise gf180mcu` builds. Every tab has its own help under "How to use this
-tab", which this page follows, and we link to [DESIGN.md](../DESIGN.md)
-for the methods behind the numbers rather than repeat them here.
+`moslut characterise gf180mcu` builds. Every tab has its own help
+under "How to use this tab", which this page follows, and we link to
+[DESIGN.md](../DESIGN.md) for the methods behind the numbers rather
+than repeat them here.
 
 ## Contents
 
@@ -59,7 +60,9 @@ In the rows of the Operating point, Plots and Matching tabs, a value is
 in SI units and takes a suffix as in SPICE, so `1u` is a length of
 1 µm, `100u` a current of 100 µA and `1.5Meg` a resistance of 1.5 MΩ,
 while a field of a block form is a plain number in the unit it gives in
-brackets.
+brackets, apart from an inversion field, which takes a suffix as well,
+so that a V* of 150 mV can be typed as `150m`
+([Section 3](#3-circuit-blocks)).
 
 ---
 
@@ -204,16 +207,16 @@ figures are left out with a warning that says so.
 
 ### 3.2 Changing the design
 
-Making the load 2 µm long shows the trade that the block is there for,
-as the gain goes up to 307.96, since the g<sub>ds</sub> of the load
-halves (from 237.6 nS to 120 nS), but the mirror devices are then
-43.86 µm wide and the mirror node is 513.2 fF, so the mirror pole falls
-from 113.3 MHz to 31.01 MHz and the phase margin from 84.1 deg to
-69.4 deg. Back at the form as it opens, setting the chooser of the
-input inversion to V* and typing `150m` biases the pair at
-g<sub>m</sub>/I<sub>D</sub> = 13.33 instead, which gives G<sub>m</sub> =
-133.3 µS and GBW = 10.48 MHz, with a narrower pair (10.08 µm) and a
-larger offset (2.714 mV).
+Making the load 2 µm long shows the trade between gain and phase margin
+that the length of the load sets, as the gain goes up to 307.96, since
+the g<sub>ds</sub> of the load halves (from 237.6 nS to 120 nS), but
+the mirror devices are then 43.86 µm wide and the mirror node is
+513.2 fF, so the mirror pole falls from 113.3 MHz to 31.01 MHz and the
+phase margin from 84.1 deg to 69.4 deg. Back at the form as it opens,
+setting the chooser of the input inversion to V* and typing `150m`
+biases the pair at g<sub>m</sub>/I<sub>D</sub> = 13.33 instead, which
+gives G<sub>m</sub> = 133.3 µS and GBW = 10.48 MHz, with a narrower
+pair (10.08 µm) and a larger offset (2.714 mV).
 
 The other topologies work in the same way. For example, `common_source`
 as it opens, which is an NFET at 50 µA with a current-source load and a
