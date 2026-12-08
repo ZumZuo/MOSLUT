@@ -1,21 +1,426 @@
 """
-What each row of a result of the browser interface is, and how its value
-was found, which the page shows beside the row.
+The help of the browser interface, which is what each field and each
+quantity is, the Guide, and what each row of a result is and how its
+value was found.
 
 We keep the words apart from moslut.ui so that they are in one place,
 and we take what we can from the code itself, the meanings and units of
-the quantities from moslut.database and moslut.lut and what each
-quantity sets from moslut.calculator, so that they can't drift from what
-the page does. The tests hold the rest to the code, as every row a
-calculation or a block returns has to have its help.
+the quantities from moslut.database and moslut.lut, what each quantity
+sets from moslut.calculator and the units and defaults of the block
+fields from their forms, so that the help can't drift from what the
+page does. The tests hold the rest to the code, as every field, every
+quantity the page offers and every row a block returns has to have its
+help, every example of the Guide has to calculate and every link of the
+Guide has to reach its section.
 
-The help is set as markup on the page, so it is written as HTML.
+The help is set as markup on the page, so it is written as HTML, with
+the quantities in <code> as they are typed.
 """
 
 import html
 
 from . import calculator, database
 from .lut import MOSLUT
+
+
+# Where the derivations are, which the Guide links to by section.
+DESIGN = "https://github.com/ZumZuo/MOSLUT/blob/main/DESIGN.md"
+VALIDATION = "https://github.com/ZumZuo/MOSLUT/blob/main/docs/validation.md"
+
+
+def _design(anchor, text):
+    return (
+        f'<a href="{DESIGN}#{anchor}" target="_blank" rel="noopener">'
+        f"{text}</a>"
+    )
+
+
+def _guide(anchor, text):
+    return f'<a href="#guide-{anchor}">{text}</a>'
+
+
+# ----------------------------------------------------------------------
+# How a value is typed
+# ----------------------------------------------------------------------
+
+_SPICE = (
+    "A number in SI units with an optional SPICE suffix (a, f, p, n, u, "
+    "m, k, Meg, G, T), where m and M are both milli and Meg is mega, "
+    "and nothing may follow the suffix, so 100 µA is <code>100u</code> "
+    "and not <code>100uA</code>."
+)
+
+TYPING = {
+    "spice": _SPICE,
+    "spice list": (
+        _SPICE + " A comma list (<code>1, 1.5</code>) gives one column "
+        "per value."
+    ),
+    "spice one": _SPICE + " One value only, as the length is swept.",
+    "plain": "A plain number in the unit beside the name, without a suffix.",
+    "plain no unit": "A plain number, without a suffix.",
+    "inversion": (
+        "g<sub>m</sub>/I<sub>D</sub> in 1/V, or with the chooser set to "
+        "V*, V* = 2/(g<sub>m</sub>/I<sub>D</sub>) as a voltage, which takes "
+        "a suffix (<code>150m</code> is 150 mV)."
+    ),
+    "choice": "Chosen from the list.",
+    "rows": (
+        "The quantity is chosen in the dropdown, which groups the "
+        "quantities by what they set, and its value is typed in SI units "
+        "with a SPICE suffix (<code>10u</code>, <code>817m</code>, "
+        "<code>1.5Meg</code>). One row may hold a comma list, which gives "
+        "one column per value, and spare or empty rows are not used."
+    ),
+    "matching rows": (
+        "The quantity is chosen in the dropdown and its value is typed in "
+        "SI units with a SPICE suffix, one value per row, and spare or "
+        "empty rows are not used."
+    ),
+    "chart rows": (
+        "The quantity is chosen in the dropdown, and its value is a "
+        "number in SI units with a SPICE suffix, which holds it, or "
+        "<code>low:high</code>, which sweeps it. Only one row of a chart "
+        "holds a range (two, on gm/ID and L, draw a map), and only L "
+        "takes a comma list, one curve per length."
+    ),
+    "expressions": (
+        "Quantity names (in any case) with + - * / ** and brackets, and "
+        "sqrt, log10, log, exp and abs, separated by commas. There is no "
+        "π, so 2π is written 6.2832."
+    ),
+    "expression": (
+        "Quantity names (in any case) with + - * / ** and brackets, and "
+        "sqrt, log10, log, exp and abs, then Plot or Enter. There is no "
+        "π, so 2π is written 6.2832."
+    ),
+    "filter": "Part of a name, which keeps only the quantities that hold it.",
+    "click": "Clicked, or chosen with the keyboard and Enter.",
+}
+
+
+def _field(label, what, typing, example, guide, unit=None):
+    return {
+        "label": label,
+        "what": what,
+        "typing": TYPING.get(typing, typing),
+        "example": example,
+        "guide": guide,
+        "unit": unit,
+    }
+
+
+# ----------------------------------------------------------------------
+# The fields of the page's own forms
+# ----------------------------------------------------------------------
+
+_CORNER = _field(
+    "Corner",
+    "The process corner whose tables are used. It appears when the "
+    "folder holds the tables of more than one corner, and starts at the "
+    "nominal corner.",
+    "choice", "typical", "start-header",
+)
+
+PAGE_FIELDS = {
+    "op.device": _field(
+        "Device",
+        "The device to work out, the NFET or the PFET, or both, which "
+        "works out each from the same facts and puts them side by side "
+        "with an N/P column.",
+        "choice", "nfet", "op-fill",
+    ),
+    "op.VDS": _field(
+        "VDS",
+        "Drain-source voltage of the device, which is held and never "
+        "solved. On a PFET it is the source-drain voltage, as the tables "
+        "store magnitudes.",
+        "spice list", "1.22", "op-fill", unit="V",
+    ),
+    "op.VSB": _field(
+        "VSB",
+        "Source-bulk voltage, which is 0 for a source tied to the body. "
+        "On a PFET it is the bulk-source voltage.",
+        "spice list", "0", "op-fill", unit="V",
+    ),
+    "op.rows": _field(
+        "What is known",
+        "One fact about the device in each row. Three facts fix its gate, "
+        "its length and its width, and the line under the rows says what "
+        "each one sets, or which compete when there is one too many.",
+        "rows", "gm/ID 15, L 1u and ID 100u", "op-fill",
+    ),
+    "op.expressions": _field(
+        "Also report",
+        "Expressions in the quantities, worked out at the result and shown "
+        "at the top of it. They only report, so a quantity to hold is "
+        "chosen in a row of What is known instead.",
+        "expressions", "gm/cgd_tot, cgd_tot/cgg_tot", "op-fill",
+    ),
+    "op.use_valid": _field(
+        "Restrict to valid region",
+        "With yes, a gate found from gm/ID or V* is looked for only where "
+        "the device carries at least 1 nA/µm and its VDS is above its "
+        "saturation voltage. Other facts are not restricted.",
+        "choice", "no", "op-fill",
+    ),
+    "block.topology": _field(
+        "Topology",
+        "The building block to analyse, which has a form of its own "
+        "beneath.",
+        "choice", "ota_5t", "block-fill",
+    ),
+    "plot.device": _field(
+        "Device",
+        "The device this chart draws, the NFET or the PFET, or both, which "
+        "draws each as its own family of curves.",
+        "choice", "nfet", "plot-fill",
+    ),
+    "plot.rows": _field(
+        "Operating point",
+        "What this chart holds and what it sweeps, one thing per row. The "
+        "swept row is the x axis, and an empty row is not used.",
+        "chart rows", "gm/ID 5:25, L 1u, VDS 1.22 and VSB 0", "plot-fill",
+    ),
+    "plot.traces": _field(
+        "Traces on this chart",
+        "The quantities and expressions this chart draws, where clicking "
+        "one takes it off the chart.",
+        "click", "gm_gds", "plot-fill",
+    ),
+    "plot.quantities": _field(
+        "Quantities",
+        "Every quantity the chart's tables carry, where Plot beside one "
+        "puts it on the current chart, and the filter above narrows the "
+        "list.",
+        "filter", "ft", "plot-fill",
+    ),
+    "plot.yexpr": _field(
+        "Y-Expr",
+        "An expression in the quantities to draw on the current chart as "
+        "a trace.",
+        "expression", "gm/cgd_tot", "plot-fill",
+    ),
+    "plot.columns": _field(
+        "Columns",
+        "How many charts sit side by side when there are several.",
+        "choice", "1", "plot-fill",
+    ),
+    "match.device": _field(
+        "Device",
+        "The device whose length is chosen, the NFET or the PFET.",
+        "choice", "nfet", "match-fill",
+    ),
+    "match.VDS": _field(
+        "VDS",
+        "Drain-source voltage of the device at every length (source-drain "
+        "on a PFET).",
+        "spice one", "1.22", "match-fill", unit="V",
+    ),
+    "match.VSB": _field(
+        "VSB",
+        "Source-bulk voltage of the device at every length, 0 for a "
+        "source tied to the body.",
+        "spice one", "0", "match-fill", unit="V",
+    ),
+    "match.rows": _field(
+        "The device, less its length",
+        "The facts that set the gate and the width at each length, as on "
+        "Operating point but without L, which this tab chooses itself.",
+        "matching rows", "gm/ID 10 and ID 20u", "match-fill",
+    ),
+    "match.target": _field(
+        "Mismatch budget",
+        "The largest σ(I<sub>D</sub>)/I<sub>D</sub> allowed for one "
+        "device. A matched pair is √2 worse, so 1.41 keeps a pair "
+        "within 2 %.",
+        "plain", "2", "match-fill", unit="%",
+    ),
+    "corner.topology": _field(
+        "Topology",
+        "The building block to run at every corner, with the form of "
+        "Circuit blocks beneath.",
+        "choice", "ota_5t", "corner-fill",
+    ),
+    "corner": _CORNER,
+}
+
+
+# ----------------------------------------------------------------------
+# The fields of the block forms
+#
+# What each field is, by its name, and in _BLOCK_FIELD_OWN where a
+# block means something of its own by it. The unit, the kind of field
+# and the example are the form's own.
+# ----------------------------------------------------------------------
+
+_BLOCK_FIELD_WHAT = {
+    "device": "The type of the devices the block is built from.",
+    "input_device": (
+        "The type of the input pair, where the load is of the other type."
+    ),
+    "ID": "Drain current of the block.",
+    "ID_in": "Current into the diode-connected input device M1.",
+    "ID_tail": (
+        "Tail current, which the input pair shares, so each side carries "
+        "half of it."
+    ),
+    "gm_id": "Inversion level of the devices, which sets their gate.",
+    "L": "Channel length of the devices.",
+    "ratio": (
+        "Output current over input current, which makes the output "
+        "device that many times as wide as the input one."
+    ),
+    "VDS_out": (
+        "Drain-source voltage of the output device M2. Left blank, it is "
+        "the diode drop, which gives no systematic error."
+    ),
+    "VSB": "Source-bulk voltage (the body bias) of the devices.",
+    "load": (
+        "What loads the output, a current source (a device of the other "
+        "type), a resistor to the rail, or a diode-connected device."
+    ),
+    "CL": (
+        "Load capacitance at the output, which is added to what the "
+        "devices put there."
+    ),
+    "V_out_dc": (
+        "DC level of the output, measured from the driver's rail, which "
+        "sets the driver's VDS, and for a resistive load the resistor. A "
+        "diode load sets the output itself and leaves this unused."
+    ),
+    "gm_id_load": "Inversion level of the load device.",
+    "L_load": "Channel length of the load device.",
+    "VDS": "Drain-source voltage of the device.",
+    "bulk_to_source": (
+        "Whether the bulk is tied to the source, as in a device in a well "
+        "of its own, which takes the body effect out of the gain."
+    ),
+    "gm_id_in": "Inversion level of the input device.",
+    "L_in": "Channel length of the input device.",
+    "gm_id_cas": "Inversion level of the cascode device.",
+    "L_cas": "Channel length of the cascode device.",
+    "VDS_in": (
+        "Drain-source voltage of the input device M1, which is the "
+        "source of the cascode M2 above the rail."
+    ),
+    "VDS_cas": "Drain-source voltage of the cascode device M2.",
+    "gm_id_tail": "Inversion level of the tail current source.",
+    "L_tail": "Channel length of the tail current source.",
+    "V_tail": (
+        "Voltage of the tail node, where the sources of the input pair "
+        "meet, which is the tail device's VDS. It has to stay above the "
+        "tail's V* for the tail to stay in saturation."
+    ),
+    "gm_id_load_cas": "Inversion level of the load cascode devices.",
+    "L_load_cas": "Channel length of the load cascode devices.",
+}
+
+_BLOCK_FIELD_OWN = {
+    ("current_mirror", "gm_id"): (
+        "Inversion level of both mirror devices, which sets their gate."
+    ),
+    ("current_mirror", "L"): "Channel length of both mirror devices.",
+    ("current_mirror", "VSB"): "Source-bulk voltage of both devices.",
+    ("diode_load", "device"): "The type of the diode-connected device.",
+    ("diode_load", "ID"): "Current through the diode.",
+    ("diode_load", "gm_id"): "Inversion level of the diode.",
+    ("diode_load", "L"): "Channel length of the diode.",
+    ("common_source", "ID"): "Drain current of the driver and the load.",
+    ("common_source", "gm_id"): "Inversion level of the driver M1.",
+    ("common_source", "L"): "Channel length of the driver M1.",
+    ("common_source", "VSB"): "Source-bulk voltage of the driver M1.",
+    ("common_source", "gm_id_load"): (
+        "Inversion level of the load device, for a current-source or a "
+        "diode load."
+    ),
+    ("common_source", "L_load"): (
+        "Channel length of the load device, for a current-source or a "
+        "diode load."
+    ),
+    ("source_follower", "ID"): "Current of the follower, from an ideal tail.",
+    ("source_follower", "gm_id"): "Inversion level of the follower M1.",
+    ("source_follower", "L"): "Channel length of the follower M1.",
+    ("source_follower", "VDS"): "Drain-source voltage of the follower M1.",
+    ("source_follower", "VSB"): (
+        "Source-bulk voltage of the follower, which is where its source "
+        "(the output) sits above the rail while its bulk is on the rail."
+    ),
+    ("differential_pair", "gm_id"): (
+        "Inversion level of each device of the pair."
+    ),
+    ("differential_pair", "L"): "Channel length of the pair.",
+    ("differential_pair", "VDS"): "Drain-source voltage of each device.",
+    ("cascode_stage", "ID"): "Current through the input device and the cascode.",
+    ("cascode_stage", "gm_id_in"): "Inversion level of the input device M1.",
+    ("cascode_stage", "L_in"): "Channel length of the input device M1.",
+    ("ota_5t", "gm_id_in"): "Inversion level of the input pair M1 and M2.",
+    ("ota_5t", "L_in"): "Channel length of the input pair.",
+    ("ota_5t", "gm_id_load"): (
+        "Inversion level of the mirror load M3 and M4, which sets its "
+        "diode drop and with it the output's DC level."
+    ),
+    ("ota_5t", "L_load"): "Channel length of the mirror load.",
+    ("telescopic_ota", "gm_id_in"): "Inversion level of the input pair.",
+    ("telescopic_ota", "L_in"): "Channel length of the input pair.",
+    ("telescopic_ota", "gm_id_cas"): (
+        "Inversion level of the input cascodes."
+    ),
+    ("telescopic_ota", "L_cas"): "Channel length of the input cascodes.",
+    ("telescopic_ota", "gm_id_load"): "Inversion level of the load pair.",
+    ("telescopic_ota", "L_load"): "Channel length of the load pair.",
+}
+
+# The unit of a block field as the page writes it, from the form's own.
+_FIELD_UNITS = {"uA": "µA", "um": "µm"}
+
+
+def block_field(block, field):
+    """The help of one field of a block form, from its definition."""
+
+    name = field["name"]
+    what = _BLOCK_FIELD_OWN.get((block, name)) or _BLOCK_FIELD_WHAT.get(name)
+
+    if field["type"] == "slot":
+        typing = "inversion"
+    elif field["type"] == "choice":
+        typing = "choice"
+    else:
+        typing = "plain" if field.get("unit") else "plain no unit"
+
+    default = field.get("default")
+
+    if default is None:
+        example = "blank, for the block's own default"
+    elif field["type"] == "slot":
+        example = f"{default:g} (gm/ID), or 150m with the chooser on V*"
+    elif isinstance(default, float):
+        example = f"{default:g}"
+    else:
+        example = str(default)
+
+    unit = field.get("unit")
+
+    return _field(
+        field["label"], what, typing, example, "block-fill",
+        unit=_FIELD_UNITS.get(unit, unit),
+    )
+
+
+def fields(forms):
+    """
+    The help of every field, the page's own and those of the block
+    forms `forms` (as moslut.ui.block_forms gives them, with their
+    defaults), keyed as the page asks for them.
+    """
+
+    found = dict(PAGE_FIELDS)
+
+    for block, form in forms.items():
+        for field in form:
+            found[f"block.{block}.{field['name']}"] = block_field(block, field)
+
+    return found
 
 
 # ----------------------------------------------------------------------
@@ -33,6 +438,54 @@ _GEOMETRY = {
         "ΔW that the model takes off it",
     ),
 }
+
+# What each role is called in a dropdown, and what it means in a
+# sentence of the help.
+ROLES = {
+    "gate": {
+        "label": "sets the gate",
+        "text": (
+            "It sets the gate, as VGS, gm/ID and V* do, so beside L only "
+            "one of them is given."
+        ),
+    },
+    "length": {
+        "label": "sets the length",
+        "text": "It sets the length.",
+    },
+    "width": {
+        "label": "sets the width",
+        "text": (
+            "It scales with the width, so the first such row sets the "
+            "width, and a second one counts as its ratio to the first, "
+            "which sets the gate or the length (ID with W is a current "
+            "density)."
+        ),
+    },
+    "gate or length": {
+        "label": "sets the gate or the length",
+        "text": (
+            "It doesn't depend on the width, so it sets the gate, or the "
+            "length when another row sets the gate."
+        ),
+    },
+    "bias": {
+        "label": "a bias",
+        "text": "It is held at its value under Bias and never solved.",
+    },
+}
+
+# The order the dropdowns offer the quantities in, within each role,
+# with the ones a designer reaches for first, so that the physical
+# capacitances come before the intrinsic matrix. Anything not named
+# follows in the table's own order.
+ORDER = (
+    "gm/ID", "V*", "VGS", "L", "VDS", "VSB",
+    "ID", "W", "W_eff", "gm", "gds", "gmb", "ro",
+    "cgg_tot", "cgs_tot", "cgd_tot", "cgb_tot", "cdb_tot", "csb_tot",
+    "gm_gds", "ft", "id_w", "gds_id", "gmb_gm", "gm_w", "gds_w", "cgg_w",
+    "ft_est", "vth", "vov", "vdsat", "vdseff",
+)
 
 
 def _unit(text):
@@ -77,6 +530,51 @@ def describe(name):
         "source": source,
         "role": calculator.role(name),
     }
+
+
+def quantities(offered):
+    """
+    The description of every quantity a device's tables offer, for the
+    dropdowns, where `offered` maps each device to the names it offers.
+    """
+
+    names = []
+
+    for listed in offered.values():
+        names += [name for name in listed if name not in names]
+
+    names += [name for name in PAGE_NAMES if name not in names]
+
+    return {name: describe(name) for name in names}
+
+
+def glossary(offered):
+    """
+    Every quantity a table can give, in the order the Guide lists them,
+    each with whether the tables in use carry it (`offered` maps each
+    device to the names its tables offer).
+    """
+
+    names = ["gm/ID", "V*", "VGS", "VDS", "VSB", "L", "W", "W_eff", "ID"]
+
+    for quantity in database.QUANTITIES:
+        if quantity.key != "id":
+            names.append(quantity.key)
+
+    names += [name for name in MOSLUT.DERIVED_MEANINGS if name not in names]
+
+    entries = []
+
+    for name in names:
+        entry = describe(name)
+        # The tables name gm/ID and V* as gm_id and vstar.
+        entry["carried"] = {
+            device: name in listed or entry["key"] in listed
+            for device, listed in offered.items()
+        }
+        entries.append(entry)
+
+    return entries
 
 
 # ----------------------------------------------------------------------
@@ -299,7 +797,7 @@ def calculation_row(key, *, at, section, context, expression=None):
 _G = "g<sub>m</sub>"
 _GDS = "g<sub>ds</sub>"
 _GMID = "g<sub>m</sub>/I<sub>D</sub>"
-_NODE = "from the node rule at the sized widths"
+_NODE = "from the node rule at the sized widths (Capacitance, in the Guide)"
 
 _METRIC_WHAT = {
     "Av": "Small-signal voltage gain at DC.",
@@ -767,3 +1265,948 @@ def corner_row(block, key):
     found = block_row(block, key)
 
     return {"what": found["what"], "how": (found["how"] or "") + _ENVELOPE}
+
+
+# ----------------------------------------------------------------------
+# The Guide
+#
+# One section for getting started, one for each tab, one for the
+# capacitances, the glossary and the messages. A section is HTML, where
+# <div data-examples="tab"> is filled by the page with the buttons of
+# that tab's examples and <div data-glossary> with the glossary.
+# ----------------------------------------------------------------------
+
+_START = f"""
+<p>MOSLUT sizes MOS devices by the g<sub>m</sub>/I<sub>D</sub> method, from
+lookup tables of what the simulator reported for one device of each type
+over a grid of lengths and biases, so that what we know about a device
+(its g<sub>m</sub>/I<sub>D</sub>, its length and its current, say) gives
+the rest of its operating point without a simulation. The page works on a
+pair of tables, an NFET and a PFET of one technology and corner, which
+<code>moslut characterise</code> builds with ngspice from a PDK profile,
+<code>moslut spectre</code> builds with Spectre and <code>moslut import
+csv</code> builds from the export of another tool, and <code>moslut ui
+--data folder</code> serves the tables it finds in that folder
+(<code>moslut ui --demo</code> serves a synthetic pair, which is not a real
+process).</p>
+<ul>
+<li>{_guide("op", "Operating point")} is a calculator for one device, which
+takes whatever we know about it and works out the rest.</li>
+<li>{_guide("block", "Circuit blocks")} analyses one of eight building
+blocks, with every device sized from its g<sub>m</sub>/I<sub>D</sub>, its
+current and its length.</li>
+<li>{_guide("plot", "Plots")} draws any quantity of the tables over a
+sweep.</li>
+<li>{_guide("match", "Matching")} finds the shortest length whose current
+mismatch meets a budget.</li>
+<li>{_guide("corner", "Corners")} runs a circuit block at every corner whose
+tables are loaded.</li>
+</ul>
+<h3 id="guide-start-header">The header and the footer</h3>
+<p>The line under the title says what the tables record about themselves,
+which is</p>
+<ul>
+<li>the technology and the supply VDD, which is the one the tables record,
+the one given with <code>--vdd</code>, or the largest VDS they were swept
+to when they record none (and the line then says so), where only Circuit
+blocks and Corners use it, for the rails, the power and the defaults of
+their forms,</li>
+<li>the names of the two devices and the temperature they were simulated
+at,</li>
+<li>the span of the lengths, with how many there are in brackets, and the
+span of VDS, given once when both devices share them and for each device
+when they don't,</li>
+<li>the corners found, where with more than one a Corner field appears on
+the tabs, set to the nominal corner,</li>
+<li>the number format of the tables, float32 or float64,</li>
+<li>and "overlap and junction capacitance included" when both tables give
+the physical capacitances (with (N) or (P) after it when only one does),
+which {_guide("caps", "Capacitance")} describes.</li>
+</ul>
+<p>A note may follow, for example when VDD was taken from the largest VDS. A
+folder may also hold an older table of the same device at the same corner,
+such as one built by an earlier version of moslut, which is then set aside
+for the newer one, and a line such as "2 older tables in data were set
+aside" says so. It opens to name the table used in place of each, and as
+only the newer tables are used, nothing needs doing about it, although
+moving the older ones out of the folder removes the line.</p>
+<p>The footer gives the drawn and the effective width of the characterised
+device, which is the width every current, conductance and capacitance is
+read at before it is scaled, the threshold mismatch coefficient
+A<sub>VT</sub> of each device as the tables record it, which Matching
+needs, and the folder the tables came from.</p>
+<h3 id="guide-start-values">Typing values</h3>
+<p>In the rows of the Operating point, Plots and Matching tabs, and in their
+VDS and VSB fields, a value is in SI units with an optional SPICE suffix (a,
+f, p, n, u, m, k, Meg, G, T), so a length of 1 µm is <code>1u</code>, a
+current of 100 µA is <code>100u</code> and 1.5 MΩ is
+<code>1.5Meg</code>. As in SPICE, m and M are both milli, so a million is
+Meg, and nothing may follow the suffix, so <code>10uA</code> is refused. A
+comma list (<code>0.5u, 1u, 2u</code>) gives one column per value, or one
+curve per length on Plots, and <code>low:high</code> is a sweep, which only
+Plots draws. A field of a block form is a plain number in the unit beside
+its name (µA, µm, pF or V), apart from an inversion field, which
+takes g<sub>m</sub>/I<sub>D</sub>, or V* with a suffix when its chooser is
+set to V*. A value that can't be what was meant, such as a width of
+<code>2</code>, which is 2 m, is refused under its field with the same
+digits at the scale that would make sense.</p>
+<h3 id="guide-start-help">Help on the page</h3>
+<p>Each field has a small <span class="info" aria-hidden="true">i</span>
+beside its name, which opens a short note on what the field is, its unit,
+how to type it and an example, with a link to the section of this Guide
+that it belongs to. A row of What is known says under it what its quantity
+is and what it sets, and its dropdown groups the quantities by what they
+set. On a result, the name of each row explains itself when it is pointed
+at, focused or clicked, with what the quantity is and how its value was
+found (given, solved for, read from the table, worked out from other
+quantities or scaled with the width). Escape closes a note, and the
+{_guide("glossary", "glossary")} lists every quantity at once.</p>
+"""
+
+_OP = f"""
+<p>The Operating point tab is a calculator, which takes whatever we know
+about one device and works out the rest, so it is where a single device is
+sized.</p>
+<h3 id="guide-op-fill">How to fill it in</h3>
+<ul>
+<li>Device chooses the NFET or the PFET, or both, which works out each from
+the same facts and puts them side by side with an N/P column, so at the
+same g<sub>m</sub>/I<sub>D</sub> and I<sub>D</sub> the columns show what
+differs between them.</li>
+<li>VDS and VSB are given under Bias, as every operating point needs them
+and neither is solved, with VSB = 0 for a source tied to the body. On a
+PFET they are VSD and VBS, as the tables store magnitudes.</li>
+<li>Each row of What is known holds one fact, where the dropdown chooses the
+quantity and the field holds its value. A device at a given VDS and VSB has
+three unknowns, its gate, its length and its width, so three facts fix it,
+and the dropdown groups the quantities by what they set. The gate is set by
+gm/ID, V* or VGS, the length by L, and the width by any quantity that scales
+with it (ID, W, gm, gds, a capacitance such as cgg_tot, or ro). A quantity
+that doesn't depend on the width (gm_gds, ft, id_w, vth and so on) sets the
+gate, or the length when another row sets the gate, so gm/ID with gm_gds
+solves the length for an intrinsic gain. A second quantity that scales with
+the width counts as its ratio to the first, which has no width in it, so ID
+with W is a current density, which sets the gate or the length, and gm with
+ID is gm/ID.</li>
+<li>The line under the rows says what each fact sets as they are typed, or
+which facts compete when there is one too many and how many of them should
+be left empty, or what is missing when there is one too few, and Calculate
+refuses the same in the same words. A row is made spare to drop its fact,
+and changing a row's quantity empties its value.</li>
+<li>Without a row that sets the width, the currents, conductances,
+capacitances and charges are those of the characterised device (the width
+in the footer), and the result says so, while the ratios, densities,
+voltages and f<sub>T</sub> are the same at any width.</li>
+<li>One row, or VDS or VSB, may hold a comma list, which gives one column
+per value.</li>
+<li>Also report takes expressions in the quantities, separated by commas,
+which are worked out at the result and only reported, so a quantity to hold
+is chosen in a row instead (2*ID/gm is V*). They may use sqrt, log10, log,
+exp and abs, and as there is no π, f<sub>T</sub> by hand is
+<code>gm/(6.2832*cgg_tot)</code>.</li>
+<li>Restrict to valid region, set to yes, looks for a gate found from gm/ID
+or V* only among the points where the device carries at least 1 nA/µm
+and its VDS is above its saturation voltage, and leaves every other fact
+alone.</li>
+<li>When a target is met at two gate voltages or two lengths, the lower gate
+or the shorter length is used and a note lists the others, so VGS or L can
+be given to choose between them.</li>
+</ul>
+<h3 id="guide-op-example">Worked examples</h3>
+<p>Each button fills in the tab with the example and calculates it.</p>
+<div data-examples="op"></div>
+<h3 id="guide-op-how">How it is calculated</h3>
+<p>The calculator first sorts the facts without solving anything. VDS and
+VSB, and VGS and L when they are given, are biases that pin the point. A
+quantity that doesn't depend on the width at a fixed bias is a fact that
+sets the gate or the length, where gm/ID and V* = 2/(gm/ID) are taken by the
+table's own gm/ID solve and any other is met by a search. A quantity that
+scales with a power p of the width (ID, gm, gds, gmb, every capacitance and
+charge with p = 1, and ro with p = -1) is a size fact, and the first one
+sets the width, while each later one becomes its ratio to the first, which
+has no width in it. The facts for the gate and the length must then number
+exactly two, which is what the line under the rows checks.</p>
+<p>The gate and the length are then solved at the characterised width.</p>
+<ul>
+<li>With VGS and L given, the table is read at that point and nothing is
+solved.</li>
+<li>With L given, the gate is solved from the one fact left, by the gm/ID
+solve for gm/ID or V*, and otherwise by scanning every gate voltage of the
+table for a change of sign of the fact less its target and refining each
+one by Brent's method, where the lowest root is taken and a note lists the
+others.</li>
+<li>With VGS given, the length is solved in the same way over the
+characterised lengths, and the shortest root is taken.</li>
+<li>With neither, the gate is solved from the first fact (gm/ID or V* first,
+when one of them is given) at each characterised length, the second fact is
+read there, and the length at which it is met is found by the same
+search.</li>
+</ul>
+<p>A value is read from the table by linear interpolation in each of L, VSB,
+VDS and VGS between its grid points, and nothing is extrapolated, so a
+point outside the grid is refused with the table's range. A gm/ID or a V*
+is solved at each grid corner around the point and the corners are then
+averaged, and a ratio such as gm/gds is formed from the interpolated gm and
+gds rather than interpolated itself. A target that the table doesn't reach
+is refused with the span that it does reach.</p>
+<p>The width then follows from the first size fact, as r = (target / its
+value at the characterised width)<sup>1/p</sup>, and every quantity that
+scales with the width is multiplied by r<sup>p</sup>, so W<sub>eff</sub> =
+r W<sub>eff,char</sub>, the drawn W = W<sub>eff</sub> + ΔW (where
+ΔW is the drawn less the effective width in the footer) and the area is
+W L. A row of the result is tagged given when it was typed and solved when
+it is VGS, L or W and was worked out, and everything else is read off the
+solved point, which the name of each row says when it is pointed at.</p>
+<p>The derivations are in
+{_design("84-the-operating-point-calculator", "DESIGN.md §8.4")} (the
+calculator), {_design("71-quantity-classes", "§7.1")} and
+{_design("72-derivation-after-interpolation", "§7.2")} (the classes of
+quantities and how they are interpolated),
+{_design("81-solve-at-the-corners-then-interpolate", "§8.1")} (the
+gm/ID solve), {_design("5-drawn-and-effective-width", "§5")} (the drawn
+and the effective width) and {_design("9-validity-masks", "§9")} (the
+valid region).</p>
+"""
+
+_BLOCK = f"""
+<p>The Circuit blocks tab analyses one of eight building blocks in closed
+form (the current mirror, the diode load, the common-source stage, the
+source follower, the differential pair, the cascode stage, the
+five-transistor OTA and the telescopic OTA), from the inversion level, the
+current and the length of each device, which is how a block is designed by
+the g<sub>m</sub>/I<sub>D</sub> method.</p>
+<h3 id="guide-block-fill">How to fill it in</h3>
+<ul>
+<li>Topology chooses the block, and each has a form of its own beneath,
+with defaults that follow the tables, as each voltage is a fraction of VDD
+and each length a multiple of the shortest one.</li>
+<li>A number field is a plain number in the unit beside its name, µA for
+currents, µm for lengths, pF for the load capacitance and V for
+voltages, without a suffix.</li>
+<li>An inversion field takes g<sub>m</sub>/I<sub>D</sub> in 1/V, or with its
+chooser set to V*, V* = 2/(g<sub>m</sub>/I<sub>D</sub>) as a voltage with a
+suffix, such as <code>150m</code>.</li>
+<li>A field left blank takes the block's own default, such as the diode drop
+for the output VDS of the current mirror.</li>
+<li>Analyse gives the gain, the frequency response, the bias, the headroom,
+the current and power, the capacitances, the geometry and the mismatch and
+noise, then each device's operating point under Devices, and last the
+assumptions that applied and the warnings.</li>
+</ul>
+<h3 id="guide-block-example">Worked examples</h3>
+<p>Each button fills in the tab with the example and analyses it.</p>
+<div data-examples="block"></div>
+<h3 id="guide-block-how">How it is calculated</h3>
+<p>Every device of a block is sized in the same way, from its
+g<sub>m</sub>/I<sub>D</sub>, its current and its length, at the VDS and VSB
+that the block puts it at. The gate is found from
+g<sub>m</sub>/I<sub>D</sub> by the table's own solve, the effective width is
+W<sub>eff</sub> = I<sub>D</sub>/(I<sub>D</sub>/W) with the current density
+read at that gate, the drawn width is W<sub>eff</sub> + ΔW, and then
+g<sub>m</sub> = (g<sub>m</sub>/I<sub>D</sub>) I<sub>D</sub>,
+g<sub>ds</sub> = g<sub>m</sub>/(g<sub>m</sub>/g<sub>ds</sub>) and
+r<sub>o</sub> = 1/g<sub>ds</sub>. A diode-connected device has VDS = VGS,
+which is solved as the VDS at which the gate found from its
+g<sub>m</sub>/I<sub>D</sub> equals that VDS. What differs between the
+blocks is where each device's VDS and VSB come from, which for the 5T OTA
+is the mirror's diode drop first, which puts the output a drop below the
+load rail, then the tail at the tail node, then the pair at the output less
+the tail node, with its bulk at the rail.</p>
+<p>The gains are written in the ratio form, in which the current cancels, as
+in A<sub>v</sub> = (g<sub>m</sub>/I<sub>D</sub>) / (g<sub>ds</sub>/I<sub>D</sub>
+of the driver + g<sub>ds</sub>/I<sub>D</sub> of the load) for a
+common-source stage with a current-source load. The input-referred thermal
+noise is 4kTγ/g<sub>m</sub> with γ = 2/3, with the load's noise
+referred to the input through g<sub>m,load</sub>/g<sub>m</sub>, and flicker
+noise is not modelled. The headroom and the swing come from V*, VGS and
+V<sub>TH</sub>, the offset from Pelgrom's law over each device's area (as on
+Matching), the power is the supply times the current, and the area counts
+both devices of a matched pair. The capacitance of each node and the
+bandwidths that follow from it are described under
+{_guide("caps-blocks", "Capacitance")}, and the name of each row of the
+result gives its own formula when it is pointed at.</p>
+<p>The derivations are in {_design("12-circuit-blocks", "DESIGN.md §12")}
+(the blocks, their ratio form and the order the bias is worked out in),
+{_design("11-noise", "§11")} (noise) and
+{_design("10-mismatch", "§10")} (mismatch).</p>
+"""
+
+_PLOT = f"""
+<p>The Plots tab draws any quantity of the tables over a sweep, so that the
+trade-offs behind a choice of g<sub>m</sub>/I<sub>D</sub> and length can be
+seen rather than worked out point by point.</p>
+<h3 id="guide-plot-fill">How to fill it in</h3>
+<ul>
+<li>Each row of Operating point names one thing, where a number holds it and
+<code>low:high</code> sweeps it, and the swept row is the x axis. An empty
+row is not used.</li>
+<li>Choosing a quantity in a row fills in its whole range, which can be
+shortened to zoom in. A quantity other than gm/ID, V*, VGS, L, VDS, VSB, ID
+and W can only be swept, which puts it on the x axis while whichever bias
+is free moves underneath it.</li>
+<li>Only L takes a comma list, which draws one curve per length, and ranges
+on both gm/ID and L draw a map of the first trace over the gm/ID and length
+plane.</li>
+<li>ID and W together hold the current density, from which the gate or the
+length is solved, and ID can be swept while W is held.</li>
+<li>Plot beside a quantity puts it on the current chart, where several share
+an axis when they share a unit and take the right-hand axis otherwise.
+Y-Expr draws an expression in the quantities, + adds a chart beneath with
+this one's settings, and Columns lays the charts side by side.</li>
+<li>With no row holding a range, Draw gives the values at that point, as
+Operating point does.</li>
+<li>On the figure, pointing reads off the values, dragging zooms in, a
+double-click resets the view, and typing an x or a y value in the readout
+reads the curves there.</li>
+</ul>
+<h3 id="guide-plot-example">Worked examples</h3>
+<p>Each button sets up the chart and draws it.</p>
+<div data-examples="plot"></div>
+<h3 id="guide-plot-how">How it is calculated</h3>
+<p>A chart reads the table point by point rather than through the
+calculator, although the numbers are the same at the same point. With gm/ID
+or V* held or swept, each point is the table's gm/ID solve at that length
+and bias, and with VGS held or swept, each point is read at that gate. A
+gm/ID sweep takes 200 points and a length sweep 200 lengths spaced
+geometrically, and a point the device can't reach is left out, so a sweep
+past what the device reaches simply stops. With ID and W both held, the
+current density ID/(W - ΔW) is held and the gate is solved from it at
+each point, or the length when the gate is held or swept.</p>
+<p>A chart is drawn at the width of its W row when W is held, which scales
+every trace that depends on the width by a constant, and with ID held
+beside a gate row the width follows the bias, as W<sub>eff</sub> =
+I<sub>D</sub>/(I<sub>D</sub>/W) at each point, so W grows along a gm/ID
+sweep. Without either, the traces are those of the characterised device,
+and a line under the chart names each one that depends on the width and how
+it scales, so it can be scaled by hand. A held bias outside the tables is
+refused, while a swept one draws the part of its range that lies inside
+them, and the valid region is not applied on this tab.</p>
+<p>The derivations are in
+{_design("81-solve-at-the-corners-then-interpolate", "DESIGN.md §8.1")}
+(the gm/ID solve) and {_design("73-interpolation-in-length", "§7.3")}
+(interpolation in length).</p>
+"""
+
+_MATCH = f"""
+<p>The Matching tab finds the shortest length whose current mismatch meets a
+budget, as a longer device has more gate area and so matches better, at a
+cost in area and speed.</p>
+<h3 id="guide-match-fill">How to fill it in</h3>
+<ul>
+<li>Device, VDS and VSB are as on Operating point, with one value each.</li>
+<li>The rows describe the device less its length, which the tab chooses
+itself, so they set the gate (gm/ID, V*, VGS or a quantity that doesn't
+depend on the width) and the width (ID, W, gm and so on), and the line under
+the rows says what each one sets.</li>
+<li>Mismatch budget is the largest σ(I<sub>D</sub>)/I<sub>D</sub> of one
+device, in per cent. A matched pair's difference is √2 larger, so to
+keep a pair within 2 % we give 1.41.</li>
+<li>It needs the Pelgrom coefficients A<sub>VT</sub> and A<sub>β</sub>
+in the tables, which the footer gives, as the page takes them from nowhere
+else.</li>
+</ul>
+<h3 id="guide-match-example">Worked examples</h3>
+<p>Each button fills in the tab with the example and chooses a length.</p>
+<div data-examples="match"></div>
+<h3 id="guide-match-how">How it is calculated</h3>
+<p>The calculator is run at every characterised length with the rows and
+that length, so the gate and the width are solved at each as the rows say,
+and a length they can't be solved at is skipped. Pelgrom's law is then
+applied to the drawn W and L of each point, over the mismatch area
+A<sub>mis</sub> = (L - ΔL<sub>mis</sub>)(W - ΔW<sub>mis</sub>), whose
+offsets are those the profile records (150 nm and -100 nm on GF180MCU),
+as</p>
+<p class="eq">σ(V<sub>T</sub>) = A<sub>VT</sub>/√A<sub>mis</sub>,
+σ(β)/β = A<sub>β</sub>/√A<sub>mis</sub>,
+σ(I<sub>D</sub>)/I<sub>D</sub> =
+√((g<sub>m</sub>/I<sub>D</sub> σ(V<sub>T</sub>))² +
+(σ(β)/β)²),</p>
+<p>with the g<sub>m</sub>/I<sub>D</sub> of the solved point, and the length
+chosen is the shortest whose σ(I<sub>D</sub>)/I<sub>D</sub> meets the
+budget. The table beneath gives every length with its width,
+g<sub>m</sub>/I<sub>D</sub>, σ, g<sub>m</sub>/g<sub>ds</sub> and area.
+With ID and gm/ID held, W grows roughly in proportion to L, so the area
+grows as about L² and the mismatch falls as about 1/L, while without a
+row that sets the width, the width is the characterised one at every
+length.</p>
+<p>The derivation is in {_design("10-mismatch", "DESIGN.md §10")}.</p>
+"""
+
+_CORNERS = f"""
+<p>The Corners tab runs a circuit block once at every corner whose tables
+are loaded and gives the envelope of each result, which needs the tables of
+more than one corner in the folder, as with one the envelope is a single
+point.</p>
+<h3 id="guide-corner-fill">How to fill it in</h3>
+<ul>
+<li>Topology and the form are those of Circuit blocks, without a Corner
+field, as every corner is used.</li>
+<li>The tables of the other corners are built into the same folder with
+<code>moslut characterise</code> and its <code>--corner</code> option, for
+example <code>--corner ff --corner ss</code>.</li>
+</ul>
+<h3 id="guide-corner-example">Worked example</h3>
+<p>The button fills in the tab with the example and runs it.</p>
+<div data-examples="corner"></div>
+<h3 id="guide-corner-how">How it is calculated</h3>
+<p>Each corner sizes its devices again from the same
+g<sub>m</sub>/I<sub>D</sub>, currents and lengths, so the envelope is that
+of the same g<sub>m</sub>/I<sub>D</sub> design taken to each corner, not of
+one set of widths. Therefore G<sub>m</sub> =
+(g<sub>m</sub>/I<sub>D</sub>) I<sub>D</sub> is the same at every corner,
+while the widths, VGS, g<sub>ds</sub>, the diode drops and the capacitances
+move. For every number the block reports, the row gives the lowest and the
+highest value over the corners with the corner of each, the value at the
+nominal corner and the spread (max - min)/|nominal|, which are a plain
+minimum and maximum, so which end is the worst case depends on the metric.
+The nominal corner is typical, else tt, else one named nom, typ or TT. A
+corner at which the block can't be biased is listed apart rather than
+stopping the sweep, as long as the nominal corner succeeds, and a row that
+some corners couldn't give is taken over the others, with those corners
+named beside it.</p>
+<p>The method is in {_design("14-process-corners", "DESIGN.md §14")}.</p>
+"""
+
+_CAPS = f"""
+<p>The capacitances are behind every speed figure the page gives, so we
+describe here what the tables hold and how each tab uses it.</p>
+<h3 id="guide-caps-tables">What a table holds</h3>
+<p>A table built by <code>moslut characterise</code> holds three kinds of
+capacitance, each of the whole characterised device rather than per unit of
+width.</p>
+<ul>
+<li>The intrinsic charge matrix, C<sub>tu</sub> =
+∂Q<sub>t</sub>/∂V<sub>u</sub> for t and u among the gate, drain,
+source and bulk (cgg, cgd, and so on to cbb), which are the charge-model
+terms that BSIM reports, without the overlaps and the junctions, with the
+model's own signs. The diagonal entries are positive, the other entries of
+the gate row are negative, and every row sums to zero. The matrix is not
+symmetric, and in saturation the whole drain column is about zero, so the
+intrinsic cgd is about zero there.</li>
+<li>The overlap and junction parts, cgdo, cgso, capbd and capbs, which are
+positive.</li>
+<li>The totals cgg_tot, cgd_tot, cgs_tot, cdb_tot and csb_tot (and cgb_tot
+when it is stored), which are the physical capacitances between two
+terminals with the overlap or the junction included. A total is used as it
+is when the table stores it (a Spectre table stores only totals), and is
+otherwise assembled from its parts as the sum of the magnitudes, as
+cgd_tot = |cgd| + cgdo, cgs_tot = |cgs| + cgso, cdb_tot = |cdb| + capbd,
+csb_tot = |csb| + capbs and cgg_tot = |cgg| + cgso + cgdo.</li>
+</ul>
+<p>Every one of them scales in proportion to the effective width, so a sized
+device has each capacitance of the characterised one times
+W<sub>eff</sub>/W<sub>eff,char</sub>. The junctions are the least exact
+under this, as the deck gives the device the perimeter of a single finger,
+so a folded layout with shared diffusions has less drain junction than
+this.</p>
+<h3 id="guide-caps-op">On Operating point, Plots and Matching</h3>
+<ul>
+<li>The Capacitance section of a result shows the physical ones, the total
+of each pair when the table gives one and otherwise the intrinsic term plus
+its partner, and its note says which they are. The matrix and the parts are
+in folds beneath it, at the sized width as well. The physical ones are the
+ones to design with.</li>
+<li>f<sub>T</sub> = g<sub>m</sub>/(2π C<sub>gg,total</sub>) includes the
+overlaps and is the one to use, while f<sub>T,est</sub> =
+g<sub>m</sub>/(2π C<sub>gg</sub>) and C<sub>gg</sub>/W under Per-width
+densities take the intrinsic cgg, so f<sub>T,est</sub> is optimistic. Both
+are quasi-static estimates rather than the frequency at which the current
+gain of an AC analysis falls to one.</li>
+<li>A capacitance in a row sets the width, so to size by the gate
+capacitance we choose cgg_tot (<code>100f</code>, say), as cgg is the
+intrinsic term alone, and 100f of it gives a device whose real gate
+capacitance is larger. A ratio with no width in it, such as gm/cgd_tot, can
+set the gate or the length, and either can be reported under Also
+report.</li>
+<li>On Plots, a capacitance is drawn for the characterised device unless an
+ID or a W row sizes the chart, and the line under the chart says how it
+scales. Matching reports no capacitance.</li>
+</ul>
+<h3 id="guide-caps-blocks">In Circuit blocks and Corners</h3>
+<p>The capacitance of a node is the change of the charge on the terminals
+tied to it with the node's own voltage, with every other node held, which
+for one device is the sum of its matrix entries over the terminals on the
+node, plus the overlap and junction parts between a terminal on the node
+and one off it. For the nodes the blocks have, this gives</p>
+<table class="eqs">
+<tr><td>a drain with its gate held</td><td>C<sub>dd</sub> + cgdo + capbd</td></tr>
+<tr><td>a diode, its gate and drain together</td><td>C<sub>gg</sub> +
+C<sub>gd</sub> + C<sub>dg</sub> + C<sub>dd</sub> + cgso + cgbo + capbd</td></tr>
+<tr><td>a source with its gate held</td><td>C<sub>ss</sub> + cgso + capbs</td></tr>
+<tr><td>a gate with its drain held</td><td>C<sub>gg</sub> + cgso + cgdo +
+cgbo</td></tr>
+</table>
+<p>at each device's sized width, where a drain in saturation is about its
+overlap and its junction alone, as C<sub>dd</sub> is about zero there, and
+a diode adds its whole gate, which is why a diode load or a mirror node is
+much larger than a drain. The load capacitance C<sub>L</sub> of the form is
+added at the output. From these,</p>
+<ul>
+<li>C<sub>out</sub> takes the devices on the output, and gives f<sub>3dB</sub>
+= 1/(2π R<sub>out</sub> C<sub>out</sub>), GBW =
+G<sub>m</sub>/(2π C<sub>out</sub>) and SR = I<sub>tail</sub>/C<sub>out</sub>,
+for a single dominant pole,</li>
+<li>C<sub>in</sub> of the common-source stage is cgs_tot + cgb + cgd_tot
+(1 + |A<sub>v</sub>|), whose Miller term takes the DC gain, so it holds well
+below f<sub>3dB</sub>,</li>
+<li>C<sub>x</sub>, between the input device and the cascode, gives
+f<sub>p2</sub> = (g<sub>m</sub> + g<sub>mb</sub>)/(2π C<sub>x</sub>) of
+the cascode,</li>
+<li>C<sub>mirror</sub> of the 5T OTA, which is the diode, the gate of its
+partner and the drain of the input device, gives f<sub>p,mirror</sub> =
+g<sub>m3</sub>/(2π C<sub>mirror</sub>) and PM<sub>est</sub> = 90° -
+atan(GBW/f<sub>p,mirror</sub>), which counts the mirror pole only,</li>
+<li>the source follower's f<sub>3dB</sub> takes its output pole and the zero
+of its gate's coupling onto the output, and is left out above its
+f<sub>T</sub>, where the quasi-static capacitances no longer hold,</li>
+<li>and f<sub>T,in</sub> is the f<sub>T</sub> of the input device.</li>
+</ul>
+<p>A table with less costs only the metrics that need what it lacks, and a
+warning says which. With totals only (a Spectre table), each node adds up
+its terminal totals, which is an upper estimate in saturation, so the
+bandwidths are pessimistic. With the intrinsic matrix only, the overlaps and
+the junctions are missing, so every capacitance is low and every bandwidth
+optimistic. With no capacitance at all, the capacitances and the bandwidths
+are left out and the rest is kept. On Corners, each corner takes its
+capacitances from its own tables in the same way.</p>
+<p>The derivations are in {_design("6-capacitance", "DESIGN.md §6")} (the
+two components of the capacitance) and
+{_design("126-node-capacitance", "§12.6")} (the node rule), and
+<a href="{VALIDATION}" target="_blank" rel="noopener">docs/validation.md</a>
+compares the nodes with ngspice.</p>
+"""
+
+_GLOSSARY = """
+<p>Every quantity a table can give, with what it is, its unit, what it sets
+in a row of What is known, and whether the tables in use carry it. A name
+is typed as it is given here, in a row, in Also report and in Y-Expr, where
+its case doesn't matter.</p>
+<div data-glossary></div>
+"""
+
+GUIDE = (
+    ("start", "Getting started", _START),
+    ("op", "Operating point", _OP),
+    ("block", "Circuit blocks", _BLOCK),
+    ("plot", "Plots", _PLOT),
+    ("match", "Matching", _MATCH),
+    ("corner", "Corners", _CORNERS),
+    ("caps", "Capacitance", _CAPS),
+    ("glossary", "Glossary", _GLOSSARY),
+    ("messages", "Messages", None),
+)
+
+
+# ----------------------------------------------------------------------
+# The worked examples
+#
+# Each fills in a tab and runs it. "{VDS}" and "{L}" are the defaults
+# the page opens with for the tables loaded, and "{L3}" is up to three
+# lengths about "{L}" that both devices' tables hold.
+# ----------------------------------------------------------------------
+
+EXAMPLES = {
+    "op": [
+        {
+            "id": "op-current",
+            "label": "Size for a current",
+            "note": (
+                "gm/ID 15 at the default length, carrying 100 µA, so "
+                "gm/ID sets the gate, L the length and ID the width, and W "
+                "is solved."
+            ),
+            "form": {"device": "nfet", "VDS": "{VDS}", "VSB": "0",
+                     "expressions": "gm/cgd_tot", "use_valid": "no"},
+            "rows": [["gm/ID", "15"], ["L", "{L}"], ["ID", "100u"], ["", ""]],
+        },
+        {
+            "id": "op-gain",
+            "label": "Solve the length for an intrinsic gain",
+            "note": (
+                "gm_gds 100 in place of L, at 10 µA, so gm/ID sets the "
+                "gate and gm_gds the length, and L is solved."
+            ),
+            "form": {"device": "nfet", "VDS": "{VDS}", "VSB": "0",
+                     "expressions": "", "use_valid": "no"},
+            "rows": [["gm/ID", "15"], ["gm_gds", "100"], ["ID", "10u"],
+                     ["", ""]],
+        },
+        {
+            "id": "op-cap",
+            "label": "Size by the gate capacitance",
+            "note": (
+                "cgg_tot 100f in place of ID, so the total gate capacitance "
+                "sets the width and the current follows from it."
+            ),
+            "form": {"device": "nfet", "VDS": "{VDS}", "VSB": "0",
+                     "expressions": "", "use_valid": "no"},
+            "rows": [["gm/ID", "15"], ["L", "{L}"], ["cgg_tot", "100f"],
+                     ["", ""]],
+        },
+        {
+            "id": "op-lengths",
+            "label": "Three lengths side by side",
+            "note": (
+                "A comma list in the L row, which gives one column per "
+                "length, so the gain and the speed can be compared."
+            ),
+            "form": {"device": "nfet", "VDS": "{VDS}", "VSB": "0",
+                     "expressions": "", "use_valid": "no"},
+            "rows": [["gm/ID", "15"], ["L", "{L3}"], ["ID", "100u"], ["", ""]],
+        },
+        {
+            "id": "op-both",
+            "label": "The NFET and the PFET side by side",
+            "note": (
+                "Device set to both, so each is sized to the same gm/ID, "
+                "length and current, with an N/P column."
+            ),
+            "form": {"device": "both", "VDS": "{VDS}", "VSB": "0",
+                     "expressions": "", "use_valid": "no"},
+            "rows": [["gm/ID", "15"], ["L", "{L}"], ["ID", "100u"], ["", ""]],
+        },
+    ],
+    "block": [
+        {
+            "id": "block-ota",
+            "label": "The 5T OTA at its defaults",
+            "note": "The form as it opens, analysed.",
+            "block": "ota_5t",
+            "values": {},
+        },
+        {
+            "id": "block-cs",
+            "label": "A common-source stage with a diode load",
+            "note": (
+                "The diode sets the output level and its whole node loads "
+                "the output, so the gain is low and C<sub>out</sub> large."
+            ),
+            "block": "common_source",
+            "values": {"load": "diode"},
+        },
+    ],
+    "plot": [
+        {
+            "id": "plot-gain",
+            "label": "Intrinsic gain against gm/ID at three lengths",
+            "note": "gm_gds over gm/ID 5:25, one curve per length.",
+            "chart": {
+                "device": "nfet",
+                "rows": [["gm/ID", "5:25"], ["L", "{L3}"], ["VDS", "{VDS}"],
+                         ["VSB", "0"], ["ID", ""]],
+                "quantities": ["gm_gds"],
+            },
+        },
+        {
+            "id": "plot-width",
+            "label": "fT and the width against gm/ID at 10 µA",
+            "note": (
+                "ID held at 10 µA, so the width follows the bias and "
+                "grows with gm/ID, on the right-hand axis, while fT falls."
+            ),
+            "chart": {
+                "device": "nfet",
+                "rows": [["gm/ID", "5:25"], ["L", "{L}"], ["VDS", "{VDS}"],
+                         ["VSB", "0"], ["ID", "10u"]],
+                "quantities": ["ft", "W"],
+            },
+        },
+    ],
+    "match": [
+        {
+            "id": "match-device",
+            "label": "One device within 2 %",
+            "note": "gm/ID 10 at 20 µA, with a budget of 2 %.",
+            "form": {"device": "nfet", "VDS": "{VDS}", "VSB": "0",
+                     "target": "2"},
+            "rows": [["gm/ID", "10"], ["ID", "20u"], ["", ""]],
+        },
+        {
+            "id": "match-pair",
+            "label": "A pair within 2 %",
+            "note": (
+                "The same device with a budget of 1.41 %, as a pair is "
+                "√2 worse than one device."
+            ),
+            "form": {"device": "nfet", "VDS": "{VDS}", "VSB": "0",
+                     "target": "1.41"},
+            "rows": [["gm/ID", "10"], ["ID", "20u"], ["", ""]],
+        },
+    ],
+    "corner": [
+        {
+            "id": "corner-ota",
+            "label": "The 5T OTA at every corner",
+            "note": "The form as it opens, run at each corner loaded.",
+            "block": "ota_5t",
+            "values": {},
+        },
+    ],
+}
+
+
+# ----------------------------------------------------------------------
+# The messages
+#
+# What a newcomer is most likely to be told, with what to do about it.
+# "said" is how the message reads, and the tests check that the code
+# still says it for the cases they set up.
+# ----------------------------------------------------------------------
+
+MESSAGES = (
+    {
+        "id": "bias",
+        "title": "A bias is missing",
+        "said": "VSB needs a value.",
+        "where": "Under the VSB field.",
+        "do": (
+            "Give it a value under Bias, which is 0 for a source tied to "
+            "the body."
+        ),
+    },
+    {
+        "id": "too-many",
+        "title": "One fact too many",
+        "said": (
+            "gm/ID and VGS both set the gate, so one of them should be left "
+            "empty."
+        ),
+        "where": "In the line under the rows, and in place of the result.",
+        "do": (
+            "Make one of the rows it names spare, or change it to a quantity "
+            "that sets what is still free, such as gm/ID to gm_gds, which "
+            "then solves the length."
+        ),
+    },
+    {
+        "id": "too-few",
+        "title": "One fact too few",
+        "said": (
+            "gm/ID sets the gate and ID the width, while the length needs L "
+            "or a second quantity that doesn't depend on the width."
+        ),
+        "where": "In the line under the rows, and in place of the result.",
+        "do": (
+            "Choose what it asks for in the spare row, such as L, or gm_gds "
+            "or ft, which then solve the length."
+        ),
+    },
+    {
+        "id": "outside",
+        "title": "A value outside the tables",
+        "said": "L = 20u is outside the lengths the table holds, 0.3u to 6.03u.",
+        "where": "Under the row or the field.",
+        "do": (
+            "Keep the value inside the range it gives, which is written in "
+            "the scale that was typed, as nothing outside the tables is "
+            "extrapolated, or build tables over a wider grid."
+        ),
+    },
+    {
+        "id": "scale",
+        "title": "A value in the wrong scale",
+        "said": (
+            "W = 2 is 2 m, as values are in SI units, and a suffix such as "
+            "u, n or m gives the scale. Did you mean 2u (2 µm)?"
+        ),
+        "where": "Under the row or the field.",
+        "do": "Type the suffix it offers, such as <code>2u</code> for 2 µm.",
+    },
+    {
+        "id": "unreached",
+        "title": "A target the device doesn't reach",
+        "said": (
+            "gm_gds = 50 is not reached with gm/ID = 15 at any characterised "
+            "length, as the table spans 74.6 to 1140 there."
+        ),
+        "where": "In place of the result.",
+        "do": (
+            "Choose a target inside the span it gives, or change the other "
+            "facts, as a lower gm/ID or another VDS moves the span."
+        ),
+    },
+    {
+        "id": "unsized",
+        "title": "No row sets the width",
+        "said": (
+            "No size was given (ID, W, gm, cgg_tot, ...), so currents, "
+            "conductances, capacitances and charges are for the characterised W"
+        ),
+        "where": "At the top of the result.",
+        "do": (
+            "Nothing is wrong, as the ratios, densities and voltages hold at "
+            "any width, but a row such as ID or W sizes the device."
+        ),
+    },
+    {
+        "id": "report",
+        "title": "A value set in Also report",
+        "said": (
+            "Also report only reports values at the result, so it can't take "
+            "'2*ID/gm = 5'."
+        ),
+        "where": "Under Also report.",
+        "do": (
+            "Choose the quantity in a row of What is known instead, which "
+            "for 2*ID/gm is V*."
+        ),
+    },
+    {
+        "id": "upper",
+        "title": "An upper estimate of the capacitance",
+        "said": (
+            "C_out, f_3db and GBW rest on an upper estimate of the "
+            "capacitance"
+        ),
+        "where": "Among the warnings of a block.",
+        "do": (
+            "The tables carry the totals only, as a Spectre table does, so "
+            "each node adds up terminal totals and the bandwidths are "
+            "pessimistic. Tables built with moslut characterise carry the "
+            "matrix and the parts, which give each node exactly."
+        ),
+    },
+    {
+        "id": "optimistic",
+        "title": "Optimistic capacitances",
+        "said": "so C_out, f_3db and GBW are optimistic",
+        "where": "Among the warnings of a block.",
+        "do": (
+            "The tables carry the intrinsic matrix without the overlap and "
+            "junction parts, so every capacitance is low. Building them "
+            "again with moslut characterise, which saves the parts, gives "
+            "the physical ones."
+        ),
+    },
+    {
+        "id": "pelgrom",
+        "title": "The Pelgrom constants are missing",
+        "said": (
+            "The interface takes them only from the tables, so add avt and "
+            "abeta to the device in its profile and build the tables again"
+        ),
+        "where": "In place of the Matching result, and among the warnings of a block.",
+        "do": (
+            "Add avt and abeta to the device in its profile and build the "
+            "tables again, or record them in the tables as "
+            "docs/table-format.md describes."
+        ),
+    },
+    {
+        "id": "budget",
+        "title": "No length meets the budget",
+        "said": "No length reaches σ(I_D)/I_D ≤ 0.01 %.",
+        "where": "In place of the Matching result.",
+        "do": "Loosen the budget, raise ID, or lower gm/ID, as the message says.",
+    },
+    {
+        "id": "saturation",
+        "title": "A device out of saturation",
+        "said": "so the device is not in strong saturation and its gds is unreliable",
+        "where": "Among the warnings of a block.",
+        "do": (
+            "Give the device more VDS (the output level or the tail node), "
+            "or a higher gm/ID, which lowers its V*."
+        ),
+    },
+    {
+        "id": "set-aside",
+        "title": "Tables set aside",
+        "said": "2 older tables in data were set aside",
+        "where": "Under the header.",
+        "do": (
+            "Nothing needs doing, as only the newer tables are used, and "
+            "moving the older ones out of the folder removes the line."
+        ),
+    },
+    {
+        "id": "no-tables",
+        "title": "No tables found",
+        "said": "No database pairs found in",
+        "where": "In place of the header.",
+        "do": (
+            "Start moslut ui with --data pointing at the folder that holds "
+            "the tables, build them with moslut characterise, or try "
+            "moslut ui --demo."
+        ),
+    },
+)
+
+_MESSAGES_INTRO = """
+<p>These are the messages a newcomer is most likely to meet, each as it
+reads (with the numbers of one example) and with what to do about it. A
+message about one value is shown under its own row or field, one about the
+facts as a whole is in the line under the rows, and a refusal of the whole
+calculation is shown in place of the result.</p>
+"""
+
+
+def _messages_html(typeset):
+    items = []
+
+    for message in MESSAGES:
+        said = typeset(html.escape(message["said"], quote=False))
+        items.append(
+            f'<div class="msg" id="guide-messages-{message["id"]}">'
+            f'<h4>{message["title"]}</h4>'
+            f'<p class="said">{said}</p>'
+            f'<p><i>Where:</i> {message["where"]} <i>What to do:</i> '
+            f'{message["do"]}</p></div>'
+        )
+
+    return _MESSAGES_INTRO + "".join(items)
+
+
+def guide(typeset=None):
+    """
+    The sections of the Guide, as [{"id", "title", "html"}], where
+    typeset(text) sets the symbols the messages quote (C_out, f_3db) as
+    the page sets them.
+    """
+
+    typeset = typeset or (lambda text: text)
+
+    return [
+        {
+            "id": section,
+            "title": title,
+            "html": _messages_html(typeset) if section == "messages" else text,
+        }
+        for section, title, text in GUIDE
+    ]
+
+
+# ----------------------------------------------------------------------
+# What the page asks for
+# ----------------------------------------------------------------------
+
+def payload(state, label=None, typeset=None):
+    """
+    Everything the page's help needs, from the state that
+    moslut.ui.Session.describe() gives (for the quantities each device
+    offers and the block forms with their defaults), where label(key)
+    gives the symbol the page writes a quantity with and typeset(text)
+    sets the symbols of a message as the page sets them.
+    """
+
+    offered = {
+        device: panel["quantities"]
+        for device, panel in state["devices"].items()
+    }
+
+    described = quantities(offered)
+    listed = glossary(offered)
+
+    if label is not None:
+        for entry in [*described.values(), *listed]:
+            entry["symbol"] = label(entry["key"])
+
+    return {
+        "fields": fields(state["block_forms"]),
+        "quantities": described,
+        "roles": ROLES,
+        "order": list(ORDER),
+        "glossary": listed,
+        "guide": guide(typeset),
+        "examples": EXAMPLES,
+    }

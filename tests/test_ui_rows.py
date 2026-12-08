@@ -799,7 +799,8 @@ def test_the_bias_has_fields_of_its_own_and_the_rows_no_longer_offer_it():
 
     forms = _function("buildForms")
 
-    assert forms.count("biasLine(d.VDS)") == 2
+    assert 'biasLine(d.VDS, "op")' in forms
+    assert 'biasLine(d.VDS, "match")' in forms
     assert '{var: "VDS"' not in forms and '{var: "VSB"' not in forms
 
     # The rows the tabs open with, and a spare row on each.
@@ -904,19 +905,25 @@ def test_a_row_starts_empty_when_its_quantity_changes():
     assert 'const value = spare ? "" : row.value;' in _function("factRows")
 
 
-def test_the_help_says_how_the_rows_are_used():
-    help_op = PAGE[PAGE.index('<section id="tab-op"'):
-                   PAGE.index('<section id="tab-block"')]
-    help_match = PAGE[PAGE.index('<section id="tab-match"'):
-                      PAGE.index('<section id="tab-corner"')]
+def test_the_guide_says_how_the_rows_are_used():
+    # What the tabs' lists of help said is in the Guide now, and each tab
+    # opens with one line that links to its section.
+    from moslut import ui_help
 
-    assert "its dropdown chooses the quantity" in help_op
-    assert "Three facts set the gate, the length and the width" in help_op
-    assert "A fact too many is refused" in help_op
-    assert "a row is emptied or changed" in help_op
-    assert "only reports them" in help_op
-    assert "<b>Bias</b>" in help_op and "<b>Bias</b>" in help_match
-    assert "dropdown chooses its quantity" in help_match
+    guide = {section["id"]: section["html"] for section in ui_help.guide()}
+    op, match = guide["op"], guide["match"]
+
+    assert "the dropdown chooses the" in op
+    assert "three facts fix it" in op
+    assert "one too many" in op and "one too few" in op
+    assert "A row is made spare to drop its fact" in op
+    assert "only reported" in op
+    assert "VDS and VSB are given under Bias" in op
+    assert "Device, VDS and VSB are as on Operating point" in match
+    assert "the line under\nthe rows says what each one sets" in match
+
+    for tab in ("op", "match"):
+        assert f'<a href="#guide-{tab}">More in the Guide</a></p>' in PAGE
 
     # The hint under Also report.
     assert 'const EXPRESSIONS_HINT = "Only reported at the result, not set.";' in (

@@ -1,15 +1,41 @@
 """
-What each row of a result of the browser interface is and how its value
-was found, against the code that finds it.
+The help of the browser interface against the code it describes.
 
-These run on the synthetic tables.
+Every field of every form has its note, every quantity the dropdowns
+offer says what it is and what it sets, the glossary is the table
+format's own, every example of the Guide calculates, every link of the
+Guide reaches its section, every row of a result says how its value was
+found, and the messages the Guide quotes are the ones the code gives.
+These run on the synthetic tables, and as the page's script can't run
+here, its keyboard handling and its aria attributes are checked by their
+text.
 """
+
+import html
+import re
+from pathlib import Path
 
 import pytest
 
-from conftest import PELGROM, write_lut
+from conftest import MINIMAL_ARRAYS, PELGROM, write_lut, write_reduced_lut
 
-from moslut.ui import BLOCK_ORDER, Api, Session
+from moslut import calculator, database, synthetic, ui_help
+from moslut.design import DesignKit, check_saturation
+from moslut.lut import MOSLUT
+from moslut.ui import (
+    BLOCK_FORMS,
+    BLOCK_ORDER,
+    SLOT_VARIABLES,
+    Api,
+    Session,
+    _PAGE_PELGROM_HINT,
+    _set_aside_summary,
+)
+from moslut.ui_page import PAGE
+from test_reduced_blocks import _cs
+
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.fixture
@@ -24,6 +50,198 @@ def api(tmp_path):
     return Api(Session(tmp_path, VDD=3.3))
 
 
+@pytest.fixture(scope="module")
+def demo(tmp_path_factory):
+    """The pair that `moslut ui --demo` serves, which the examples suit."""
+
+    folder = tmp_path_factory.mktemp("demo")
+    synthetic.write_demo(folder)
+
+    return Api(Session(folder, demo=True))
+
+
+def _script():
+    return PAGE[PAGE.index("<script>"):PAGE.index("</script>")]
+
+
+def _calls(text, name):
+    """The text of every call of `name` in the page's script."""
+
+    found = []
+    start = text.find(name + "(")
+
+    while start >= 0:
+        depth, end = 0, start + len(name)
+
+        for end in range(start + len(name), len(text)):
+            depth += {"(": 1, ")": -1}.get(text[end], 0)
+
+            if depth == 0:
+                break
+
+        found.append(text[start:end + 1])
+        start = text.find(name + "(", end)
+
+    return found
+
+
+# ----------------------------------------------------------------------
+# The fields
+# ----------------------------------------------------------------------
+
+def test_every_field_of_every_block_form_has_help(api):
+    fields = api.help({})["fields"]
+
+    for block, form in BLOCK_FORMS.items():
+        for field in form:
+            found = fields[f"block.{block}.{field['name']}"]
+
+            assert found["label"] == field["label"]
+            assert found["what"], (block, field["name"])
+            assert found["typing"] and found["example"], (block, field["name"])
+            assert found["guide"] == "block-fill"
+
+
+def test_every_field_of_the_page_has_help(api):
+    fields = api.help({})["fields"]
+    script = _script()
+
+    # Every field the page draws is given a help key, and every key it
+    # names is one the server has.
+    calls = [call for call in _calls(script, "field") if "({" in call]
+
+    assert calls
+    assert all("help:" in call for call in calls), [
+        call for call in calls if "help:" not in call
+    ]
+
+    named = set(re.findall(r'help: "([^"]+)"', script))
+    named |= set(re.findall(r'helpButton\("([^"]+)"', script))
+    named |= set(re.findall(r'data-help="([^"$]+)"', PAGE))
+
+    for tab in ("op", "match"):
+        assert f'biasLine(d.VDS, "{tab}")' in script
+        named |= {f"{tab}.VDS", f"{tab}.VSB"}
+
+    assert named <= set(fields), named - set(fields)
+    assert set(ui_help.PAGE_FIELDS) <= named | {"corner.topology", "block.topology"}
+
+    for key in ui_help.PAGE_FIELDS:
+        assert fields[key]["what"] and fields[key]["typing"], key
+
+
+def test_a_block_field_takes_its_unit_and_example_from_its_form(api):
+    fields = api.help({})["fields"]
+    forms = api.state({})["block_forms"]
+
+    tail = next(f for f in forms["ota_5t"] if f["name"] == "ID_tail")
+
+    assert fields["block.ota_5t.ID_tail"]["unit"] == "µA"
+    assert f"{tail['default']:g}" in fields["block.ota_5t.ID_tail"]["example"]
+    assert "plain number" in fields["block.ota_5t.ID_tail"]["typing"]
+    assert "V*" in fields["block.ota_5t.gm_id_in"]["typing"]
+
+
+# ----------------------------------------------------------------------
+# The quantities
+# ----------------------------------------------------------------------
+
+def test_every_quantity_the_dropdowns_offer_says_what_it_is_and_sets(api):
+    found = api.help({})
+    state = api.state({})
+
+    for device in ("nfet", "pfet"):
+        for name in state["devices"][device]["quantities"] + list(SLOT_VARIABLES):
+            described = found["quantities"][name]
+
+            assert described["meaning"], name
+            assert isinstance(described["unit"], str), name
+            assert described["role"] in calculator.ROLES, name
+            assert described["role"] == calculator.role(name), name
+            assert described["symbol"], name
+
+    assert set(found["roles"]) == set(calculator.ROLES)
+
+
+def test_the_glossary_is_the_table_format_s_own(api):
+    glossary = {entry["key"]: entry for entry in api.help({})["glossary"]}
+
+    for quantity in database.QUANTITIES:
+        entry = glossary[quantity.key]
+
+        assert entry["meaning"] == quantity.meaning
+        assert entry["unit"] == quantity.unit.replace("^2", "²")
+        assert entry["source"] == "stored"
+
+    for name, (unit, meaning, formula) in MOSLUT.DERIVED_MEANINGS.items():
+        assert glossary[name]["meaning"] == meaning
+        assert glossary[name]["unit"] == unit
+        assert glossary[name]["formula"] == formula
+
+    for axis in database.AXES:
+        assert glossary[axis]["meaning"] == database.AXIS_MEANINGS[axis]
+        assert glossary[axis]["unit"] == database.AXIS_UNITS[axis]
+
+
+def test_the_glossary_says_which_quantities_the_tables_carry(tmp_path):
+    # A table of ID, gm and gds only carries none of the capacitances.
+    for device in ("nfet", "pfet"):
+        write_reduced_lut(
+            tmp_path / f"min_{device}_typical.npz", keep=MINIMAL_ARRAYS,
+            device_type=device,
+        )
+
+    glossary = {
+        entry["name"]: entry["carried"]
+        for entry in Api(Session(tmp_path, VDD=3.3)).help({})["glossary"]
+    }
+
+    assert glossary["gm/ID"] == {"nfet": True, "pfet": True}
+    assert glossary["gm_gds"] == {"nfet": True, "pfet": True}
+    assert glossary["cgg_tot"] == {"nfet": False, "pfet": False}
+    assert glossary["cgg"] == {"nfet": False, "pfet": False}
+
+
+# ----------------------------------------------------------------------
+# The examples of the Guide
+# ----------------------------------------------------------------------
+
+def _eng(value):
+    """eng() of the page, for a length."""
+
+    for scale, suffix in ((1e-3, "m"), (1e-6, "u"), (1e-9, "n")):
+        if value >= scale:
+            return f"{float(f'{value / scale:.3g}'):g}{suffix}"
+
+    return f"{value:.2e}"
+
+
+def _defaults(state):
+    """What deviceDefaults() and threeLengths() of the page give."""
+
+    n, p = state["devices"]["nfet"]["axes"], state["devices"]["pfet"]["axes"]
+    low = max(n["L"]["min"], p["L"]["min"])
+    high = min(n["L"]["max"], p["L"]["max"])
+    L = min(max(1e-6, low), high)
+
+    assert L == 1e-6, "the examples are written for tables that hold 1 um"
+
+    three = [v for v in (L / 2, L, 2 * L) if low <= v <= high]
+
+    return {
+        "{VDS}": f"{n['VDS']['min'] + (n['VDS']['max'] - n['VDS']['min']) * 0.35:.2f}",
+        "{L3}": ", ".join("1u" if v == L else _eng(v) for v in three),
+        "{L}": "1u",
+    }
+
+
+def _fill(text, defaults):
+    for placeholder, value in defaults.items():
+        text = str(text).replace(placeholder, value)
+
+    return text
+
+
 def _form(state, block, values):
     form = {
         field["name"]: "" if field.get("default") is None else field["default"]
@@ -36,6 +254,130 @@ def _form(state, block, values):
 
     return {**form, **values}
 
+
+@pytest.mark.parametrize(
+    "tab, example",
+    [
+        (tab, example["id"])
+        for tab, examples in ui_help.EXAMPLES.items()
+        for example in examples
+    ],
+)
+def test_every_example_of_the_guide_calculates(demo, tab, example):
+    x = next(one for one in ui_help.EXAMPLES[tab] if one["id"] == example)
+    state = demo.state({})
+    defaults = _defaults(state)
+
+    if tab in ("op", "match"):
+        form = {key: _fill(value, defaults) for key, value in x["form"].items()}
+        rows = [
+            {"var": "VDS", "value": form["VDS"]},
+            {"var": "VSB", "value": form["VSB"]},
+        ] + [{"var": name, "value": _fill(value, defaults)} for name, value in x["rows"]]
+        planned = demo.plan({
+            "tab": "op" if tab == "op" else "matching",
+            "device": form["device"], "rows": rows,
+            "expressions": form.get("expressions", ""),
+        })
+
+        assert planned["ok"], planned["text"]
+
+        if tab == "op":
+            result = demo.calculate({
+                "device": form["device"], "rows": rows,
+                "expressions": form["expressions"],
+                "use_valid": form["use_valid"] == "yes",
+            })
+            assert result["sections"]
+        else:
+            result = demo.matching({
+                "device": form["device"], "rows": rows,
+                "target": form["target"],
+            })
+            assert result["headline"]
+
+    elif tab in ("block", "corner"):
+        assert x["block"] in BLOCK_ORDER
+        values = _form(state, x["block"], x["values"])
+        result = (demo.block if tab == "block" else demo.corners)(
+            {"block": x["block"], "values": values}
+        )
+        assert result["sections"]
+
+    else:
+        chart = x["chart"]
+        result = demo.plot({
+            "columns": "1",
+            "charts": [{
+                "device": chart["device"],
+                "rows": [
+                    {"var": name, "value": _fill(value, defaults)}
+                    for name, value in chart["rows"]
+                ],
+                "quantities": chart["quantities"],
+            }],
+        })
+        assert result["chart"]["panels"]
+
+
+def test_every_tab_has_examples_and_a_place_for_them():
+    sections = {section["id"]: section["html"] for section in ui_help.guide()}
+
+    for tab in ("op", "block", "plot", "match", "corner"):
+        assert ui_help.EXAMPLES[tab]
+        assert f'<div data-examples="{tab}"></div>' in sections[tab]
+
+    assert "<div data-glossary></div>" in sections["glossary"]
+
+
+# ----------------------------------------------------------------------
+# The links of the Guide
+# ----------------------------------------------------------------------
+
+def _slug(heading):
+    """The anchor GitHub gives a Markdown heading."""
+
+    text = re.sub(r"<[^>]+>", "", heading).strip().lower()
+    text = re.sub(r"[^\w\- ]", "", text)
+
+    return text.replace(" ", "-")
+
+
+def test_every_link_of_the_guide_reaches_its_section(api):
+    found = api.help({})
+    guide = found["guide"]
+    text = "".join(section["html"] for section in guide)
+
+    targets = {f"guide-{section['id']}" for section in guide}
+    targets |= set(re.findall(r'id="(guide-[^"]+)"', text))
+
+    links = set(re.findall(r'href="#(guide-[^"]+)"', text))
+    links |= set(re.findall(r'href="#(guide-[^"$]+)"', PAGE))
+    links |= {f"guide-{field['guide']}" for field in found["fields"].values()}
+
+    assert links
+    assert links <= targets, links - targets
+
+    # The page's own tabs each open with a line that links to its section.
+    for tab in ("op", "block", "plot", "match", "corner"):
+        section = PAGE[PAGE.index(f'<section id="tab-{tab}"'):]
+        section = section[:section.index("</section>")]
+
+        assert '<p class="lead">' in section
+        assert f'href="#guide-{tab}"' in section
+
+
+def test_every_link_to_design_md_reaches_a_heading():
+    headings = {
+        _slug(line.lstrip("#"))
+        for line in (ROOT / "DESIGN.md").read_text(encoding="utf-8").splitlines()
+        if line.startswith("#")
+    }
+    text = "".join(section["html"] for section in ui_help.guide())
+    anchors = re.findall(re.escape(ui_help.DESIGN) + r"#([\w-]+)", text)
+
+    assert len(anchors) >= 10
+    assert set(anchors) <= headings, set(anchors) - headings
 
 
 # ----------------------------------------------------------------------
@@ -143,3 +485,114 @@ def test_every_row_and_column_of_matching_says_how_it_was_found(api):
         column["help"]["what"] and column["help"]["how"]
         for column in result["columns"]
     )
+
+
+# ----------------------------------------------------------------------
+# The messages the Guide quotes
+# ----------------------------------------------------------------------
+
+def _message(key):
+    return next(m for m in ui_help.MESSAGES if m["id"] == key)["said"]
+
+
+def _rows(*facts, VDS="1.22", VSB="0"):
+    return [{"var": "VDS", "value": VDS}, {"var": "VSB", "value": VSB}] + [
+        {"var": name, "value": value} for name, value in facts
+    ]
+
+
+def test_the_guide_quotes_the_messages_of_the_rows_as_they_read(demo):
+    def plan(*facts, **bias):
+        found = demo.plan({"device": "nfet", "rows": _rows(*facts, **bias)})
+        return [found["text"]] + [p["message"] for p in found["problems"]]
+
+    def refused(call, payload):
+        with pytest.raises(ValueError) as error:
+            call(payload)
+        return str(error.value)
+
+    assert _message("bias") in plan(("gm/ID", "15"), ("L", "1u"), VSB="")
+    assert _message("too-many") in plan(
+        ("gm/ID", "15"), ("L", "1u"), ("VGS", "0.7"), ("ID", "100u"),
+    )
+    assert _message("too-few") in plan(("gm/ID", "15"), ("ID", "100u"))
+    assert _message("outside") in plan(("gm/ID", "15"), ("L", "20u"), ("ID", "1u"))
+    assert _message("scale") in plan(("gm/ID", "15"), ("L", "1u"), ("W", "2"))
+
+    assert _message("unreached") in refused(demo.calculate, {
+        "device": "nfet",
+        "rows": _rows(("gm/ID", "15"), ("gm_gds", "50"), ("ID", "10u")),
+    })
+    assert _message("report") in refused(demo.calculate, {
+        "device": "nfet", "expressions": "2*ID/gm = 5",
+        "rows": _rows(("gm/ID", "15"), ("L", "1u"), ("ID", "100u")),
+    })
+    assert _message("budget") in refused(demo.matching, {
+        "device": "nfet", "target": "0.01",
+        "rows": _rows(("gm/ID", "10"), ("ID", "20u")),
+    })
+
+    notes = demo.calculate({
+        "device": "nfet", "rows": _rows(("gm/ID", "15"), ("L", "1u")),
+    })["notes"]
+
+    assert any(_message("unsized") in html.unescape(note) for note in notes)
+
+
+def test_the_guide_quotes_the_other_messages_as_they_read(
+    tmp_path, totals_kit, extended_nfet_path, synthetic_pfet_path,
+):
+    warnings = _cs("current_source")(totals_kit, "n")["warnings"]
+    assert any(_message("upper") in warning for warning in warnings)
+
+    kit = DesignKit(
+        nmos=MOSLUT.load(extended_nfet_path),
+        pmos=MOSLUT.load(synthetic_pfet_path),
+        VDD=3.3,
+    )
+    warnings = _cs("current_source")(kit, "n")["warnings"]
+    assert any(_message("optimistic") in warning for warning in warnings)
+
+    result = {"warnings": []}
+    check_saturation(result, {"vstar": 0.2}, 0.1, "M1")
+    assert _message("saturation") in result["warnings"][0]
+
+    assert _PAGE_PELGROM_HINT.startswith(_message("pelgrom"))
+    assert _set_aside_summary(2, "data", older=True) == _message("set-aside")
+
+    with pytest.raises(ValueError, match=re.escape(_message("no-tables"))):
+        Session(tmp_path).tables()
+
+
+# ----------------------------------------------------------------------
+# The page's help component
+# ----------------------------------------------------------------------
+
+def test_the_help_is_reached_by_keyboard_and_says_what_it_is_to_a_reader():
+    script = _script()
+
+    # Real buttons, which Enter and Space press, that say what they open
+    # and whether it is open.
+    start = script.index("function helpButton(")
+    button = script[start:script.index("\n}\n", start)]
+    assert '<button type="button" class="info"' in script
+    assert "aria-expanded" in button and "aria-label" in button
+    assert 'type="button" class="term"' in script
+
+    # Escape closes the note and gives the focus back, and the note is
+    # put after what opened it, so Tab goes into it next.
+    assert 'event.key !== "Escape"' in script
+    assert "closeHelp(inside)" in script
+    assert 'anchor.insertAdjacentElement("afterend", pop)' in script
+    assert 'pop.setAttribute("role", "dialog")' in script
+    assert 'pop.setAttribute("role", "tooltip")' in script
+    assert 'document.addEventListener("focusin"' in script
+
+    # The help needs no request but the page's own.
+    assert "http" not in script.replace("https://github.com", "")
+
+
+def test_the_help_lists_are_gone_and_each_tab_opens_with_one_line():
+    assert 'class="help"' not in PAGE
+    assert "How to use this tab" not in PAGE
+    assert PAGE.count('<p class="lead">') == 5

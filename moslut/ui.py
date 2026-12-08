@@ -4674,6 +4674,17 @@ class Api:
     def state(self, payload):
         return self.session.describe()
 
+    def help(self, payload):
+        """
+        The help of the page, which is what each field and quantity is,
+        the Guide with its examples and the glossary (see
+        moslut.ui_help.payload).
+        """
+
+        return ui_help.payload(
+            self.session.describe(), display_label, typeset,
+        )
+
     def calculate(self, payload):
         kit = self.session.kit(payload.get("corner"))
 

@@ -170,15 +170,17 @@ PAGE = r"""<!doctype html>
     color: var(--green);
   }
 
-  label {
+  /* A field is its name, with its unit and its help, over its control. */
+  .field {
     display: block;
     margin-bottom: 11px;
     font-size: 15px;
   }
 
-  label span.name { display: block; color: var(--muted); margin-bottom: 3px; }
-  label span.unit { color: var(--mint-mid); font-style: italic; }
-  label span.hint {
+  .field .name { display: block; color: var(--muted); margin-bottom: 3px; }
+  .field .name label { cursor: pointer; }
+  .field .unit { color: var(--mint-mid); font-style: italic; }
+  .field .hint {
     display: block;
     font-size: 13px;
     font-style: italic;
@@ -507,7 +509,7 @@ PAGE = r"""<!doctype html>
 
   /* VDS and VSB, side by side above the facts. */
   .bias { display: flex; gap: 8px; }
-  .bias label { flex: 1 1 0; min-width: 0; margin-bottom: 4px; }
+  .bias .field { flex: 1 1 0; min-width: 0; margin-bottom: 4px; }
 
   /* What each fact sets, under the rows, as the rows change. */
   .plan {
@@ -519,7 +521,7 @@ PAGE = r"""<!doctype html>
   }
 
   .plan.wrong { color: var(--warn); }
-  label span.hint.wrong { color: var(--warn); }
+  .field .hint.wrong { color: var(--warn); }
 
   /* What is wrong with one row or field, under it, apart from the line
      under the rows, which is about the facts as a whole. */
@@ -531,7 +533,7 @@ PAGE = r"""<!doctype html>
     color: var(--error);
   }
 
-  label .rowmsg { margin: 3px 0 0; }
+  .field .rowmsg { margin: 3px 0 0; }
 
   input.wrong { border-color: var(--error); }
 
@@ -601,36 +603,152 @@ PAGE = r"""<!doctype html>
     color: var(--muted);
   }
 
-  /* One fold of instructions for each tab, which stays closed until
-     it is opened. */
-  details.help { margin: -6px 0 14px; font-size: 13.5px; }
-
-  details.help summary {
-    cursor: pointer;
-    list-style: none;
+  /* One line at the top of each tab, with its section of the Guide. */
+  p.lead {
+    margin: -6px 0 14px;
+    font-size: 13.5px;
     font-style: italic;
+    line-height: 1.45;
+    color: var(--muted);
+  }
+
+  p.lead a, .pop a, .guide a { color: var(--green); }
+
+  /* The help of a field opens from the small i beside its name. */
+  button.info {
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: 11px;
+    font-style: italic;
+    font-weight: bold;
+    width: 16px;
+    height: 16px;
+    line-height: 14px;
+    padding: 0;
+    margin-left: 6px;
+    vertical-align: 1px;
+    border: 1px solid var(--mint-mid);
+    border-radius: 50%;
+    background: #ffffff;
+    color: var(--green);
+    cursor: pointer;
+  }
+
+  span.info {
+    display: inline-block;
+    width: 16px;
+    height: 16px;
+    line-height: 14px;
+    text-align: center;
+    font-size: 11px;
+    font-weight: bold;
+    border: 1px solid var(--mint-mid);
+    border-radius: 50%;
     color: var(--green);
   }
 
-  details.help summary::-webkit-details-marker { display: none; }
+  button.info:hover, button.info[aria-expanded="true"] {
+    background: var(--mint-mid);
+    color: var(--green-deep);
+  }
 
-  details.help summary::before {
-    content: "\25B8  ";
-    color: var(--mint-mid);
+  button.info:focus-visible, button.term:focus-visible {
+    outline: 2px solid var(--green);
+    outline-offset: 1px;
+  }
+
+  h3.charts button.info { font-size: 11px; }
+
+  /* The name of a row of a result, which says what it is and how its
+     value was found when it is pointed at, focused or clicked. */
+  button.term {
+    font: inherit;
+    color: inherit;
+    text-align: left;
+    background: none;
+    border: none;
+    border-bottom: 1px dotted transparent;
+    padding: 0;
+    margin: 0;
+    cursor: help;
+  }
+
+  button.term:hover, button.term[aria-expanded="true"] {
+    color: var(--green-deep);
+    border-bottom-color: var(--mint-mid);
+  }
+
+  /* The one note the help of a field or a row opens in. */
+  .pop {
+    position: absolute;
+    z-index: 20;
+    width: max-content;
+    max-width: 360px;
+    background: #ffffff;
+    border: 1px solid var(--mint-mid);
+    border-radius: 3px;
+    box-shadow: 0 3px 12px rgba(31, 74, 56, 0.16);
+    padding: 9px 13px 8px;
+    font-size: 13.5px;
     font-style: normal;
+    font-weight: normal;
+    line-height: 1.45;
+    color: var(--ink);
+    text-align: left;
+    white-space: normal;
+    letter-spacing: normal;
   }
 
-  details.help[open] summary::before { content: "\25BE  "; }
+  .pop .pt { color: var(--green-deep); font-size: 14.5px; margin-bottom: 3px; }
+  .pop .pt code { color: var(--muted); font-size: 12.5px; margin-left: 6px; }
+  .pop p { margin: 4px 0; }
+  .pop .lbl { color: var(--muted); font-style: italic; margin-right: 3px; }
+  .pop sub, .qdesc sub, .guide sub { font-size: 0.75em; }
+  .pop code, .guide code { font-size: 0.88em; }
 
-  details.help ul {
-    margin: 6px 0 0;
-    padding-left: 20px;
+  /* What the quantity chosen in a row is, and what it sets. */
+  .qdesc {
+    margin: -4px 0 8px;
+    font-size: 12.5px;
+    font-style: italic;
+    line-height: 1.35;
     color: var(--muted);
-    line-height: 1.5;
   }
 
-  details.help li { margin-bottom: 3px; }
-  details.help b { font-weight: normal; color: var(--green-deep); }
+  .qdesc:empty { display: none; }
+  .qdesc .role { color: var(--green); }
+
+  /* The Guide. */
+  .guide-toc { margin: 0; padding-left: 18px; line-height: 1.75; }
+  .guide-toc a { color: var(--green); text-decoration: none; }
+  .guide-toc a:hover { text-decoration: underline; }
+  #tab-guide .layout > .panel:first-child { position: sticky; top: 12px; }
+  .guide-toc ul { padding-left: 16px; margin: 0; font-size: 14px; }
+  .gsec { margin-bottom: 26px; }
+  .gsec:focus, .gsec h3:focus { outline: none; }
+  .guide { font-size: 15px; line-height: 1.55; }
+  .guide p { margin: 8px 0; }
+  .guide ul { margin: 6px 0; padding-left: 22px; }
+  .guide li { margin-bottom: 4px; }
+  .guide code { color: var(--green-deep); }
+  .guide p.eq { text-align: center; margin: 10px 0; }
+  .guide table.eqs { width: auto; margin: 8px 0 8px 12px; }
+  .guide table.eqs td { padding: 3px 18px 3px 0; }
+  .guide .example { margin: 6px 0 10px; }
+  .guide .example button.add { margin: 0 8px 2px 0; }
+  .guide .example .muted { font-size: 14px; }
+  .guide .msg { border-top: 1px solid var(--mint-soft); padding-top: 6px; }
+  .guide .msg h4 { margin: 8px 0 2px; font-size: 15px; font-weight: normal; color: var(--green); }
+  .guide .msg .said {
+    background: var(--mint-soft);
+    color: var(--green-deep);
+    font-style: italic;
+    padding: 5px 10px;
+    border-radius: 2px;
+  }
+  table.gloss { font-size: 14px; }
+  table.gloss td { vertical-align: top; padding-right: 10px; }
+  table.gloss td.y { color: var(--green); }
+  table.gloss td.n { color: var(--muted); }
 
   details.fold {
     margin-top: 16px;
@@ -693,19 +811,7 @@ PAGE = r"""<!doctype html>
     <div class="layout">
       <div class="panel">
         <h2>Operating point</h2>
-        <details class="help"><summary>How to use this tab</summary><ul>
-          <li><b>VDS</b> and <b>VSB</b> are given under <b>Bias</b>, where VSB is 0 for a source tied to the body.</li>
-          <li>Each row of <b>What is known</b> holds one fact about the device, where its dropdown chooses the quantity and the field beside it holds the value, and everything else is worked out. Values take suffixes as in SPICE (<b>10u</b>, <b>817m</b>, <b>1.5Meg</b>), and a row left empty or spare is not used.</li>
-          <li>Three facts set the gate, the length and the width, such as gm/ID, L and ID, or gm/ID, L and C<sub>gg</sub> to size by capacitance, or ID, W and VGS, where L is solved. The line under the rows says what each fact sets as they are typed.</li>
-          <li>A fact too many is refused, as the gate, the length and the width take three, so to use another quantity a row is emptied or changed, for example gm/ID changed to <b>V*</b> or to <b>gm_gds</b>.</li>
-          <li>The gate is set by gm/ID, V*, VGS, or any quantity that does not depend on width (gm_gds, ft, id_w, ...). The length is set by L, or by a second such quantity, in which case L is solved (so gm/ID with gm_gds finds the length for an intrinsic gain).</li>
-          <li>The width is set by any one quantity that scales with it (ID, W, gm, gds, cgg, ro, ...), and a second one counts as their ratio, which has no width in it, so ID with W fixes the current density and gm with ID is gm/ID.</li>
-          <li>If the width is left out, the currents, conductances and capacitances are those of the characterised device, and the result says so.</li>
-          <li>A comma list in one row, or in VDS or VSB, gives one column per value. Setting the device to <b>both</b> puts the NFET and the PFET side by side with an N/P column, where at the same gm/ID and ID their g<sub>m</sub> is the same and the columns show what differs.</li>
-          <li><b>Also report</b> evaluates expressions at the result, separated by commas (such as <b>gm/cgd_tot</b>, <b>2*ID/gm</b>), and only reports them, so to set one its quantity is chosen in a row instead (2*ID/gm is V*). The rows of the result tagged <i>given</i> and <i>solved</i> show what was typed and what was found.</li>
-          <li>cgd, cgs and the rest of the intrinsic matrix are the charge-model terms, where cgd is about zero in saturation. The <b>_tot</b> quantities include the overlap or junction part and are the physical capacitances.</li>
-          <li>When a target is met at two gate voltages or two lengths, the lower gate or the shorter length is used and a note lists the others, so VGS or L can be pinned to choose between them.</li>
-        </ul></details>
+        <p class="lead">Give what is known about one device, three facts for its gate, length and width, and the rest is worked out. <a href="#guide-op">More in the Guide</a></p>
         <div id="op-form"></div>
         <button class="run" onclick="runOp()">Calculate</button>
       </div>
@@ -720,15 +826,10 @@ PAGE = r"""<!doctype html>
     <div class="layout">
       <div class="panel">
         <h2>Circuit block</h2>
-        <details class="help"><summary>How to use this tab</summary><ul>
-          <li>Pick a topology and fill in its numbers, where each device is sized from the gm/ID and current it is given.</li>
-          <li>The analysis lists gain, bandwidth, noise and headroom, then each device's operating point under <b>Devices</b>, with the assumptions and warnings at the end.</li>
-          <li>Currents are in µA, lengths in µm and capacitances in fF unless a field says otherwise.</li>
-          <li>Each <b>inversion</b> field takes gm/ID in 1/V or, with its chooser set to <b>V*</b>, V* = 2/(gm/ID) as a voltage (such as <b>150m</b>).</li>
-        </ul></details>
-        <label><span class="name">Topology</span>
+        <p class="lead">Pick a block and fill in its numbers, and each device is sized from its gm/ID, current and length. <a href="#guide-block">More in the Guide</a></p>
+        <div class="field"><span class="name"><label for="block-pick">Topology</label><button type="button" class="info" data-help="block.topology" aria-label="About Topology" aria-expanded="false">i</button></span>
           <select id="block-pick" onchange="renderBlockForm()"></select>
-        </label>
+        </div>
         <div id="block-form"></div>
         <button class="run" onclick="runBlock()">Analyse</button>
       </div>
@@ -743,28 +844,17 @@ PAGE = r"""<!doctype html>
     <div class="layout">
       <div class="panel">
         <h2>Plot</h2>
-        <details class="help"><summary>How to use this tab</summary><ul>
-          <li>Each <b>Operating point</b> row names one thing, which a number holds and <b>low:high</b> sweeps, and the swept row is the x axis. An empty row is not used.</li>
-          <li>Choosing a quantity in a row puts it on the x axis and fills in its whole range, which can be shortened to zoom in.</li>
-          <li><b>ID and W</b> together fix the current density, and the gate or the length is solved from it, so with the gate held L is found, or VGS can be swept instead. One of ID and W can also be held while the other is swept.</li>
-          <li>Values take suffixes as in SPICE (<b>10u</b>, <b>817m</b>, <b>1.5Meg</b>), and a comma list on L draws one curve per length.</li>
-          <li>Ranges on both gm/ID and L draw a map of the first trace over the gm/ID and length plane, at the VDS and VSB that their rows give. A held bias has to lie inside the tables, as on <b>Operating point</b>, while a swept one draws the part of its range that does.</li>
-          <li>Press <b>Plot</b> beside a quantity to add it to the current chart, where several on one chart are overlaid, sharing an axis when they share a unit and taking the right-hand axis otherwise. <b>+</b> adds a chart stacked beneath, and <b>Columns</b> lays them out side by side.</li>
-          <li><b>Y-Expr</b> plots an expression in the quantities (such as <b>gm/cgd_tot</b>, <b>VGS - vth</b> or <b>2*ID/gm</b>), with sqrt, log10, log, exp and abs available.</li>
-          <li>When no ID or W row sets the width, currents, conductances, capacitances and charges are drawn for the characterised width, and a line under the chart names which traces those are and how each scales with W, so they can be rescaled by hand. Ratios, voltages and per-width densities need no such line.</li>
-          <li>If no row holds a range, <b>Draw</b> reports the values at that point instead, as <b>Operating point</b> does.</li>
-          <li>On the figure, hovering reads off values, dragging zooms in and a double-click resets the view, and typing an x or y value in the readout reads the curves there.</li>
-        </ul></details>
+        <p class="lead">Each row holds a number or sweeps low:high, and Plot beside a quantity puts it on the chart. <a href="#guide-plot">More in the Guide</a></p>
         <div class="chart-tabs" id="chart-tabs"></div>
         <div id="chart-form"></div>
-        <h3 class="charts">Traces on this chart</h3>
+        <h3 class="charts">Traces on this chart<button type="button" class="info" data-help="plot.traces" aria-label="About Traces on this chart" aria-expanded="false">i</button></h3>
         <div class="chips" id="chart-traces"></div>
-        <h3 class="charts">Quantities</h3>
-        <input type="text" id="qfilter" placeholder="filter" class="qfilter">
+        <h3 class="charts">Quantities<button type="button" class="info" data-help="plot.quantities" aria-label="About Quantities" aria-expanded="false">i</button></h3>
+        <input type="text" id="qfilter" placeholder="filter" class="qfilter" aria-label="Filter the quantities">
         <div class="qlist" id="quantity-table"></div>
-        <label class="yexpr"><span class="name">Y-Expr</span>
+        <div class="field yexpr"><span class="name"><label for="yexpr">Y-Expr</label><button type="button" class="info" data-help="plot.yexpr" aria-label="About Y-Expr" aria-expanded="false">i</button></span>
           <div class="slot"><input type="text" id="yexpr" placeholder="gm/cgd_tot">
-            <button class="drop" onclick="addExpression()">Plot</button></div></label>
+            <button class="drop" onclick="addExpression()">Plot</button></div></div>
         <div id="figure-form"></div>
         <button class="run" onclick="runPlot()">Draw</button>
       </div>
@@ -779,13 +869,7 @@ PAGE = r"""<!doctype html>
     <div class="layout">
       <div class="panel">
         <h2>Matching</h2>
-        <details class="help"><summary>How to use this tab</summary><ul>
-          <li><b>VDS</b> and <b>VSB</b> are given under <b>Bias</b>, and the rows describe the device as on <b>Operating point</b> but without L, which is the gate (gm/ID, V*, VGS, ...) and the size (ID, W, gm, ...), where each row's dropdown chooses its quantity. The line under the rows says what each one sets.</li>
-          <li>Every characterised length is tried, with the gate and the width solved at each as the rows say, and the shortest one whose σ(I<sub>D</sub>)/I<sub>D</sub> meets the <b>mismatch budget</b> is chosen, with the whole trade tabulated beneath.</li>
-          <li>With the device held at a current and a gm/ID, the width follows the length, so the gate area, and with it the mismatch, depends on L alone.</li>
-          <li>The figure is for a single device, and a matched pair is √2 worse.</li>
-          <li>It needs the Pelgrom constants (avt and abeta) that the tables record, which the profile of the device gives when the tables are built, as the interface takes them from nowhere else.</li>
-        </ul></details>
+        <p class="lead">The shortest length whose current mismatch meets the budget, with the gate and the width solved at each length. <a href="#guide-match">More in the Guide</a></p>
         <div id="match-form"></div>
         <button class="run" onclick="runMatch()">Choose a length</button>
       </div>
@@ -800,13 +884,10 @@ PAGE = r"""<!doctype html>
     <div class="layout">
       <div class="panel">
         <h2>Corners</h2>
-        <details class="help"><summary>How to use this tab</summary><ul>
-          <li>Runs a circuit block once per loaded corner database and reports the envelope of every result across them.</li>
-          <li>This needs more than one corner database in the data directory, as with one the sweep is a single point.</li>
-        </ul></details>
-        <label><span class="name">Topology</span>
+        <p class="lead">A circuit block run at every corner loaded, with the spread of each result. <a href="#guide-corner">More in the Guide</a></p>
+        <div class="field"><span class="name"><label for="corner-pick">Topology</label><button type="button" class="info" data-help="corner.topology" aria-label="About Topology" aria-expanded="false">i</button></span>
           <select id="corner-pick" onchange="renderCornerForm()"></select>
-        </label>
+        </div>
         <div id="corner-form"></div>
         <button class="run" onclick="runCorners()">Sweep corners</button>
       </div>
@@ -816,12 +897,27 @@ PAGE = r"""<!doctype html>
       </div>
     </div>
   </section>
+  <section id="tab-guide">
+    <div class="layout">
+      <div class="panel">
+        <h2>Contents</h2>
+        <ul class="guide-toc" id="guide-toc"></ul>
+      </div>
+      <div class="panel guide" id="guide-body">
+        <p class="muted">loading the Guide&hellip;</p>
+      </div>
+    </div>
+  </section>
 </main>
 
 <footer id="footer"></footer>
 
+<div class="pop" id="help-pop" hidden></div>
+
 <script>
 let STATE = null;
+
+let HELP = null;
 
 const TABS = [
   ["op", "Operating point"],
@@ -829,15 +925,21 @@ const TABS = [
   ["plot", "Plots"],
   ["match", "Matching"],
   ["corner", "Corners"],
+  ["guide", "Guide"],
 ];
 
 function el(id) { return document.getElementById(id); }
 
 function showTab(name) {
+  closeHelp(false);
   document.querySelectorAll("section").forEach(s => s.classList.remove("active"));
   el("tab-" + name).classList.add("active");
-  document.querySelectorAll("nav button").forEach(b => b.classList.remove("active"));
+  document.querySelectorAll("nav button").forEach(b => {
+    b.classList.remove("active");
+    b.removeAttribute("aria-current");
+  });
   el("nav-" + name).classList.add("active");
+  el("nav-" + name).setAttribute("aria-current", "page");
 }
 
 async function api(action, payload) {
@@ -854,10 +956,25 @@ async function api(action, payload) {
   return body;
 }
 
+// Each control gets an id of its own, so its name can be a label for
+// it while the help beside the name stays a button of its own.
+let FIELD_SEQ = 0;
+
+// The small i beside a name, which opens the help that the server keeps
+// for `key` (see moslut/ui_help.py).
+function helpButton(key, label) {
+  if (!key) return "";
+  return `<button type="button" class="info" data-help="${escapeHtml(key)}"` +
+    ` aria-label="About ${escapeHtml(label)}" aria-expanded="false">i</button>`;
+}
+
 function field(f) {
+  const id = "field-" + (++FIELD_SEQ);
   const unit = f.unit ? ` <span class="unit">[${f.unit}]</span>` : "";
   const hint = f.hint
     ? `<span class="hint"${f.hintId ? ` id="${f.hintId}"` : ""}>${f.hint}</span>` : "";
+  const name = `<span class="name"><label for="${id}">${f.label}</label>${unit}` +
+    `${helpButton(f.help, f.label)}</span>`;
 
   if (f.type === "choice" || f.type === "choices") {
     const chosen = f.type === "choices"
@@ -869,39 +986,41 @@ function field(f) {
     const many = f.type === "choices"
       ? ` multiple size="${Math.min(9, Math.max(4, f.options.length))}"` : "";
 
-    return `<label><span class="name">${f.label}${unit}</span>
-      <select data-name="${f.name}"${many}>${opts}</select>${hint}</label>`;
+    return `<div class="field">${name}
+      <select id="${id}" data-name="${f.name}"${many}>${opts}</select>${hint}</div>`;
   }
 
   if (f.type === "text") {
     const hold = f.placeholder ? ` placeholder="${f.placeholder}"` : "";
-    return `<label><span class="name">${f.label}${unit}</span>
-      <input type="text" data-name="${f.name}" value="${f.default || ""}"${hold}>${hint}</label>`;
+    return `<div class="field">${name}
+      <input type="text" id="${id}" data-name="${f.name}" value="${f.default || ""}"${hold}>${hint}</div>`;
   }
 
   if (f.type === "slot") {
     const chooser = f.choices
-      ? `<select data-name="${f.chooser}">` + f.choices.map(c =>
+      ? `<select data-name="${f.chooser}" aria-label="${escapeHtml(f.label)} given as">` +
+        f.choices.map(c =>
           `<option value="${c}"${c === f.chosen ? " selected" : ""}>${c}</option>`
         ).join("") + `</select>`
       : "";
     const hold = f.placeholder ? ` placeholder="${f.placeholder}"` : "";
-    return `<label><span class="name">${f.label}${unit}</span>
-      <div class="slot">${chooser}<input type="text" data-name="${f.name}"
-        value="${f.default === undefined ? "" : f.default}"${hold}></div>${hint}</label>`;
+    return `<div class="field">${name}
+      <div class="slot">${chooser}<input type="text" id="${id}" data-name="${f.name}"
+        value="${f.default === undefined || f.default === null ? "" : f.default}"${hold}></div>${hint}</div>`;
   }
 
   if (f.type === "range") {
-    return `<label><span class="name">${f.label}${unit}</span>
+    return `<div class="field">${name}
       <div class="range">
-        <input type="text" data-name="${f.names[0]}" placeholder="min">
-        <input type="text" data-name="${f.names[1]}" placeholder="max">
-      </div>${hint}</label>`;
+        <input type="text" id="${id}" data-name="${f.names[0]}" placeholder="min">
+        <input type="text" data-name="${f.names[1]}" placeholder="max"
+          aria-label="${escapeHtml(f.label)}, max">
+      </div>${hint}</div>`;
   }
 
   const step = f.step || "any";
-  return `<label><span class="name">${f.label}${unit}</span>
-    <input type="number" step="${step}" data-name="${f.name}" value="${f.default}">${hint}</label>`;
+  return `<div class="field">${name}
+    <input type="number" id="${id}" step="${step}" data-name="${f.name}" value="${f.default}">${hint}</div>`;
 }
 
 function form(container, fields) {
@@ -919,11 +1038,22 @@ function readForm(container) {
   return values;
 }
 
+// The name of a row of a result, which says what the quantity is and
+// how its value was found when it is pointed at, focused or clicked.
+// The help is the server's own markup, kept on the button until it is
+// shown.
+function term(label, key, help) {
+  if (!help || (!help.what && !help.how)) return label;
+  return `<button type="button" class="term" data-key="${escapeHtml(key || "")}"` +
+    ` data-what="${escapeHtml(help.what || "")}" data-how="${escapeHtml(help.how || "")}"` +
+    ` aria-expanded="false">${label}</button>`;
+}
+
 function rows(list) {
   if (!list || !list.length) return '<p class="muted">nothing to show</p>';
   return `<table>${list.map(r => {
     const at = r.at ? ` <span class="at">${r.at}</span>` : "";
-    return `<tr><td class="key">${r.label || r.key}${at}</td>
+    return `<tr><td class="key">${term(r.label || r.key, r.key, r.help)}${at}</td>
             <td class="val">${r.value}</td></tr>`;
   }).join("")}</table>`;
 }
@@ -967,7 +1097,15 @@ function fail(container, error) {
     `<div class="error">${escapeHtml(error.message)}</div>`;
 }
 
+// A note open over a result or a form that is drawn again goes, and
+// waits on the page itself for the next one.
+function parkHelp() {
+  closeHelp(false);
+  document.body.appendChild(helpPop());
+}
+
 function busy(container) {
+  parkHelp();
   el(container).innerHTML = '<p class="spinner">working&hellip;</p>';
 }
 
@@ -975,7 +1113,7 @@ function cornerField() {
   if (!STATE || STATE.corners.length < 2) return "";
   return field({
     name: "corner", label: "Corner", type: "choice",
-    options: STATE.corners, default: STATE.nominal,
+    options: STATE.corners, default: STATE.nominal, help: "corner",
   });
 }
 
@@ -1014,12 +1152,12 @@ const EXPRESSIONS_HINT = "Only reported at the result, not set.";
 
 // VDS and VSB have fields of their own, apart from the facts, as every
 // operating point needs both of them and neither is a fact to choose.
-function biasLine(VDS) {
+function biasLine(VDS, tab) {
   return `<h3 class="charts">Bias</h3><div class="bias">` +
     field({name: "VDS", label: "VDS", unit: "V", type: "text",
-           default: String(VDS), placeholder: "value"}) +
+           default: String(VDS), placeholder: "value", help: tab + ".VDS"}) +
     field({name: "VSB", label: "VSB", unit: "V", type: "text",
-           default: "0", placeholder: "value"}) + `</div>`;
+           default: "0", placeholder: "value", help: tab + ".VSB"}) + `</div>`;
 }
 
 function buildForms() {
@@ -1027,9 +1165,9 @@ function buildForms() {
 
   el("op-form").innerHTML =
     field({name: "device", label: "Device", type: "choice",
-           options: ["nfet", "pfet", "both"]}) +
-    biasLine(d.VDS) +
-    `<h3 class="charts">What is known</h3>
+           options: ["nfet", "pfet", "both"], help: "op.device"}) +
+    biasLine(d.VDS, "op") +
+    `<h3 class="charts">What is known${helpButton("op.rows", "What is known")}</h3>
      <div id="op-rows">` + factRows([
       {var: "gm/ID", value: "15"},
       {var: "L", value: d.L},
@@ -1038,20 +1176,22 @@ function buildForms() {
     ]) + `</div><p class="plan" id="op-plan"></p>` +
     field({name: "expressions", label: "Also report", type: "text",
            placeholder: "gm/cgd_tot, cgd_tot/cgg_tot", hint: EXPRESSIONS_HINT,
-           hintId: "op-expressions-hint"}) +
+           hintId: "op-expressions-hint", help: "op.expressions"}) +
     field({name: "use_valid", label: "Restrict to valid region", type: "choice",
-           options: ["no", "yes"]}) + cornerField();
+           options: ["no", "yes"], help: "op.use_valid"}) + cornerField();
 
   el("match-form").innerHTML =
-    field({name: "device", label: "Device", type: "choice", options: ["nfet", "pfet"]}) +
-    biasLine(d.VDS) +
-    `<h3 class="charts">The device, less its length</h3>
+    field({name: "device", label: "Device", type: "choice", options: ["nfet", "pfet"],
+           help: "match.device"}) +
+    biasLine(d.VDS, "match") +
+    `<h3 class="charts">The device, less its length${helpButton("match.rows", "The device, less its length")}</h3>
      <div id="match-rows">` + factRows([
       {var: "gm/ID", value: "10"},
       {var: "ID", value: "20u"},
       {var: "", value: ""},
     ], "nfet", true) + `</div><p class="plan" id="match-plan"></p>` +
-    field({name: "target", label: "Mismatch budget", type: "number", unit: "%", default: 2}) +
+    field({name: "target", label: "Mismatch budget", type: "number", unit: "%", default: 2,
+           help: "match.target"}) +
     cornerField();
 
   // A form offers what its own device's tables carry, so choosing the
@@ -1087,15 +1227,23 @@ function buildForms() {
   renderCornerForm();
 }
 
+// A block's fields take their help from the server by the block's name
+// and their own, and the Corners tab uses the same form.
+function blockFields(name) {
+  return STATE.block_forms[name].map(f =>
+    field({...f, help: `block.${name}.${f.name}`})).join("");
+}
+
 function renderBlockForm() {
+  parkHelp();
   const name = el("block-pick").value;
-  el("block-form").innerHTML =
-    STATE.block_forms[name].map(field).join("") + cornerField();
+  el("block-form").innerHTML = blockFields(name) + cornerField();
 }
 
 function renderCornerForm() {
+  parkHelp();
   const name = el("corner-pick").value;
-  el("corner-form").innerHTML = STATE.block_forms[name].map(field).join("");
+  el("corner-form").innerHTML = blockFields(name);
 }
 
 /* ---------------------------------------------------------------- */
@@ -1130,25 +1278,88 @@ function notOffered(matching) {
   return matching ? BIAS_FIELDS.concat(["L"]) : BIAS_FIELDS;
 }
 
+// What a quantity sets among the facts, as calculator.role() says, which
+// the server sends with the help. Without it, the names the rows take
+// for the gate, the length and the width are still known.
+function roleOf(quantity) {
+  const found = HELP && HELP.quantities[quantity];
+  if (found && found.role) return found.role;
+  if (["gm/ID", "V*", "VGS"].includes(quantity)) return "gate";
+  if (quantity === "L") return "length";
+  if (["ID", "W", "W_eff"].includes(quantity)) return "width";
+  if (["VDS", "VSB"].includes(quantity)) return "bias";
+  return "gate or length";
+}
+
+// The quantities in the order the help gives, the ones a designer
+// reaches for first, and the rest in the table's own order.
+function ordered(list) {
+  const order = HELP ? HELP.order : [];
+  const rank = q => order.includes(q) ? order.indexOf(q) : order.length + list.indexOf(q);
+  return list.slice().sort((a, b) => rank(a) - rank(b));
+}
+
+// The groups of a row's dropdown, by what the quantity sets. On Matching
+// the length is swept, so anything that doesn't depend on the width sets
+// the gate there.
+const ROLE_GROUPS = ["gate", "length", "width", "gate or length"];
+
+function roleLabel(role) {
+  const found = HELP && HELP.roles[role];
+  return found ? found.label : role;
+}
+
 function factOptions(current, device, matching) {
   const left = notOffered(matching);
   const slots = (STATE.slot_variables && STATE.slot_variables.length
     ? STATE.slot_variables
     : ["gm/ID", "V*", "VGS", "ID", "W", "L", "VDS", "VSB"]
   ).filter(v => !left.includes(v));
-  const others = quantitiesFor(device || "nfet").filter(
-    q => !slots.includes(q) && !left.includes(q) && q !== "W_eff");
+  // gm_id and vstar are the tables' names for gm/ID and V*, which the
+  // rows already offer.
+  const offered = slots.concat(quantitiesFor(device || "nfet").filter(
+    q => !slots.includes(q) && !left.includes(q) &&
+      !["W_eff", "gm_id", "vstar"].includes(q)));
   // A row keeps what it names when the device changes, and the server
   // says if the new device's table lacks it.
-  if (current && !slots.includes(current) && !others.includes(current)) {
-    others.push(current);
-  }
+  if (current && !offered.includes(current)) offered.push(current);
   const option = v => `<option${v === current ? " selected" : ""}>${v}</option>`;
 
+  const groups = {};
+  ordered(offered).forEach(q => {
+    let role = roleOf(q);
+    if (matching && role === "gate or length") role = "gate";
+    (groups[role] = groups[role] || []).push(q);
+  });
+
   return `<option value=""${current ? "" : " selected"}>spare</option>` +
-    `<optgroup label="gate, length and size">` + slots.map(option).join("") +
-    `</optgroup><optgroup label="any quantity">` +
-    others.map(option).join("") + `</optgroup>`;
+    ROLE_GROUPS.filter(role => groups[role]).map(role =>
+      `<optgroup label="${roleLabel(role)}">` +
+      groups[role].map(option).join("") + `</optgroup>`).join("");
+}
+
+// One line under a row, on what its quantity is and what it sets, where
+// a chart's row says instead how it holds or sweeps it.
+function describeRow(quantity, tab) {
+  const found = quantity && HELP && HELP.quantities[quantity];
+  if (!found) return "";
+
+  const unit = found.unit ? `, in ${found.unit}` : ", without a unit";
+  let role = roleLabel(found.role);
+
+  if (tab === "match" && found.role === "gate or length") {
+    role = "sets the gate, as the length is swept";
+  }
+
+  // A chart's row holds what it names with a number and sweeps it with
+  // low:high, which the help of the rows says once for all of them.
+  if (tab === "plot") {
+    const group = CHART_GROUPS.find(([one]) => one === found.role);
+    role = group && SLOT_VARIABLES.includes(quantity)
+      ? group[1] : "only swept, on the x axis";
+  }
+
+  return `${found.meaning}${unit} &middot; <span class="role">${role}</span>`;
 }
 
 // Matching takes one value per row, as it sweeps the length.
@@ -1161,14 +1372,18 @@ function valuePlaceholder(matching) {
 // or VSB, which have fields of their own, or L on Matching) comes back
 // spare.
 function factRows(list, device, matching) {
+  const tab = matching ? "match" : "op";
   return list.map((row, i) => {
     const spare = !row.var || notOffered(matching).includes(row.var);
     const value = spare ? "" : row.value;
+    const described = `${tab}-row-${i}-what`;
     return `<div class="oprow${spare ? " spare" : ""}">
-      <select data-var="${i}">${factOptions(spare ? "" : row.var, device, matching)}</select>
+      <select data-var="${i}" aria-label="Quantity of row ${i + 1}"
+        aria-describedby="${described}">${factOptions(spare ? "" : row.var, device, matching)}</select>
       <input type="text" data-val="${i}" value="${escapeHtml(value)}"
+        aria-label="Value of row ${i + 1}" aria-describedby="${described}"
         placeholder="${spare ? "spare" : valuePlaceholder(matching)}"${spare ? " disabled" : ""}>
-    </div>`;
+    </div><p class="qdesc" id="${described}">${spare ? "" : describeRow(row.var, tab)}</p>`;
   }).join("");
 }
 
@@ -1179,11 +1394,13 @@ function quantityChanged(select) {
   const row = select.closest(".oprow");
   const input = row.querySelector("input");
   const spare = !select.value;
+  const matching = Boolean(select.closest("#match-rows"));
   row.classList.toggle("spare", spare);
   input.value = "";
   input.disabled = spare;
-  input.placeholder = spare
-    ? "spare" : valuePlaceholder(Boolean(select.closest("#match-rows")));
+  input.placeholder = spare ? "spare" : valuePlaceholder(matching);
+  el(select.getAttribute("aria-describedby")).innerHTML =
+    spare ? "" : describeRow(select.value, matching ? "match" : "op");
 }
 
 // What a request carries: the bias fields as two rows ahead of the
@@ -1256,7 +1473,12 @@ function showRowProblems(form, box, problems) {
       anchor = input;
     } else if (problem.row !== null && problem.row !== undefined) {
       input = el(box).querySelector(`[data-val="${problem.row - 2}"]`);
+      // Under the line that says what the row's quantity is.
       anchor = input && input.closest(".oprow");
+      if (anchor && anchor.nextElementSibling &&
+          anchor.nextElementSibling.classList.contains("qdesc")) {
+        anchor = anchor.nextElementSibling;
+      }
     }
 
     if (input) input.classList.add("wrong");
@@ -1297,7 +1519,7 @@ function report(r) {
 
   const table = list => `<table class="calc">${head}` + list.map(x => {
     const at = x.at ? ` <span class="at ${x.at}">${x.at}</span>` : "";
-    return `<tr><td class="key">${x.label}${at}</td>` +
+    return `<tr><td class="key">${term(x.label, x.key, x.help)}${at}</td>` +
       x.values.map(v => `<td class="val">${v}</td>`).join("") +
       (r.ratio ? `<td class="num">${x.ratio}</td>` : "") + `</tr>`;
   }).join("") + `</table>`;
@@ -1496,7 +1718,7 @@ function initPlotTab(slotVariables, d, ranges) {
 
   el("figure-form").innerHTML =
     field({name: "columns", label: "Columns", type: "choice",
-           options: ["1", "2"], default: "1"}) +
+           options: ["1", "2"], default: "1", help: "plot.columns"}) +
     cornerField();
 
   el("chart-tabs").addEventListener("click", event => {
@@ -1536,6 +1758,8 @@ function initPlotTab(slotVariables, d, ranges) {
     const value = el("chart-form").querySelector(
       `[data-val="${select.dataset.var}"]`);
     value.value = fullRange(select.value);
+    el(select.getAttribute("aria-describedby")).innerHTML =
+      describeRow(select.value, "plot");
   });
 
   el("yexpr").addEventListener("keydown", event => {
@@ -1573,7 +1797,16 @@ function renderChartTabs() {
       ? `<button class="ctab drop" data-tab="drop">remove ${CURRENT + 1}</button>` : "");
 }
 
+// The groups of a chart row's dropdown: what sets the gate, the length,
+// the size and the bias, which a number holds and low:high sweeps, and
+// every other quantity, which only low:high puts on the x axis.
+const CHART_GROUPS = [
+  ["gate", "sets the gate"], ["length", "sets the length"],
+  ["width", "sets the size"], ["bias", "a bias"],
+];
+
 function renderChartForm() {
+  parkHelp();
   const c = chart();
 
   const others = quantitiesFor(c.device).filter(q => !SLOT_VARIABLES.includes(q));
@@ -1585,24 +1818,30 @@ function renderChartForm() {
   // says if the new device's table lacks it.
   const own = v => SLOT_VARIABLES.includes(v) || others.includes(v) ? [] : [v];
 
+  const choices = current =>
+    CHART_GROUPS.map(([role, label]) => {
+      const names = SLOT_VARIABLES.filter(v => roleOf(v) === role);
+      return names.length
+        ? `<optgroup label="${label}">` +
+          names.map(v => option(v, current)).join("") + `</optgroup>` : "";
+    }).join("") +
+    `<optgroup label="on the x axis">` +
+    ordered(others).concat(own(current)).map(v => option(v, current)).join("") +
+    `</optgroup>`;
+
   const rows = c.rows.map((row, i) =>
     `<div class="oprow">
-      <select data-var="${i}">
-        <optgroup label="pin, or sweep">` +
-        SLOT_VARIABLES.map(v => option(v, row.var)).join("") +
-        `</optgroup>
-        <optgroup label="on the x axis">` +
-        others.concat(own(row.var)).map(v => option(v, row.var)).join("") +
-        `</optgroup>
-      </select>
+      <select data-var="${i}" aria-label="Quantity of row ${i + 1}"
+        aria-describedby="plot-row-${i}-what">${choices(row.var)}</select>
       <input type="text" data-val="${i}" value="${escapeHtml(row.value)}"
+        aria-label="Value of row ${i + 1}" aria-describedby="plot-row-${i}-what"
         placeholder="value or low:high">
-    </div>`).join("");
+    </div><p class="qdesc" id="plot-row-${i}-what">${describeRow(row.var, "plot")}</p>`).join("");
 
   el("chart-form").innerHTML =
     field({name: "device", label: "Device", type: "choice",
-           options: ["nfet", "pfet", "both"], default: c.device}) +
-    `<h3 class="charts">Operating point</h3>
+           options: ["nfet", "pfet", "both"], default: c.device, help: "plot.device"}) +
+    `<h3 class="charts">Operating point${helpButton("plot.rows", "Operating point")}</h3>
      <div id="oprows">${rows}</div>`;
 }
 
@@ -1624,9 +1863,11 @@ function renderQuantityTable() {
     .filter(q => !filter || q.toLowerCase().includes(filter))
     .map(q => {
       const on = c.quantities.includes(q);
+      const found = HELP && HELP.quantities[q];
+      const what = found ? ` title="${escapeHtml(found.meaning)}${found.unit ? ", " + escapeHtml(found.unit) : ""}"` : "";
       return `<div class="qrow${on ? " on" : ""}">
-        <span class="qname">${q}</span>
-        <button class="drop" data-plot="${q}">${on ? "on chart" : "Plot"}</button>
+        <span class="qname"${what}>${q}</span>
+        <button class="drop" data-plot="${q}" aria-label="${on ? "Take " + q + " off the chart" : "Plot " + q}">${on ? "on chart" : "Plot"}</button>
       </div>`;
     }).join("");
 }
@@ -2443,7 +2684,7 @@ async function runMatch() {
       rows: knownRows("match-form", "match-rows"),
     });
     const head = r.columns.map(c =>
-      `<th>${c.label}${c.unit ? ` <span class="unit">[${c.unit}]</span>` : ""}` +
+      `<th>${term(c.label, c.key, c.help)}${c.unit ? ` <span class="unit">[${c.unit}]</span>` : ""}` +
       `${c.note ? ` <span class="at">${c.note}</span>` : ""}</th>`).join("");
 
     el("match-out").innerHTML =
@@ -2486,7 +2727,7 @@ async function runCorners() {
           const partial = x.missing && x.missing.length
             ? ` <span class="at">not at ${x.missing.map(escapeHtml).join(", ")}</span>`
             : "";
-          return `<tr><td class="key">${x.label || x.key}${partial}</td><td>${x.min}</td>
+          return `<tr><td class="key">${term(x.label || x.key, x.key, x.help)}${partial}</td><td>${x.min}</td>
            <td class="muted">${escapeHtml(x.min_corner)}</td><td>${x.nominal}</td>
            <td>${x.max}</td><td class="muted">${escapeHtml(x.max_corner)}</td>
            <td class="num">${x.spread}</td></tr>`;
@@ -2510,6 +2751,370 @@ async function runCorners() {
 
     el("corner-out").innerHTML = html + messages(r);
   } catch (e) { fail("corner-out", e); }
+}
+
+/* ---------------------------------------------------------------- */
+
+// ----------------------------------------------------------------------
+// Help
+//
+// One note serves every field and every row of a result. A field's i
+// opens it on a click (or Enter or Space), and the name of a row of a
+// result opens it when it is pointed at or focused, and keeps it open
+// when it is clicked. Escape closes it and gives the focus back. The
+// note is put just after what opened it, so that Tab goes from the
+// button into it and on to the next field.
+// ----------------------------------------------------------------------
+
+const POP = {anchor: null, pinned: false, timer: null};
+
+// The note, which a result drawn again over it would take away with it,
+// so it is made again whenever it is missing.
+function helpPop() {
+  let pop = el("help-pop");
+
+  if (!pop) {
+    pop = document.createElement("div");
+    pop.className = "pop";
+    pop.id = "help-pop";
+    pop.hidden = true;
+    document.body.appendChild(pop);
+  }
+
+  return pop;
+}
+
+function helpOfField(key) {
+  const found = HELP && HELP.fields[key];
+  if (!found) return null;
+
+  const unit = found.unit
+    ? `<p><span class="lbl">Unit</span>${found.unit}</p>` : "";
+
+  return {
+    title: found.label,
+    body: `<p>${found.what}</p>` + unit +
+      `<p><span class="lbl">How to type it</span>${found.typing}</p>` +
+      `<p><span class="lbl">Example</span>${found.example}</p>` +
+      `<p><a href="#guide-${found.guide}">More in the Guide</a></p>`,
+  };
+}
+
+function helpOfTerm(button) {
+  const key = button.dataset.key;
+  const named = key && !button.textContent.includes(key)
+    ? ` <code>${escapeHtml(key)}</code>` : "";
+
+  return {
+    title: button.innerHTML + named,
+    body: (button.dataset.what ? `<p>${button.dataset.what}</p>` : "") +
+      (button.dataset.how
+        ? `<p><span class="lbl">How it is found</span>${button.dataset.how}</p>` : ""),
+  };
+}
+
+function openHelp(anchor, pinned) {
+  const content = anchor.classList.contains("info")
+    ? helpOfField(anchor.dataset.help) : helpOfTerm(anchor);
+
+  if (!content || !anchor.isConnected) return;
+
+  if (POP.anchor && POP.anchor !== anchor) closeHelp(false);
+
+  const pop = helpPop();
+
+  pop.innerHTML = `<div class="pt" id="help-pop-title">${content.title}</div>` +
+    content.body;
+
+  // A note opened on purpose is a small dialog, which may hold a link,
+  // while one that only follows the pointer or the focus describes what
+  // it is beside.
+  if (pinned) {
+    pop.setAttribute("role", "dialog");
+    pop.setAttribute("aria-labelledby", "help-pop-title");
+    anchor.removeAttribute("aria-describedby");
+  } else {
+    pop.setAttribute("role", "tooltip");
+    pop.removeAttribute("aria-labelledby");
+    anchor.setAttribute("aria-describedby", "help-pop");
+  }
+
+  anchor.insertAdjacentElement("afterend", pop);
+  pop.hidden = false;
+  anchor.setAttribute("aria-expanded", "true");
+  anchor.setAttribute("aria-controls", "help-pop");
+
+  POP.anchor = anchor;
+  POP.pinned = pinned;
+
+  placeHelp(anchor, pop);
+}
+
+function closeHelp(focusBack) {
+  clearTimeout(POP.timer);
+
+  const anchor = POP.anchor;
+
+  helpPop().hidden = true;
+  POP.anchor = null;
+  POP.pinned = false;
+
+  if (anchor) {
+    anchor.setAttribute("aria-expanded", "false");
+    anchor.removeAttribute("aria-describedby");
+    if (focusBack && anchor.isConnected) anchor.focus();
+  }
+}
+
+// Below what opened it, or above when there is no room below, and kept
+// inside the window.
+function placeHelp(anchor, pop) {
+  const width = document.documentElement.clientWidth;
+
+  pop.style.maxWidth = Math.min(360, width - 24) + "px";
+  pop.style.left = "0px";
+  pop.style.top = "0px";
+
+  const at = anchor.getBoundingClientRect();
+  const origin = pop.getBoundingClientRect();
+  const left = Math.max(8, Math.min(at.left, width - pop.offsetWidth - 8));
+  let top = at.bottom + 6;
+
+  if (top + pop.offsetHeight > window.innerHeight - 8 &&
+      at.top - pop.offsetHeight - 6 > 8) {
+    top = at.top - pop.offsetHeight - 6;
+  }
+
+  pop.style.left = (left - origin.left) + "px";
+  pop.style.top = (top - origin.top) + "px";
+}
+
+function initHelp() {
+  document.addEventListener("click", event => {
+    const link = event.target.closest('a[href^="#guide-"]');
+
+    if (link) {
+      event.preventDefault();
+      closeHelp(false);
+      openGuide(link.getAttribute("href").slice("#guide-".length));
+      return;
+    }
+
+    const example = event.target.closest("[data-example]");
+
+    if (example) {
+      const [tab, id] = example.dataset.example.split(":");
+      runExample(tab, id);
+      return;
+    }
+
+    const anchor = event.target.closest("button.info, button.term");
+
+    if (anchor) {
+      if (POP.anchor === anchor && POP.pinned) closeHelp(false);
+      else openHelp(anchor, true);
+      return;
+    }
+
+    if (!event.target.closest("#help-pop")) closeHelp(false);
+  });
+
+  document.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || helpPop().hidden) return;
+
+    const inside = POP.anchor === document.activeElement ||
+      helpPop().contains(document.activeElement);
+
+    event.preventDefault();
+    closeHelp(inside);
+  });
+
+  // The name of a row explains itself when it is pointed at.
+  document.addEventListener("mouseover", event => {
+    const anchor = event.target.closest("button.term");
+
+    if (!anchor || POP.pinned || POP.anchor === anchor) return;
+
+    clearTimeout(POP.timer);
+    POP.timer = setTimeout(() => openHelp(anchor, false), 250);
+  });
+
+  document.addEventListener("mouseout", event => {
+    const anchor = event.target.closest("button.term, #help-pop");
+    const going = event.relatedTarget;
+
+    if (!anchor) return;
+
+    clearTimeout(POP.timer);
+
+    if (POP.pinned || !POP.anchor) return;
+    if (going && (going === POP.anchor || helpPop().contains(going))) return;
+
+    closeHelp(false);
+  });
+
+  // And when it is reached with Tab, while anything else that takes the
+  // focus closes the note.
+  document.addEventListener("focusin", event => {
+    const target = event.target;
+
+    if (POP.anchor && target !== POP.anchor && !helpPop().contains(target)) {
+      closeHelp(false);
+    }
+
+    if (target.matches && target.matches("button.term") && !POP.anchor) {
+      openHelp(target, false);
+    }
+  });
+
+  window.addEventListener("resize", () => {
+    if (POP.anchor) placeHelp(POP.anchor, helpPop());
+  });
+}
+
+// ----------------------------------------------------------------------
+// The Guide
+// ----------------------------------------------------------------------
+
+function buildGuide() {
+  const sections = HELP.guide;
+
+  el("guide-toc").innerHTML = sections.map(sec => {
+    const parts = [];
+    const holder = document.createElement("div");
+
+    holder.innerHTML = sec.html;
+    holder.querySelectorAll("h3[id]").forEach(h =>
+      parts.push(`<li><a href="#${h.id}">${h.innerHTML}</a></li>`));
+
+    return `<li><a href="#guide-${sec.id}">${sec.title}</a>` +
+      (parts.length ? `<ul>${parts.join("")}</ul>` : "") + `</li>`;
+  }).join("");
+
+  el("guide-body").innerHTML = sections.map(sec =>
+    `<div class="gsec" id="guide-${sec.id}" tabindex="-1">` +
+    `<h2>${sec.title}</h2>${sec.html}</div>`).join("");
+
+  el("guide-body").querySelectorAll("[data-examples]").forEach(box => {
+    const tab = box.dataset.examples;
+
+    box.innerHTML = (HELP.examples[tab] || []).map(x =>
+      `<div class="example"><button type="button" class="add"` +
+      ` data-example="${tab}:${x.id}">${x.label}</button>` +
+      `<span class="muted">${x.note}</span></div>`).join("");
+  });
+
+  el("guide-body").querySelectorAll("[data-glossary]").forEach(box => {
+    box.innerHTML = glossaryTable();
+  });
+}
+
+function glossaryTable() {
+  const carried = yes => yes ? `<td class="y">yes</td>` : `<td class="n">no</td>`;
+
+  return `<table class="gloss"><tr><th>name</th><th>symbol</th><th>what it is</th>` +
+    `<th>unit</th><th>in a row</th><th>NFET</th><th>PFET</th></tr>` +
+    HELP.glossary.map(q =>
+      `<tr><td><code>${q.name}</code></td><td>${q.symbol || ""}</td>` +
+      `<td>${q.meaning}${q.formula ? `, ${q.formula}` : ""}</td>` +
+      `<td>${q.unit || "-"}</td><td>${q.role ? roleLabel(q.role) : "-"}</td>` +
+      carried(q.carried.nfet) + carried(q.carried.pfet) + `</tr>`).join("") +
+    `</table>`;
+}
+
+function openGuide(anchor) {
+  showTab("guide");
+
+  const target = el("guide-" + anchor) || el("guide-start");
+
+  if (!target) return;
+
+  target.setAttribute("tabindex", "-1");
+  target.scrollIntoView({block: "start"});
+  target.focus({preventScroll: true});
+}
+
+// ----------------------------------------------------------------------
+// The worked examples of the Guide, each of which fills in its tab and
+// runs it.
+// ----------------------------------------------------------------------
+
+// Up to three lengths about the default one, half and twice it, that
+// both devices' tables hold.
+function threeLengths(d) {
+  const n = STATE.devices.nfet.axes;
+  const p = STATE.devices.pfet.axes;
+  const low = Math.max(n.L.min, p.L.min);
+  const high = Math.min(n.L.max, p.L.max);
+  const L = parseEng(d.L);
+
+  return [L / 2, L, L * 2].filter(v => v >= low && v <= high)
+    .map(v => v === L ? d.L : eng(v)).join(", ");
+}
+
+function exampleValue(text, d) {
+  return String(text).split("{VDS}").join(d.VDS)
+    .split("{L3}").join(threeLengths(d)).split("{L}").join(d.L);
+}
+
+function runExample(tab, id) {
+  const x = ((HELP && HELP.examples[tab]) || []).find(one => one.id === id);
+
+  if (!x || !STATE) return;
+
+  const d = deviceDefaults();
+  const fill = text => exampleValue(text, d);
+
+  if (tab === "op" || tab === "match") {
+    const form = el(tab + "-form");
+    const matching = tab === "match";
+
+    Object.entries(x.form).forEach(([name, value]) => {
+      const node = form.querySelector(`[data-name="${name}"]`);
+      if (node) node.value = fill(value);
+    });
+
+    el(tab + "-rows").innerHTML = factRows(
+      x.rows.map(([name, value]) => ({var: name, value: fill(value)})),
+      x.form.device, matching);
+
+    showTab(tab);
+    window.scrollTo(0, 0);
+    askPlan(tab);
+
+    if (matching) runMatch(); else runOp();
+    return;
+  }
+
+  if (tab === "block" || tab === "corner") {
+    el(tab + "-pick").value = x.block;
+
+    if (tab === "block") renderBlockForm(); else renderCornerForm();
+
+    Object.entries(x.values).forEach(([name, value]) => {
+      const node = el(tab + "-form").querySelector(`[data-name="${name}"]`);
+      if (node) node.value = fill(value);
+    });
+
+    showTab(tab);
+    window.scrollTo(0, 0);
+
+    if (tab === "block") runBlock(); else runCorners();
+    return;
+  }
+
+  if (tab === "plot") {
+    CHARTS = [{
+      device: x.chart.device,
+      rows: x.chart.rows.map(([name, value]) => ({var: name, value: fill(value)})),
+      quantities: x.chart.quantities.slice(),
+    }];
+    CURRENT = 0;
+    renderPlotTab();
+    showTab("plot");
+    window.scrollTo(0, 0);
+    runPlot();
+  }
 }
 
 /* ---------------------------------------------------------------- */
@@ -2540,7 +3145,9 @@ function perDevice(nText, pText) {
 async function boot() {
   el("nav").innerHTML = TABS.map(([id, label]) =>
     `<button id="nav-${id}" class="${id === 'op' ? 'active' : ''}"
-      onclick="showTab('${id}')">${label}</button>`).join("");
+      onclick="showTab('${id}')"${id === "op" ? ' aria-current="page"' : ""}>${label}</button>`).join("");
+
+  initHelp();
 
   try {
     STATE = await api("state");
@@ -2548,6 +3155,16 @@ async function boot() {
     el("status").innerHTML =
       `<span style="color:var(--error)">${escapeHtml(e.message)}</span>`;
     return;
+  }
+
+  // The help is the page's only other request, and the page still works
+  // without it, only without its notes and its Guide.
+  try {
+    HELP = await api("help");
+  } catch (e) {
+    HELP = null;
+    el("guide-body").innerHTML =
+      `<div class="error">${escapeHtml(e.message)}</div>`;
   }
 
   const n = STATE.devices.nfet;
@@ -2613,6 +3230,7 @@ async function boot() {
     `Databases in ${escapeHtml(STATE.data_dir)}.`;
 
   buildForms();
+  if (HELP) buildGuide();
 }
 
 boot();
