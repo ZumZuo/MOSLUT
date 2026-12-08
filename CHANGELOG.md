@@ -9,8 +9,8 @@ now calls the tool the CMOS sizing assistant, has a guide of its own.
 We describe below what changed since 0.1.0 in the order a user would
 meet it. The changes that can move a number or stop a script of 0.1.0
 from running are the options that `--from-raw` now needs, the Pelgrom
-coefficients that `DesignKit` no longer assumes, the corrected circuit
-blocks and the -ise spelling of the identifiers.
+coefficients and mismatch offsets that `DesignKit` no longer assumes,
+the corrected circuit blocks and the -ise spelling of the identifiers.
 
 moslut now runs on Python 3.9 and 3.10 as well as on 3.11 and later,
 since an older Cadence server may have no newer Python.
@@ -160,18 +160,23 @@ by both constructors of `CornerSet`, by `DesignKit` and by the
 interface, and `DesignKit` now also takes the paths of its tables in
 place of `MOSLUT` objects.
 
-`DesignKit` takes each device's Pelgrom coefficients from its tables,
-where `moslut characterise` records them from the profile, and a value
-given to `DesignKit` still wins over the table's. In 0.1.0 they
-defaulted to the GF180MCU values, while a kit whose tables record none
-and which is given none now has no mismatch data, so every `sigma_*`
-raises `MissingQuantity` and the blocks leave their offset and mismatch
-metrics out with a warning. The tables of 0.1.0 record none, so a
-script that used them with the old defaults should either pass the
-coefficients of moslut/pdks/gf180mcu.toml itself (as `avt_n`, `avt_p`,
-`abeta_n` and `abeta_p`) or read tables built again with
-`moslut characterise gf180mcu`, which record them, as the examples now
-do. The coefficients are in SI units, so `DesignKit` warns when one is
+`DesignKit` takes each device's Pelgrom coefficients and the offsets of
+its mismatch area from its tables, where `moslut characterise` records
+them from the profile, and a value given to `DesignKit` still wins over
+the table's. In 0.1.0 all of these defaulted to the GF180MCU values,
+while a kit whose tables record no coefficients and which is given none
+now has no mismatch data, so every `sigma_*` raises `MissingQuantity`
+and the blocks leave their offset and mismatch metrics out with a
+warning, and with no offsets the mismatch area is the drawn one. The
+tables of 0.1.0 record none of them, so a script that used them with
+the old defaults should either pass the values of
+moslut/pdks/gf180mcu.toml itself (as `avt_n`, `avt_p`, `abeta_n`,
+`abeta_p`, `mismatch_dl` and `mismatch_dw`) or read tables built again
+with `moslut characterise gf180mcu`, which record them, as the examples
+now do. Passing the four coefficients alone takes the area as L·W
+rather than (L − 150 nm)(W + 100 nm), which puts the offset of the 5T
+OTA of the README at 2.102 mV rather than the 2.272 mV of 0.1.0. The
+coefficients are in SI units, so `DesignKit` warns when one is
 so far outside the range of a real process that it was most likely
 given in mV·µm or %·µm, a block that reports mismatch repeats the
 warning, and a negative coefficient is refused, while zero is still the
