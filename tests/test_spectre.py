@@ -1218,6 +1218,51 @@ def test_characterise_keeps_the_deck_in_a_relative_folder(profile, tmp_path, fak
         assert (tmp_path / out_dir / "demo_nfet_03v3_typical_spectre" / "results" / "L002.raw.gz").is_file()
 
 
+@pytest.mark.parametrize("given", ["option", "PDK_ROOT", "profile"])
+def test_characterise_takes_a_relative_pdk_root_from_here_or_the_profile(
+    tmp_path, fake_spectre, monkeypatch, given,
+):
+    # Spectre runs in the deck's own folder, so a root written as it is
+    # given would be looked for in there, while the ngspice path takes
+    # it from the current folder, or from the profile's folder.
+    environment, expected, _ = fake_spectre
+
+    for key in ("PATH", "FAKE_LOG", "FAKE_STASH", "FAKE_FAIL"):
+        monkeypatch.setenv(key, environment[key])
+
+    monkeypatch.delenv("PDK_ROOT", raising=False)
+
+    (tmp_path / "work").mkdir()
+    (tmp_path / "profiles").mkdir()
+    monkeypatch.chdir(tmp_path / "work")
+
+    text = _profile_text()
+    pdk_root = None
+
+    if given == "option":
+        pdk_root = "mypdks"
+        root = tmp_path / "work" / "mypdks"
+    elif given == "PDK_ROOT":
+        monkeypatch.setenv("PDK_ROOT", "mypdks")
+        root = tmp_path / "work" / "mypdks"
+    else:
+        text = text.replace('name = "demo"', 'name = "demo"\npdk_root = "kits"')
+        root = tmp_path / "profiles" / "kits"
+
+    (tmp_path / "profiles" / "demo.toml").write_text(text)
+
+    path = spectre.characterise(
+        tmp_path / "profiles" / "demo.toml", "nfet_03v3", "typical",
+        pdk_root=pdk_root, out_dir="rel", keep_raw=True, dtype="float64",
+    )
+
+    deck = (tmp_path / "work" / "rel" / "demo_nfet_03v3_typical_spectre"
+            / "device.scs").read_text()
+
+    assert f'include "{root.as_posix()}/models/design.scs" section=tt' in deck
+    _assert_table(path, expected, "nfet")
+
+
 def test_the_characterise_command_prints_the_warnings_plainly(tmp_path, fake_spectre, monkeypatch, capsys):
     from moslut import characterise
 

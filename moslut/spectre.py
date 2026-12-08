@@ -1464,7 +1464,15 @@ def characterise(profile, device, corner=None, *, pdk_root=None, out_dir=".",
             "(see docs/spectre.md)."
         )
 
-    profile, device, _ = _device_and_setup(profile, device)
+    profile, device, setup = _device_and_setup(profile, device)
+
+    # Spectre runs here, in the deck's own folder, so a relative root is
+    # taken from the current folder, or a profile's from the profile's
+    # folder, as for ngspice, where `moslut spectre deck` keeps the path
+    # as it is written for the machine that will run it.
+    if _root(profile, setup, pdk_root)[0]:
+        pdk_root = profile.local_root(pdk_root)
+
     corner = corner or device.corners[0]
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)

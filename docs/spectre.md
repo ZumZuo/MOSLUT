@@ -275,7 +275,11 @@ moslut characterise mypdk.toml --simulator spectre --device nfet_03v3 \
 ```
 
 which writes the deck into a temporary folder, runs `run.sh` there,
-reads the results and writes the table into `tables/`. With
+reads the results and writes the table into `tables/`. As Spectre then
+runs on this machine, in the deck's own folder, a relative `--pdk-root`
+or `PDK_ROOT` is taken from the current folder, and a relative
+`pdk_root` in the profile from the profile's folder, as for ngspice
+([ngspice.md](ngspice.md) §2), and the deck names the absolute path. With
 `--keep-raw` the deck and its results are kept next to the table, in a
 folder named after it, which is worth doing for a first run so that
 the logs are there to look at. Running the command again then carries
