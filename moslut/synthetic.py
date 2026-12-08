@@ -6,7 +6,9 @@ The law is EKV-style, so its gm/ID is known analytically, falls
 strictly with VGS and is bounded above by 1/(n*phi_t), which is the
 same qualitative behaviour the characterised devices show. As it is
 closed form, the tests can assert exact values rather than plausible
-ones. It is not a real process, and the tables it writes say so.
+ones. The pair that `moslut ui --demo` serves adds a triode region and
+a weaker PFET to it, through options of build_arrays() that the tests
+leave off. It is not a real process, and the tables it writes say so.
 """
 
 from pathlib import Path
@@ -142,13 +144,55 @@ def _body_factor(VSB):
     return GAMMA_BODY / (2.0 * np.sqrt(VSB + PHI_F2))
 
 
+def _forward_reverse(*, W, L, VGS, VDS, VSB, current_factor=1.0):
+    """
+    ID, gm and gds of the law with its reverse inversion charge, which
+    gives the device a triode region.
+
+    The EKV current is i0 (q_f^2 - q_r^2), where the reverse charge q_r
+    is the forward one read at the drain, with x reduced by
+    VDS/(2 phi_t). Once VDS is past about (VGS - VTH)/n in strong
+    inversion, or a few phi_t in weak inversion, q_r vanishes and the
+    law is the saturated one of analytic_id() times current_factor.
+    """
+
+    q, dq = _inversion(VGS, VSB)
+
+    x = (VGS - vth_of(VSB)) / (2.0 * N_SLOPE * PHI_T) - VDS / (2.0 * PHI_T)
+    q_r = np.logaddexp(0.0, x)
+    dq_r = 1.0 / (1.0 + np.exp(-x))
+
+    i0 = current_factor * 2.0 * N_SLOPE * MU_COX * PHI_T ** 2 * (W / L)
+
+    slope = LAMBDA * L_NORM / L
+    modulation = 1.0 + slope * VDS
+    charge = q ** 2 - q_r ** 2
+
+    current = i0 * charge * modulation
+    gm = i0 * (q * dq - q_r * dq_r) / (N_SLOPE * PHI_T) * modulation
+    gds = i0 * (q_r * dq_r / PHI_T * modulation + charge * slope)
+
+    return current, gm, gds
+
+
 # ----------------------------------------------------------------------
 # LUT construction
 # ----------------------------------------------------------------------
 
-def build_arrays(*, L, VSB, VDS, VGS, W=W_CHAR, extended=False):
+def build_arrays(
+    *, L, VSB, VDS, VGS, W=W_CHAR, extended=False, triode=False,
+    current_factor=1.0,
+):
     """
     Every quantity MOSLUT expects, on the (L, VSB, VDS, VGS) grid.
+
+    The defaults give the device the tests are written against, which
+    is always saturated, so that its gm/ID does not depend on VDS or L.
+    `triode` adds the reverse inversion charge, so the current falls
+    away below the saturation voltage as a real device's does, and the
+    saturation voltage is then taken as vov/n + 4 phi_t to match.
+    `current_factor` scales the current factor mu*Cox, as a lower hole
+    mobility does for a PFET. The demonstration pair uses both.
     """
 
     grid_l = L[:, None, None, None]
@@ -168,29 +212,45 @@ def build_arrays(*, L, VSB, VDS, VGS, W=W_CHAR, extended=False):
     grid_vds = np.broadcast_to(grid_vds, shape)
     grid_vgs = np.broadcast_to(grid_vgs, shape)
 
-    current = analytic_id(
-        W=W,
-        L=grid_l,
-        VGS=grid_vgs,
-        VDS=grid_vds,
-        VSB=grid_vsb,
-    )
+    if triode:
+        current, gm, gds = _forward_reverse(
+            W=W,
+            L=grid_l,
+            VGS=grid_vgs,
+            VDS=grid_vds,
+            VSB=grid_vsb,
+            current_factor=current_factor,
+        )
 
-    gm = analytic_gm(
-        W=W,
-        L=grid_l,
-        VGS=grid_vgs,
-        VDS=grid_vds,
-        VSB=grid_vsb,
-    )
+    else:
+        current = analytic_id(
+            W=W,
+            L=grid_l,
+            VGS=grid_vgs,
+            VDS=grid_vds,
+            VSB=grid_vsb,
+        )
 
-    gds = analytic_gds(
-        W=W,
-        L=grid_l,
-        VGS=grid_vgs,
-        VDS=grid_vds,
-        VSB=grid_vsb,
-    )
+        gm = analytic_gm(
+            W=W,
+            L=grid_l,
+            VGS=grid_vgs,
+            VDS=grid_vds,
+            VSB=grid_vsb,
+        )
+
+        gds = analytic_gds(
+            W=W,
+            L=grid_l,
+            VGS=grid_vgs,
+            VDS=grid_vds,
+            VSB=grid_vsb,
+        )
+
+        if current_factor != 1.0:
+            current = current * current_factor
+            gm = gm * current_factor
+            gds = gds * current_factor
 
     gmb = gm * _body_factor(grid_vsb)
 
@@ -198,6 +258,12 @@ def build_arrays(*, L, VSB, VDS, VGS, W=W_CHAR, extended=False):
 
     # vgsteff: the EKV effective overdrive, always positive.
     vov = 2.0 * N_SLOPE * PHI_T * q
+
+    # Where the channel pinches off at the drain, which for the law with
+    # a triode region is (VGS - VTH)/n in strong inversion and a few
+    # phi_t in weak inversion, and for the always-saturated one is taken
+    # at vov as before.
+    pinch = vov / N_SLOPE + 4.0 * PHI_T if triode else vov
 
     arrays = {
         "ID": current,
@@ -229,20 +295,20 @@ def build_arrays(*, L, VSB, VDS, VGS, W=W_CHAR, extended=False):
     # saturation, and why leaving the overlap out removes the Miller
     # effect, so without this factor the fixture would understate the
     # error that the real data shows.
-    triode = np.clip(
-        1.0 - grid_vds / np.maximum(vov, 1e-9),
+    below = np.clip(
+        1.0 - grid_vds / np.maximum(pinch, 1e-9),
         0.0,
         1.0,
     )
 
     off_diagonal = {
         "g": {
-            "d": 0.05 * c_total * inv * triode,
+            "d": 0.05 * c_total * inv * below,
             "s": 0.60 * c_total * inv,
             "b": 0.30 * c_total * dep,
         },
         "d": {
-            "g": 0.20 * c_total * inv * triode,
+            "g": 0.20 * c_total * inv * below,
             "s": 0.15 * c_total * inv,
             "b": 0.08 * c_total * dep,
         },
@@ -301,7 +367,7 @@ def build_arrays(*, L, VSB, VDS, VGS, W=W_CHAR, extended=False):
         )
 
         arrays["QINV"] = c_total * vov
-        arrays["VDSAT"] = vov + 2.0 * PHI_T
+        arrays["VDSAT"] = pinch if triode else vov + 2.0 * PHI_T
         arrays["VDSEFF"] = np.minimum(grid_vds, arrays["VDSAT"])
 
         # Impact ionisation: negligible until VDS is well past vdsat.
@@ -325,6 +391,11 @@ DEMO_CONSTANTS = {
     "nfet": {"avt": 5.0e-9, "abeta": 1.0e-8},
     "pfet": {"avt": 6.0e-9, "abeta": 1.2e-8},
 }
+
+# The PFET's current factor against the NFET's, as holes are less
+# mobile than electrons (the SKY130 and GF180MCU PFETs carry about a
+# quarter to a third of the NFET's current density at the same gm/ID).
+DEMO_PFET_CURRENT_FACTOR = 0.4
 
 DEMO_NOTE = (
     "A synthetic demonstration device from moslut.synthetic, which follows "
@@ -350,7 +421,9 @@ def write_demo(directory):
     `directory` and return their paths as {"nfet": ..., "pfet": ...}.
 
     The tables carry the extended set of arrays, the supply and the
-    Pelgrom constants, and their technology is "synthetic".
+    Pelgrom constants, and their technology is "synthetic". Unlike the
+    tests' device, both have a triode region, and the PFET carries
+    DEMO_PFET_CURRENT_FACTOR of the NFET's current.
     """
 
     from . import database
@@ -359,12 +432,18 @@ def write_demo(directory):
     directory.mkdir(parents=True, exist_ok=True)
 
     axes = demo_axes()
-    arrays = build_arrays(**axes, extended=True)
     L = axes["L"]
 
     paths = {}
 
-    for device, wint in (("nfet", WINT_NFET), ("pfet", WINT_PFET)):
+    for device, wint, factor in (
+        ("nfet", WINT_NFET, 1.0),
+        ("pfet", WINT_PFET, DEMO_PFET_CURRENT_FACTOR),
+    ):
+        arrays = build_arrays(
+            **axes, extended=True, triode=True, current_factor=factor,
+        )
+
         paths[device] = database.write(
             directory / f"synthetic_{device}_demo_typical.npz",
             axes=axes,

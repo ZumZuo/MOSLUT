@@ -1765,6 +1765,84 @@ def test_the_demo_pair_is_a_synthetic_schema_2_table(tmp_path):
     assert lut.has("cgd_tot")
 
 
+def test_the_demo_pair_has_a_triode_region_and_a_weaker_pfet(tmp_path):
+    from moslut.lut import MOSLUT
+    from moslut.synthetic import DEMO_PFET_CURRENT_FACTOR, write_demo
+
+    paths = write_demo(tmp_path)
+    nfet = MOSLUT.load(paths["nfet"])
+    pfet = MOSLUT.load(paths["pfet"])
+
+    # A device driven hard carries 80 % of its saturation current at
+    # VDS = 0.1 V without a triode region, and now carries far less.
+    def current(lut, VDS):
+        return lut.lookup("id", L=nfet.L[3], VDS=VDS, VGS=3.3, VSB=0.0)
+
+    assert current(nfet, 0.1) < 0.1 * current(nfet, 3.3)
+    assert current(nfet, 0.3) < current(nfet, 1.0) < current(nfet, 2.0)
+
+    # The table's saturation voltage is where the current levels off.
+    vdsat = nfet.lookup("vdsat", L=nfet.L[3], VDS=1.0, VGS=3.3, VSB=0.0)
+    beyond = current(nfet, vdsat + 0.5) / current(nfet, vdsat)
+
+    assert 1.0 < beyond < 1.1
+
+    # At the same inversion level and in saturation, the PFET carries
+    # the smaller current density its lower mobility gives.
+    n = nfet.lookup_by_gmid(10, L=1e-6, VDS=1.2)
+    p = pfet.lookup_by_gmid(10, L=1e-6, VDS=1.2)
+
+    assert p["id_w"] / n["id_w"] == pytest.approx(
+        DEMO_PFET_CURRENT_FACTOR, rel=0.02,
+    )
+    assert p["ft"] < n["ft"]
+
+
+def test_the_triode_law_is_consistent_and_saturates_to_the_tests_law():
+    import numpy as np
+
+    from moslut import synthetic
+
+    grid = {
+        "L": np.array([0.3e-6, 1e-6]),
+        "VSB": np.array([0.0, 0.5]),
+        "VDS": np.linspace(0.05, 3.3, 66),
+        "VGS": np.linspace(0.0, 3.3, 67),
+    }
+
+    def law(**shifts):
+        shifted = {
+            name: axis + shifts.get(name, 0.0) for name, axis in grid.items()
+        }
+
+        return synthetic.build_arrays(
+            **shifted, extended=True, triode=True, current_factor=0.4,
+        )
+
+    plain = synthetic.build_arrays(**grid)
+    triode = law()
+
+    # gm and gds are the derivatives of ID, which a central difference
+    # of 1 uV gives to well within the tolerance.
+    step = 1e-6
+
+    for name, array in (("VGS", "GM"), ("VDS", "GDS")):
+        slope = (
+            law(**{name: step})["ID"] - law(**{name: -step})["ID"]
+        ) / (2.0 * step)
+
+        assert np.allclose(slope, triode[array], rtol=1e-5, atol=1e-18)
+
+    # Well past the saturation voltage it is the tests' law, scaled.
+    saturated = grid["VDS"][None, None, :, None] > triode["VDSAT"] + 0.3
+    saturated = np.broadcast_to(saturated, plain["ID"].shape)
+
+    assert saturated.any()
+    assert np.allclose(
+        triode["ID"][saturated], 0.4 * plain["ID"][saturated], rtol=1e-3,
+    )
+
+
 def test_demo_serves_the_synthetic_pair(monkeypatch, capsys):
     from moslut import ui
 

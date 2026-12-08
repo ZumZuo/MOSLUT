@@ -1165,6 +1165,23 @@ zero, that the intrinsic C<sub>gd</sub> collapses in saturation, so the
 Miller failure of §6.2 can be demonstrated, and that the NFET and PFET
 width offsets have opposite signs.
 
+The demonstration pair that `moslut ui --demo` serves comes from the
+same law with two options of `moslut.synthetic.build_arrays()` that the
+tests leave off. The first adds the reverse inversion charge, which
+gives the device a triode region,
+
+> I<sub>D</sub> = 2nµC<sub>ox</sub>(W/L)φ<sub>t</sub>² (q<sub>f</sub>² − q<sub>r</sub>²) · (1 + λV<sub>DS</sub>/L)
+
+where q<sub>f</sub> is the ln(1 + exp(...)) term above and q<sub>r</sub>
+is the same term with V<sub>DS</sub>/2φ<sub>t</sub> taken from its
+argument, so that q<sub>r</sub> vanishes and the law above is recovered
+once V<sub>DS</sub> is past about (V<sub>GS</sub>−V<sub>TH</sub>)/n,
+which the table then records as its V<sub>dsat</sub>. The second scales
+µC<sub>ox</sub>, which for the PFET is 0.4 times the NFET's, as its
+lower mobility gives. The tests keep the law without either, as they
+rely on its g<sub>m</sub>/I<sub>D</sub> being independent of
+V<sub>DS</sub> and L.
+
 ### 15.2 Properties asserted
 
 - the corner solve meets its target to 10⁻⁹, and its error against the
