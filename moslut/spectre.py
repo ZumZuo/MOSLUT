@@ -1419,7 +1419,7 @@ def read(folder, profile, device, corner=None, out=None, *, dtype="float32",
 # ----------------------------------------------------------------------
 
 def characterise(profile, device, corner=None, *, pdk_root=None, out_dir=".",
-                 keep_raw=False, spectre="spectre", dtype="float32",
+                 keep_raw=False, spectre=None, dtype="float32",
                  warn=None):
     """
     Write the deck, run it with Spectre on this machine, read the results
@@ -1430,13 +1430,25 @@ def characterise(profile, device, corner=None, *, pdk_root=None, out_dir=".",
     folder named after the table, and otherwise they are deleted. A run
     in a folder that is kept carries on where the last one stopped, as
     long as the deck is the same, and starts again when it isn't.
+
+    `spectre` is the command, which defaults to what SPECTRE names and
+    then to spectre on the PATH, as for run.sh.
     """
+
+    named = spectre is None and bool(os.environ.get("SPECTRE"))
+
+    if spectre is None:
+        spectre = os.environ.get("SPECTRE") or "spectre"
 
     command = shutil.which(spectre)
 
     if command is None:
         raise RuntimeError(
-            f"'{spectre}' is not on PATH, so moslut can't run Spectre here. "
+            (
+                f"SPECTRE names '{spectre}', which is not a command here"
+                if named else f"'{spectre}' is not on PATH"
+            )
+            + ", so moslut can't run Spectre here. "
             f"If Spectre is on another machine, write the deck here with "
             f"'moslut spectre deck', run its run.sh where Spectre is, copy "
             f"the results back and read them with 'moslut spectre read' "
@@ -1477,10 +1489,10 @@ def characterise(profile, device, corner=None, *, pdk_root=None, out_dir=".",
 
         save_deck(files, folder)
 
+        # The script is run from its own folder, so we give its name
+        # alone, which also holds when out_dir is relative.
         environment = dict(os.environ, SPECTRE=command)
-        result = subprocess.run(
-            ["sh", str(folder / "run.sh")], env=environment, cwd=folder
-        )
+        result = subprocess.run(["sh", "run.sh"], env=environment, cwd=folder)
 
         if result.returncode != 0:
             raise RuntimeError(

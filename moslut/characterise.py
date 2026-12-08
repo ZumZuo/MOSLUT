@@ -1792,6 +1792,7 @@ def _run(job):
             pdk_root=options["pdk_root"],
             out_dir=options["out_dir"],
             keep_raw=options["keep_raw"],
+            warn=spectre._print_warning,
         )
 
     return characterise(profile, device, corner, **options)

@@ -1529,6 +1529,7 @@ def test_spectre_is_handed_to_its_own_module(tmp_path, monkeypatch):
     spectre.characterise = (
         lambda *args, **options: calls.append((args, options)) or "t.npz"
     )
+    spectre._print_warning = print
 
     monkeypatch.setitem(sys.modules, "moslut.spectre", spectre)
 
@@ -1560,6 +1561,7 @@ device = "M1"
     assert args[1].name == "nfet_03v3" and args[2] == "typical"
     assert options == {
         "pdk_root": "/x", "out_dir": str(tmp_path), "keep_raw": False,
+        "warn": print,
     }
 
     # gf180mcu itself has no Spectre setup, which is refused before

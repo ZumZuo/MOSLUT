@@ -277,10 +277,13 @@ folder named after it, which is worth doing for a first run so that
 the logs are there to look at. Running the command again then carries
 on where the last run stopped, as long as the deck is the same, while
 a deck that has changed (after an edit of the profile, say) has its old
-results deleted and is run again. When `spectre` is not on the PATH, the
-command says so and points at the split path of sections 3 to 5. From
-Python, the same is `moslut.spectre.characterise(profile, device,
-corner, pdk_root=..., out_dir=..., keep_raw=...)`.
+results deleted and is run again. Spectre is called as `run.sh` calls
+it, so `SPECTRE` names the command when it is set (and `SPECTRE_FLAGS`
+is added to every run), and otherwise it is `spectre` on the PATH. When
+neither is there, the command says so and points at the split path of
+sections 3 to 5. From Python, the same is
+`moslut.spectre.characterise(profile, device, corner, pdk_root=...,
+out_dir=..., keep_raw=...)`.
 
 ## 7. Signs, units and capacitance
 

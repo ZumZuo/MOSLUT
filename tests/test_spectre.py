@@ -1131,6 +1131,87 @@ def test_characterise_starts_a_kept_deck_again_once_it_has_changed(profile, tmp_
     _assert_table(path, expected, "nfet")
 
 
+def test_characterise_takes_the_command_that_spectre_names(profile, tmp_path, fake_spectre, monkeypatch):
+    environment, expected, calls = fake_spectre
+
+    for key in ("FAKE_LOG", "FAKE_STASH", "FAKE_FAIL"):
+        monkeypatch.setenv(key, environment[key])
+
+    # SPECTRE names the fake, which is not on PATH, while the spectre on
+    # PATH is another one that fails, and SPECTRE wins as it does for
+    # run.sh.
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "spectre").write_text("#!/bin/sh\necho 'the wrong spectre' >&2\nexit 3\n")
+    (other / "spectre").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{other}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("SPECTRE", str(tmp_path / "bin" / "spectre"))
+
+    path = spectre.characterise(
+        profile, "nfet_03v3", "typical", pdk_root="/pdk", out_dir=tmp_path / "out",
+        keep_raw=True, dtype="float64",
+    )
+
+    _assert_table(path, expected, "nfet")
+    assert calls.read_text().count("-raw") == 3
+
+    # A SPECTRE that names nothing is reported as such.
+    monkeypatch.setenv("SPECTRE", str(tmp_path / "nothing"))
+
+    with pytest.raises(RuntimeError, match="SPECTRE names .*nothing', which is not a command here"):
+        spectre.characterise(profile, "nfet_03v3", pdk_root="/pdk", out_dir=tmp_path)
+
+
+def test_characterise_keeps_the_deck_in_a_relative_folder(profile, tmp_path, fake_spectre, monkeypatch):
+    environment, expected, _ = fake_spectre
+
+    for key in ("PATH", "FAKE_LOG", "FAKE_STASH", "FAKE_FAIL"):
+        monkeypatch.setenv(key, environment[key])
+
+    monkeypatch.chdir(tmp_path)
+
+    for out_dir in (".", "tables"):
+        path = spectre.characterise(
+            profile, "nfet_03v3", "typical", pdk_root="/pdk", out_dir=out_dir,
+            keep_raw=True, dtype="float64",
+        )
+
+        _assert_table(path, expected, "nfet")
+        assert (tmp_path / out_dir / "demo_nfet_03v3_typical_spectre" / "results" / "L002.raw.gz").is_file()
+
+
+def test_the_characterise_command_prints_the_warnings_plainly(tmp_path, fake_spectre, monkeypatch, capsys):
+    from moslut import characterise
+
+    environment, _, _ = fake_spectre
+
+    for key in ("PATH", "FAKE_LOG", "FAKE_STASH", "FAKE_FAIL"):
+        monkeypatch.setenv(key, environment[key])
+
+    # Results without vth, which the reader warns about.
+    values, _ = _spectre_values("nfet")
+
+    for index in range(len(L)):
+        nutbin.write(
+            tmp_path / "stash" / f"L{index:03d}.raw",
+            _length_plots(values, index, "nfet", [n for n in spectre.SAVED if n != "vth"]),
+            title=_title("nfet", index),
+        )
+
+    (tmp_path / "demo.toml").write_text(_profile_text())
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", spectre.SpectreWarning)
+        status = characterise.main(
+            [str(tmp_path / "demo.toml"), "--simulator", "spectre", "--device",
+             "nfet_03v3", "--corner", "typical", "--pdk-root", "/pdk",
+             "--out", str(tmp_path / "out")]
+        )
+
+    assert status == 0
+    assert "warning: L000.raw.gz has no M1:vth" in capsys.readouterr().err
+
+
 def test_characterise_without_spectre_points_at_the_split_path(profile, tmp_path):
     with pytest.raises(RuntimeError, match="moslut spectre deck.*moslut spectre read"):
         spectre.characterise(
