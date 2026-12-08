@@ -61,7 +61,7 @@ Built and verified on **Ubuntu 26.04** with:
 | Magic | 8.3 | layout editing and extraction |
 | KLayout | 0.29 | layout viewing and DRC |
 | Netgen | 1.5 | LVS |
-| Python | 3.14 | tooling (3.11 or later is sufficient) |
+| Python | 3.14 | tooling (moslut needs 3.9 or later) |
 
 **ngspice 42 or later is required.** Earlier versions do not report the
 BSIM4 instance parameters that the characterisation flow saves, and the
