@@ -200,6 +200,32 @@ FILLED = {
 
 
 @pytest.mark.parametrize("simulator", ["ngspice", "spectre"])
+def test_the_template_names_only_the_checks_its_profile_passes(
+    tmp_path, simulator, capsys,
+):
+    text = pdk_tools.template(simulator)
+    named = re.findall(r"(?m)^#\s+moslut pdk (\w+) mypdk\.toml$", text)
+
+    for placeholder, value in FILLED.items():
+        text = text.replace(placeholder, value)
+
+    filled = tmp_path / "mypdk.toml"
+    filled.write_text(text)
+
+    assert cli.main(["pdk", "show", str(filled)]) == 0
+
+    if simulator == "ngspice":
+        assert named == ["show", "probe"]
+        return
+
+    # probe runs ngspice, so it refuses a profile with only [spectre],
+    # and the Spectre template used to tell us to run it all the same.
+    assert named == ["show"]
+    assert cli.main(["pdk", "probe", str(filled)]) == 1
+    assert "has no setup for ngspice" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("simulator", ["ngspice", "spectre"])
 def test_the_template_loads_once_it_is_filled_in(tmp_path, simulator, capsys):
     assert cli.main(["pdk", "template", "--simulator", simulator]) == 0
 

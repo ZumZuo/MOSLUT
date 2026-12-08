@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import math
 import re
+import string
 import subprocess
 import sys
 import tempfile
@@ -269,13 +270,46 @@ def describe(profile):
 # template
 # ----------------------------------------------------------------------
 
-_TEMPLATE_HEAD = '''\
+# The parts of the head that differ between the simulators, as moslut
+# pdk probe runs ngspice and so refuses a profile with only [spectre].
+_TEMPLATE_PARTS = {
+    "ngspice": {
+        "checks": """\
+#     moslut pdk show mypdk.toml
+#     moslut pdk probe mypdk.toml
+#""",
+        "root": """\
+# the --pdk-root option. For ngspice, a relative path is taken from the
+# folder of this file.""",
+        "bins": """\
+# every length in L, and the lengths should stay inside the bins too
+# (moslut pdk probe checks both ends). Pelgrom constants can be given
+# as avt (V m) and abeta (m), the single-device coefficients.""",
+    },
+    "spectre": {
+        "checks": """\
+#     moslut pdk show mypdk.toml
+#
+# while the device name is checked by run.sh on the first length it
+# runs, as moslut pdk probe runs ngspice and needs an [ngspice] table
+# (see docs/spectre.md).
+#""",
+        "root": """\
+# the --pdk-root option. A relative path is taken from the folder of
+# this file when Spectre runs on this machine, while a deck written for
+# another machine keeps the path as it is written.""",
+        "bins": """\
+# every length in L, and the lengths should stay inside the bins too.
+# Pelgrom constants can be given as avt (V m) and abeta (m), the
+# single-device coefficients.""",
+    },
+}
+
+_TEMPLATE_HEAD = string.Template('''\
 # A moslut PDK profile. Fill in everything in <angle brackets>, save it
 # as, for example, mypdk.toml and check it with
 #
-#     moslut pdk show mypdk.toml
-#     moslut pdk probe mypdk.toml
-#
+$checks
 # All values are in SI units, so 0.5 um is written 0.5e-6. The voltages
 # are magnitudes measured from the source, so for a PFET VGS is V_SG,
 # VDS is V_SD and VSB is V_BS, and they are positive for both types.
@@ -286,8 +320,7 @@ _TEMPLATE_HEAD = '''\
 name = "<short name, which goes into the table file names>"
 description = "<one line about the PDK>"
 # The folder the PDK is installed in. Leave it out to use PDK_ROOT or
-# the --pdk-root option. For ngspice, a relative path is taken from the
-# folder of this file.
+$root
 # pdk_root = "/path/to/pdks"
 
 [defaults]
@@ -297,9 +330,7 @@ temperature = 27.0
 corners = ["typical", "ff", "ss", "fs", "sf"]
 
 # One table per device. W should sit well inside one model bin for
-# every length in L, and the lengths should stay inside the bins too
-# (moslut pdk probe checks both ends). Pelgrom constants can be given
-# as avt (V m) and abeta (m), the single-device coefficients.
+$bins
 
 [devices.<nfet name>]
 type = "nfet"
@@ -320,7 +351,7 @@ L = { start = <shortest length in metres>, stop = <longest length in metres>, po
 VGS = { start = 0.0, stop = <supply in volts>, step = 0.01 }
 VDS = { start = 0.05, stop = <supply in volts>, step = 0.05 }
 VSB = { start = 0.0, stop = <largest body bias in volts>, step = 0.2 }
-'''
+''')
 
 _TEMPLATE_NGSPICE = '''
 # How ngspice simulates these devices.
@@ -397,7 +428,7 @@ def template(simulator="ngspice"):
 
     body = _TEMPLATE_NGSPICE if simulator == "ngspice" else _TEMPLATE_SPECTRE
 
-    return _TEMPLATE_HEAD + body
+    return _TEMPLATE_HEAD.substitute(_TEMPLATE_PARTS[simulator]) + body
 
 
 # ----------------------------------------------------------------------
