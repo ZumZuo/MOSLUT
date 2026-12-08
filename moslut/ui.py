@@ -5004,6 +5004,8 @@ class Api:
                 "sigma": f"{row['sigma_id_rel'] * 100:.3f}",
                 "gain": f"{row['gm_gds']:.0f}",
                 "area": f"{row['area'] * 1e12:.2f}",
+                # The length chosen, which the page marks in the table.
+                "chosen": row is chosen,
             }
             for row in table
         ]

@@ -252,7 +252,11 @@ PAGE = r"""<!doctype html>
   td.key .at::after  { content: ")"; }
   td.key sub { font-size: 0.72em; }
   td.val { color: var(--ink); }
-  td.num { text-align: right; }
+  td.num, th.num { text-align: right; }
+  th.num { padding-left: 12px; }
+
+  /* The length Matching chose, in the table of every length. */
+  tr.chosen td { background: var(--mint-soft); color: var(--green-deep); }
 
   table.calc th {
     text-align: left;
@@ -2752,8 +2756,9 @@ async function runMatch() {
       device: v.device, corner: v.corner, target: v.target,
       rows: knownRows("match-form", "match-rows"),
     });
+    // Every column is a number, so its heading sits over its digits.
     const head = r.columns.map(c =>
-      `<th>${term(c.label, c.key, c.help)}${c.unit ? ` <span class="unit">[${c.unit}]</span>` : ""}` +
+      `<th class="num">${term(c.label, c.key, c.help)}${c.unit ? ` <span class="unit">[${c.unit}]</span>` : ""}` +
       `${c.note ? ` <span class="at">${c.note}</span>` : ""}</th>`).join("");
 
     el("match-out").innerHTML =
@@ -2762,7 +2767,7 @@ async function runMatch() {
       (r.note ? `<div class="note">${r.note}</div>` : "") +
       `<table><tr>${head}</tr>` +
       r.table.map(x =>
-        `<tr>` + r.columns.map(c =>
+        `<tr${x.chosen ? ` class="chosen"` : ""}>` + r.columns.map(c =>
           `<td class="num">${x[c.key]}</td>`).join("") + `</tr>`).join("") +
       `</table>`;
   } catch (e) { fail("match-out", e); }
