@@ -778,6 +778,15 @@ def _note_capacitance_source(result, kit, groups, metrics, either=()):
         warn(result, f"{text} ignored rather than counted twice")
 
 
+def _hertz(value):
+    """A frequency as the messages give it, in MHz or GHz."""
+
+    if value >= 1e9:
+        return f"{value / 1e9:.4g} GHz"
+
+    return f"{value / 1e6:.4g} MHz"
+
+
 def _single_pole_note(result):
     assume(
         result,
@@ -1783,10 +1792,33 @@ def source_follower(
 
         radicand = (m1["gm"] * (C_out + C_gs)) ** 2 - 2.0 * (G_out * C_gs) ** 2
 
-        if radicand > 0.0:
-            bandwidth["f_3db"] = float(
-                m1["gm"] * G_out / (TWO_PI * np.sqrt(radicand))
+        # With little load, the gain at high frequency is only just below
+        # Av / sqrt(2), so the crossing falls far out on the flat part of
+        # the response, where a few per cent of error in gm or in a
+        # capacitance moves it a long way, and it can lie above the
+        # device's ft (7.06 GHz on the NFET at the interface's defaults
+        # with no C_L, where ft is 0.94 GHz and ngspice gives 8.83 GHz).
+        # The table's quasi-static capacitances are no longer a model of
+        # the device there, so we leave such an f_3db out. The ft is that
+        # of cgg_tot when the table can give it, else of the intrinsic
+        # cgg.
+        ft = m1.get("ft", m1.get("ft_est"))
+
+        f_3db = (
+            m1["gm"] * G_out / (TWO_PI * np.sqrt(radicand))
+            if radicand > 0.0 else None
+        )
+
+        if f_3db is not None and ft is not None and f_3db > ft:
+            warn(
+                result,
+                f"f_3db is left out, as it would lie at {_hertz(f_3db)}, "
+                f"above the follower's f_T of {_hertz(ft)}, where the "
+                f"quasi-static model of its capacitances does not hold",
             )
+
+        elif f_3db is not None:
+            bandwidth["f_3db"] = float(f_3db)
 
         else:
             warn(

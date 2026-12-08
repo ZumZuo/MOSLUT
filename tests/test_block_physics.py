@@ -844,6 +844,55 @@ def test_follower_without_a_load_can_have_no_f_3db(device, extended_kit):
 
 
 @pytest.mark.parametrize("device", ["n", "p"])
+def test_follower_leaves_out_an_f_3db_above_its_ft(device, extended_kit):
+    lut = extended_kit.device(device)
+
+    # With a few femtofarads of load the gain at high frequency is just
+    # below Av / sqrt(2), so the crossing lies far out, above the
+    # device's ft, where the quasi-static capacitances don't hold.
+    result = blocks.source_follower(
+        extended_kit, device=device, ID=50e-6, gm_id=15.0, L=lut.L[1],
+        VDS=1.5, CL=10e-15, VSB=0.3,
+    )
+
+    m1 = result["devices"]["M1"]
+    coupling = _gate_coupling(m1, False)
+
+    C_out = result["C_out"]
+    G_out = result["G_out"]
+    gm = result["gm"]
+
+    f_3db = gm * G_out / (
+        TWO_PI
+        * np.sqrt((gm * (C_out + coupling)) ** 2 - 2 * (G_out * coupling) ** 2)
+    )
+
+    assert f_3db > m1["ft"]
+    assert _follower_gain(result, coupling, f_3db) == pytest.approx(
+        result["Av"] / np.sqrt(2.0), rel=1e-9,
+    )
+
+    assert "f_3db" not in result
+
+    (warning,) = [w for w in result["warnings"] if w.startswith("f_3db")]
+
+    assert warning == (
+        f"f_3db is left out, as it would lie at {f_3db / 1e9:.4g} GHz, "
+        f"above the follower's f_T of {m1['ft'] / 1e9:.4g} GHz, where the "
+        f"quasi-static model of its capacitances does not hold"
+    )
+    assert not any("gate-source zero" in a for a in result["assumptions"])
+
+    # With a load that brings it below ft, it is given.
+    loaded = blocks.source_follower(
+        extended_kit, device=device, ID=50e-6, gm_id=15.0, L=lut.L[1],
+        VDS=1.5, CL=30e-15, VSB=0.3,
+    )
+
+    assert loaded["f_3db"] < loaded["devices"]["M1"]["ft"]
+
+
+@pytest.mark.parametrize("device", ["n", "p"])
 def test_follower_with_its_bulk_tied_carries_the_drain_junction(
     device, extended_kit,
 ):

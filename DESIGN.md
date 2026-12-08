@@ -1125,7 +1125,15 @@ C<sub>gs</sub>/(C<sub>out</sub> + C<sub>gs</sub>), is within 3 dB of
 A<sub>v</sub>, so the gain never falls by 3 dB and the block leaves
 f<sub>3dB</sub> out with a warning, which happens for a wide device with
 little load (the 158 µm PFET at the interface's defaults with no
-C<sub>L</sub>, for example). The matrix is not symmetric, so the
+C<sub>L</sub>, for example). With a little more load the gain does fall
+by 3 dB, however the crossing then lies far out on the flat part of the
+response, where a few per cent of error in g<sub>m</sub> moves it a long
+way, and it can lie above the device's f<sub>T</sub>, where the table's
+quasi-static capacitances are no longer a model of the device, so the
+block leaves out an f<sub>3dB</sub> above f<sub>T</sub> with a warning
+as well (the NFET at the interface's defaults with no C<sub>L</sub>
+would give 7.06 GHz, where its f<sub>T</sub> is 0.94 GHz and ngspice
+gives 8.83 GHz). The matrix is not symmetric, so the
 coupling is not the gate row's C<sub>gs</sub>, and on that PFET it is
 263 fF where the gate row gives 420 fF, which is a large part of the
 474 fF that the device puts on its node with the gate held. Taking the pole of C<sub>out</sub>
