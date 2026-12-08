@@ -538,6 +538,9 @@ def test_characterise_takes_the_options_of_moslut_characterise(
             "--l-multiplier", "1.5",
             "--vsb", ",".join(str(value) for value in SMALL_VSB),
             "--corner", "ff",
+            "--model", "nfet_03v3",
+            "--technology", "gf180mcu",
+            "--width", "2.8e-6",
             "--quiet",
         ]
     ) == 0

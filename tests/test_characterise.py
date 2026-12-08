@@ -293,9 +293,13 @@ def test_cli_defaults_convert_a_sweep_on_the_profile_grid(tmp_path, device):
 
     out = tmp_path / "lut.npz"
 
-    assert main(
-        [device, "--raw", str(raw), "--out", str(out), "--quiet"]
-    ) == 0
+    # The grid comes from the defaults, while the description has to be
+    # given, as the RAW file doesn't record it.
+    assert main([
+        device, "--raw", str(raw), "--out", str(out), "--quiet",
+        "--model", f"{device}_03v3", "--technology", "gf180mcu",
+        "--width", "2.8e-6",
+    ]) == 0
 
     with np.load(out) as data:
         assert np.allclose(data["L"], grid["lengths"], rtol=1e-12)
@@ -950,7 +954,15 @@ def test_from_raw_with_a_profile(tmp_path, capsys):
 @pytest.mark.parametrize(
     "arguments, message",
     [
-        (["nfet"], "Read as nfet, "),
+        (
+            ["nfet", "--model", "n", "--technology", "t", "--width", "1e-6"],
+            "Read as nfet, ",
+        ),
+        (
+            ["pfet", "--model", "p", "--technology", "t", "--width", "1e-6",
+             "--device-path", "m.xm1.m1"],
+            "for the device m.xm1.m1",
+        ),
         (
             ["--profile", "gf180mcu", "--device", "nope", "--corner", "ss"],
             "no device 'nope'",
@@ -1017,6 +1029,44 @@ def test_from_raw_with_a_profile_needs_the_corner(tmp_path, capsys):
     ]) == 0
 
     assert MOSLUT(out).corner == "ss"
+
+
+def test_from_raw_without_a_profile_needs_the_description(tmp_path, capsys):
+    # Nothing in a RAW file says which PDK, model or width it was
+    # simulated with, so a table of another PDK can't be labelled as a
+    # GF180MCU one at 2.8 um.
+    raw = write_sweep(
+        tmp_path / "sweep.raw",
+        lengths=SMALL_LENGTHS,
+        vsb_values=SMALL_VSB,
+        titled=True,
+        device_path="m.xm1.msmall__nch",
+    )
+
+    out = tmp_path / "t.npz"
+
+    with pytest.raises(SystemExit) as caught:
+        main(["nfet", "--from-raw", str(raw), "--out", str(out), "--quiet"])
+
+    assert caught.value.code == 2
+    assert (
+        "without --profile, give --model, --technology, --width"
+        in capsys.readouterr().err
+    )
+
+    assert main([
+        "nfet", "--from-raw", str(raw), "--out", str(out), "--quiet",
+        "--model", "small__nch", "--technology", "small", "--width", "10e-6",
+        "--device-path", "m.xm1.msmall__nch",
+    ]) == 0
+
+    lut = MOSLUT(out)
+
+    assert (lut.technology, lut.model, lut.corner) == (
+        "small", "small__nch", "unspecified",
+    )
+    assert lut.W == 10e-6
+    assert lut.W_eff == pytest.approx(W_EFFECTIVE)
 
 
 def _small_profile(tmp_path, device="m.xm1.m{model}", instance=None):

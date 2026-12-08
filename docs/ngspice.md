@@ -180,7 +180,11 @@ without running ngspice again, with the `--from-raw RAW` form of the
 command, which keeps the build options that `moslut-characterise` took
 before (`moslut characterise --help` lists them). With `--profile` it
 also needs `--device` and `--corner`, as the RAW file doesn't record
-the corner it was simulated at.
+the corner it was simulated at. Without `--profile` it needs the device
+type, `--model`, `--technology` and `--width` instead, as the RAW file
+doesn't record which PDK or width it was simulated with either, and
+`--device-path` when ngspice reported the device at another name than
+`m.xm1.m0`.
 
 The corners are the names in the profile's `[defaults]` (or in a
 device's own table), and the `[ngspice] corners` table maps each of

@@ -671,7 +671,8 @@ def build_lut(
         raise ValueError(
             f"The RAW file has no {', '.join(absent)} for the device "
             f"{path}, or ngspice wrote them as zeros because the device "
-            f"doesn't report them. Check the device name in the profile."
+            f"doesn't report them. Check the device path, which is the "
+            f"profile's [ngspice] device, or --device-path of --from-raw."
         )
 
     missing = [
@@ -1270,8 +1271,11 @@ def _from_raw_main(argv, prog):
         description=(
             "Build a MOS LUT .npz from an ngspice RAW sweep (binary or "
             "ASCII). With --profile, the device, its grid and its "
-            "description come from the PDK profile, and otherwise the "
-            "grid options default to what the old GF180MCU decks swept."
+            "description come from the PDK profile. Otherwise the device "
+            "type, --model, --technology and --width describe the table, "
+            "as the RAW file doesn't record them, and a RAW file written "
+            "without moslut's plot titles is placed on the grid of the "
+            "options, which default to what the old GF180MCU decks swept."
         ),
     )
 
@@ -1313,19 +1317,28 @@ def _from_raw_main(argv, prog):
     parser.add_argument(
         "--model",
         default=None,
-        help="PDK model name (default: <device_type>_03v3)",
+        help="the PDK model name (needed without --profile)",
     )
 
     parser.add_argument(
         "--technology",
-        default="gf180mcu",
+        default=None,
+        help="the name of the PDK, such as gf180mcu (needed without "
+        "--profile)",
     )
 
     parser.add_argument(
         "--width",
         type=float,
-        default=2.8e-6,
-        help="characterisation width in m (default: 2.8e-6)",
+        default=None,
+        help="the width the deck simulated, in m (needed without --profile)",
+    )
+
+    parser.add_argument(
+        "--device-path",
+        default="m.xm1.m0",
+        help="the name ngspice gave the device's operating point, without "
+        "--profile (default: m.xm1.m0, as in the GF180MCU decks)",
     )
 
     parser.add_argument(
@@ -1418,6 +1431,26 @@ def _from_raw_main(argv, prog):
     if not args.profile and args.device_type is None:
         parser.error("give the device type (nfet or pfet) or --profile")
 
+    # Without a profile, nothing in the RAW file says which PDK, model
+    # or width it was simulated with, and a wrong width would move every
+    # width that is sized from the table, so we don't assume them.
+    if not args.profile:
+        needed = [
+            option
+            for option, value in (
+                ("--model", args.model),
+                ("--technology", args.technology),
+                ("--width", args.width),
+            )
+            if value is None
+        ]
+
+        if needed:
+            parser.error(
+                f"without --profile, give {', '.join(needed)}, as the RAW "
+                f"file doesn't record them"
+            )
+
     try:
         if args.profile:
             from . import pdk as _pdk
@@ -1439,7 +1472,8 @@ def _from_raw_main(argv, prog):
         else:
             built = build_lut(
                 device_type=args.device_type,
-                model=args.model or f"{args.device_type}_03v3",
+                device_path=args.device_path,
+                model=args.model,
                 technology=args.technology,
                 W_char=args.width,
                 L_min=args.l_min,
