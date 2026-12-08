@@ -569,7 +569,11 @@ PAGE = r"""<!doctype html>
 
   #chart-traces { min-height: 26px; }
 
-  #chart-traces .chip { cursor: pointer; }
+  #chart-traces .chip { cursor: pointer; font-family: inherit; line-height: inherit; }
+
+  /* An option says a few words on its quantity, which the closed
+     dropdown of a narrow row cuts short. */
+  .oprow select, .slot select { text-overflow: ellipsis; }
 
   .chart .tip u { text-decoration: none; }
 
@@ -1332,7 +1336,8 @@ function factOptions(current, device, matching) {
   // A row keeps what it names when the device changes, and the server
   // says if the new device's table lacks it.
   if (current && !offered.includes(current)) offered.push(current);
-  const option = v => `<option${v === current ? " selected" : ""}>${v}</option>`;
+  const option = v =>
+    `<option value="${escapeHtml(v)}"${v === current ? " selected" : ""}>${optionText(v)}</option>`;
 
   const groups = {};
   ordered(offered).forEach(q => {
@@ -1345,6 +1350,20 @@ function factOptions(current, device, matching) {
     ROLE_GROUPS.filter(role => groups[role]).map(role =>
       `<optgroup label="${roleLabel(role)}">` +
       groups[role].map(option).join("") + `</optgroup>`).join("");
+}
+
+// A quantity's option in a dropdown, with a few words on what it is, as
+// its name alone (gm_gds, cgg_tot) doesn't say it. The names a row is
+// most often given (gm/ID, L, ID and the like) read well alone, and so
+// keep the closed dropdown short.
+const PLAIN_OPTIONS = ["gm/ID", "VGS", "L", "ID", "W", "VDS", "VSB"];
+
+function optionText(quantity) {
+  const found = HELP && HELP.quantities[quantity];
+  if (!found || !found.short || PLAIN_OPTIONS.includes(quantity)) {
+    return escapeHtml(quantity);
+  }
+  return `${escapeHtml(quantity)} (${escapeHtml(found.short)})`;
 }
 
 // One line under a row, on what its quantity is and what it sets, where
@@ -1821,7 +1840,7 @@ function renderChartForm() {
   const others = quantitiesFor(c.device).filter(q => !SLOT_VARIABLES.includes(q));
 
   const option = (v, current) =>
-    `<option${v === current ? " selected" : ""}>${v}</option>`;
+    `<option value="${escapeHtml(v)}"${v === current ? " selected" : ""}>${optionText(v)}</option>`;
 
   // A row keeps what it names when the device changes, and the server
   // says if the new device's table lacks it.
@@ -1857,10 +1876,17 @@ function renderChartForm() {
 function renderTraces() {
   const c = chart();
 
+  // A trace is labelled as its axis is, with its symbol, and an
+  // expression as it was typed.
+  const shown = q => {
+    const found = !q.startsWith("=") && HELP && HELP.quantities[q];
+    return found && found.symbol ? found.symbol : escapeHtml(traceName(q));
+  };
+
   el("chart-traces").innerHTML = c.quantities.length
     ? c.quantities.map(q =>
-        `<span class="chip on" data-trace="${escapeHtml(q)}"
-          title="remove">${escapeHtml(traceName(q))} &times;</span>`).join("")
+        `<button type="button" class="chip on" data-trace="${escapeHtml(q)}"
+          title="remove" aria-label="Take ${escapeHtml(traceName(q))} off the chart">${shown(q)} &times;</button>`).join("")
     : `<span class="muted">nothing yet</span>`;
 }
 

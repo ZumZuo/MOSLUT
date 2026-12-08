@@ -498,9 +498,35 @@ def _unit(text):
     return text.replace("^2", "²")
 
 
+# A few words on a quantity, for its option in a dropdown, where its
+# meaning is cut at its first aside, apart from these, whose meaning
+# would read the same as another's once cut.
+_SHORT = {
+    "ft_est": "fT from the intrinsic Cgg",
+    "vstar": "gm/ID as a voltage",
+    "cgg_w": "intrinsic Cgg per width",
+    "vdsat": "saturation voltage",
+    "vdseff": "effective drain voltage",
+}
+
+
+def _short(key, meaning):
+    if key in _SHORT:
+        return _SHORT[key]
+
+    if meaning.startswith("the "):
+        meaning = meaning[4:]
+
+    for aside in (" (", ", ", " which"):
+        meaning = meaning.split(aside)[0]
+
+    return meaning
+
+
 def describe(name):
     """
-    What a quantity is, as a dict with its "meaning", "unit",
+    What a quantity is, as a dict with its "meaning", "short" (a few
+    words for a dropdown), "unit",
     "formula" (for a derived quantity, else None), "source" ("stored",
     "derived", "axis" or "geometry") and "role", or None for a name
     that is no quantity.
@@ -531,6 +557,7 @@ def describe(name):
         "name": name,
         "key": key,
         "meaning": meaning,
+        "short": _short(key, meaning),
         "unit": _unit(unit),
         "formula": formula,
         "source": source,
