@@ -723,11 +723,24 @@ def calculation_row(key, *, at, section, context, expression=None):
                 "how": "The characterised width, as no row sets the width.",
             }
 
+        # r is the ratio of the widths, which the row's value gives
+        # through the power of the width that its quantity scales with.
+        p = calculator.width_power(width_by) if width_by else 1
+
+        if p == 1:
+            r = f"{by} over its value at the characterised width"
+        elif p == -1:
+            r = f"its value at the characterised width over {by}"
+        else:
+            r = (
+                f"({by} over its value at the characterised "
+                f"width)<sup>1/{p:g}</sup>"
+            )
+
         return {
             "what": what,
             "how": (
-                f"Solved for from {by}, as r = {by} over its value at the "
-                f"characterised width, W<sub>eff</sub> = r "
+                f"Solved for from {by}, as r = {r}, W<sub>eff</sub> = r "
                 f"W<sub>eff,char</sub> and W = W<sub>eff</sub> + ΔW."
             ),
         }
