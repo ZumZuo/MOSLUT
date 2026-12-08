@@ -174,7 +174,7 @@ CASES = {
     "differential_pair": (_pair, (), (), (), None),
     "cascode_stage": (
         _cascode,
-        ("C_x", "f_p2"),
+        ("C_x", "f_p2", "C_out", "f_3db"),
         ("Rout", "gain_boost", "Av_ideal_load", "Av_db", "gmb_cas", "f_3db"),
         ("gmb_cas",),
         "cgs_tot",
@@ -411,10 +411,31 @@ def test_print_design_skips_what_was_left_out(minimal_kit):
 # Every block on the totals table
 # ----------------------------------------------------------------------
 
+# The entries of the charge matrix and the overlap and junction terms,
+# which a table of totals lacks. We keep cgb, which is the whole of the
+# gate-bulk capacitance and so stands in for the stored CGB_TOT.
+MATRIX = tuple(
+    f"c{row}{column}" for row in "gdsb" for column in "gdsb"
+    if row + column != "gb"
+) + ("cgdo", "cgso", "capbd", "capbs")
+
+# The cases with a node that a table of totals can give only as the sum
+# of its terminal totals.
+TOTALS_NODES = {
+    "common_source_resistive",
+    "common_source_current_source",
+    "common_source_diode",
+    "source_follower_mos_tail",
+    "cascode_stage",
+    "ota_5t",
+    "telescopic_ota",
+}
+
+
 @pytest.mark.parametrize("device", ["n", "p"])
 @pytest.mark.parametrize("name", sorted(CASES))
 def test_block_on_the_totals_table_matches_the_extended_table(
-    name, device, totals_kit, extended_kit,
+    name, device, totals_kit, extended_kit, monkeypatch,
 ):
     run, capacitance, _, _, _ = CASES[name]
 
@@ -422,8 +443,29 @@ def test_block_on_the_totals_table_matches_the_extended_table(
     totals_kit = with_pelgrom(totals_kit)
     extended_kit = with_pelgrom(extended_kit)
 
-    full_result = run(extended_kit, device)
     totals_result = run(totals_kit, device)
+
+    # The totals table has no matrix, so its nodes add up the terminal
+    # totals, and we compare it with the extended table's devices with
+    # their matrix and parts taken away, which gives the same totals.
+    node_capacitance = blocks.node_capacitance
+
+    def without_matrix(device, node, **options):
+        bare = {
+            key: value for key, value in device.items() if key not in MATRIX
+        }
+
+        return node_capacitance(bare, node, **options)
+
+    monkeypatch.setattr(blocks, "node_capacitance", without_matrix)
+
+    full_result = run(extended_kit, device)
+
+    monkeypatch.undo()
+
+    upper = [w for w in totals_result["warnings"] if "upper estimate" in w]
+
+    assert len(upper) == (name in TOTALS_NODES)
 
     full = _metrics(full_result)
     totals = _metrics(totals_result)

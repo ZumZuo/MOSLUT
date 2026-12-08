@@ -42,7 +42,7 @@ while the [README](README.md) is the short introduction.
 | W<sub>eff</sub>, L<sub>eff</sub> | effective width and length as the model computes them |
 | W<sub>char</sub> | the width at which the device was characterised, 2.8 µm |
 | C<sub>xy</sub> | intrinsic charge-based capacitance, ∂Q<sub>x</sub>/∂V<sub>y</sub> |
-| C<sub>gd,ovl</sub>, C<sub>gs,ovl</sub> | gate–drain and gate–source overlap capacitance |
+| C<sub>gd,ovl</sub>, C<sub>gs,ovl</sub>, C<sub>gb,ovl</sub> | gate–drain, gate–source and gate–bulk overlap capacitance |
 | C<sub>db,junc</sub>, C<sub>sb,junc</sub> | drain– and source–bulk junction capacitance |
 | A<sub>VT</sub>, A<sub>β</sub> | Pelgrom coefficients for threshold and current factor |
 
@@ -437,8 +437,10 @@ diagonal entries are positive and the other entries of the gate row
 negative over most of the bias range, and every row sums to zero, as
 charge is conserved, so the stored arrays are not rectified. The overlap
 and junction capacitances, and the total capacitances of §6.1, are
-stored as positive values. The circuit formulas need magnitudes, so
-`design.cap()` does that conversion.
+stored as positive values. The terminal capacitances of the circuit
+formulas need magnitudes, so `design.cap()` does that conversion, while
+the capacitance of a node adds its entries of the matrix with their
+signs (§12.6).
 
 ---
 
@@ -568,15 +570,18 @@ Where an explicit load capacitance dominates a node the correction is
 small (the 5T OTA with a 2 pF load moves by about 1.4 %), however, for
 a self-loaded node, a mirror pole or a cascaded stage it is decisive.
 
-The blocks read every capacitance through `design.cap()`, and what they
+The blocks read each node through `design.node_capacitance()` (§12.6)
+and each terminal capacitance through `design.cap()`, and what they
 report depends on what each table can give. When every table gives the
 totals, stored or assembled, the Miller effect and the junction loading
-are modelled, which the assumptions of the result say. A table with only
-the intrinsic matrix still loads, and the blocks built on it warn that
-their capacitance-dependent results are optimistic, unless `kit.cgdo_n`
-or `kit.cgdo_p` stands in for the gate-drain overlap in a block that
-uses it. The kit value is added only for a table that cannot give
-C<sub>gd,total</sub>, and on a table that can, it is ignored with a
+are modelled, which the assumptions of the result say, and a table that
+stores the totals with no matrix gives each node as the sum of its
+terminal totals, which is an upper estimate, with a warning. A table
+with only the intrinsic matrix still loads, and the blocks built on it
+warn that their capacitance-dependent results are optimistic, unless
+`kit.cgdo_n` or `kit.cgdo_p` stands in for the gate-drain overlap in a
+block that uses it. The kit value is added only for a table that cannot
+give C<sub>gd,total</sub>, and on a table that can, it is ignored with a
 warning rather than counted twice. A table with no capacitance at all
 also loads, and then the blocks leave out C<sub>in</sub>,
 C<sub>out</sub>, f<sub>3dB</sub>, GBW, the slew rate, the phase margin
@@ -587,19 +592,18 @@ swing results are unchanged. The input device's transit frequency
 table that can give C<sub>gg,total</sub>, stored or assembled, as this
 is the capacitance a designer has to drive. Only on a table with the
 intrinsic C<sub>gg</sub> alone is it `ft_est`, with a warning that it
-leaves out the overlaps and so comes out high, and it is left out with
-a warning when the table can give neither. Before this was settled,
+leaves out the overlaps and so comes out high, and it is left out with a
+warning when the table can give neither. Before this was settled,
 `ft_in` was `ft_est` whenever the table carried the intrinsic
-C<sub>gg</sub>, and on the GF180MCU tables the change takes the
-`ft_in` of the NFET pair of the README's 5T OTA from 757.3 MHz to
-653.6 MHz. `design.cap(dev, "cgg")` is the total gate capacitance in
-the same way, and `moslut.compare` takes the total
-gate capacitance per width (`cgg_tot_w`) and `ft` as its defaults,
-with `cgg_w` and `ft_est` in their place, and a warning, only on a
-table that carries no overlaps, so at g<sub>m</sub>/I<sub>D</sub> =
-10 V⁻¹, L = 1 µm and V<sub>DS</sub> = 1.2 V the f<sub>T</sub> it gives
-for the GF180MCU NFET is 1.141 GHz rather than the 1.296 GHz of
-`ft_est`.
+C<sub>gg</sub>, and on the GF180MCU tables the change takes the `ft_in`
+of the NFET pair of the README's 5T OTA from 757.3 MHz to 653.6 MHz.
+`design.cap(dev, "cgg")` is the total gate capacitance in the same way,
+and `moslut.compare` takes the total gate capacitance per width
+(`cgg_tot_w`) and `ft` as its defaults, with `cgg_w` and `ft_est` in
+their place, and a warning, only on a table that carries no overlaps, so
+at g<sub>m</sub>/I<sub>D</sub> = 10 V⁻¹, L = 1 µm and V<sub>DS</sub> =
+1.2 V the f<sub>T</sub> it gives for the GF180MCU NFET is 1.141 GHz
+rather than the 1.296 GHz of `ft_est`.
 
 ### 6.3 Layout dependence
 
@@ -993,31 +997,73 @@ polarity.
 
 ### 12.6 Node capacitance
 
-The capacitance at the output of the common-source stage is the sum of
-what every device connected to it puts there, each read through
-`design.cap()` (§6.1), which is the load capacitance C<sub>L</sub>,
-the driver's C<sub>db</sub> and C<sub>gd</sub>, and the load device's
-own capacitance, which for a current-source load is its C<sub>db</sub>
-and C<sub>gd</sub>, as its gate is at AC ground and its drain is on the
-output, and for a diode load is its C<sub>db</sub>, C<sub>gs</sub> and
-C<sub>gb</sub>, as its gate is the output and its source and bulk are
-at AC ground (its C<sub>gd</sub> joins two points of the same node, so
-it doesn't count). The load's gate terms were left out before this was
-corrected, and on the GF180MCU tables, at the panel's defaults, the
-diode-loaded NFET stage had a C<sub>out</sub> of 1406 fF rather than
-2784 fF and a GBW of 67.90 MHz rather than 34.30 MHz, while with a
-current-source load C<sub>out</sub> moves only from 1396 fF to
-1427 fF. At the input,
-C<sub>in</sub> = C<sub>gs</sub> + C<sub>gb</sub> + C<sub>gd</sub>(1 + |A<sub>v</sub>|),
-so the gate-drain term carries the Miller effect (§6.2).
+The capacitance at a node is the derivative of the charge on the
+terminals tied to it with respect to the node's own voltage, with every
+other node at AC ground. The intrinsic matrix holds
+C<sub>tu</sub> = ∂Q<sub>t</sub>/∂V<sub>u</sub> with its signs (§4.4), so
+what a device puts on a node is the sum of its entries C<sub>tu</sub>
+over the terminals t and u on the node, plus the overlap and junction
+capacitances between a terminal on the node and one off it, which is
+what `design.node_capacitance()` gives. For the nodes that the blocks
+have, this is
 
-The outputs of the 5T and telescopic OTAs are summed in the same way,
-while some smaller terms are still left out at other nodes, which are
-the C<sub>gs</sub> of the source follower's device (between its output
-and its gate), the C<sub>gd</sub> of the input device at the middle
-node of the cascode, and the gate-bulk and gate-drain terms at the
-mirror node of the 5T OTA, so the poles of these nodes come out
-somewhat high.
+```
+drain, gate held        C_dd + C_gd,ovl + C_db,junc
+diode, gate and drain   C_gg + C_gd + C_dg + C_dd + C_gs,ovl + C_gb,ovl + C_db,junc
+source, gate held       C_ss + C_gs,ovl + C_sb,junc
+gate, drain held        C_gg + C_gs,ovl + C_gd,ovl + C_gb,ovl
+```
+
+In saturation the channel charge hardly depends on the drain voltage, so
+C<sub>dd</sub> is about zero, while the drain's transcapacitances
+C<sub>dg</sub>, C<sub>ds</sub> and C<sub>db</sub> are not, and as they
+are derivatives with respect to the voltages of the other terminals,
+they carry no current into the drain while those are held. On the
+219 µm PFET of the diode load below, for example, the drain row is
+C<sub>dg</sub> = −432.0 fF, C<sub>dd</sub> = 0.3 fF,
+C<sub>ds</sub> = 647.9 fF and C<sub>db</sub> = −216.3 fF. The matrix is
+not symmetric either, which is why the diode needs both C<sub>gd</sub>
+and C<sub>dg</sub>.
+
+Before this was settled, the blocks added up terminal capacitances at
+each node, which were C<sub>db,total</sub> + C<sub>gd,total</sub> for a
+drain and C<sub>db,total</sub> + C<sub>gs,total</sub> + C<sub>gb</sub>
+for a diode, where C<sub>db,total</sub> = |C<sub>db</sub>| +
+C<sub>db,junc</sub> adds the transcapacitance to the bulk, and the
+diode's sum leaves out its negative C<sub>dg</sub>. We checked every
+node of the blocks in ngspice on the GF180MCU tables at the defaults of
+the interface ([docs/validation.md](docs/validation.md)),
+where the matrix gives each node to within 2 %, while the sums of
+terminal capacitances were up to 34 % high. With a current-source load,
+the NFET common-source stage goes from a C<sub>out</sub> of 1426 fF to
+1200 fF (where ngspice gives 1197 fF) and from a GBW of 66.94 MHz to
+79.55 MHz, and with a diode load from 2784 fF to 2124 fF (2126 fF) and
+from 34.30 MHz to 44.95 MHz, where the load's gate terms had been left
+out altogether before an earlier correction, which gave 1406 fF.
+
+The gate of a device that carries the signal is left to the block. At
+the input of the common-source stage
+C<sub>in</sub> = C<sub>gs</sub> + C<sub>gb</sub> + C<sub>gd</sub>(1 + |A<sub>v</sub>|),
+so the gate-drain term carries the Miller effect (§6.2), while for the
+output node the input holds the driver's gate, so the driver puts its
+held drain there and its gate-drain overlap is not counted a second
+time. The gate of a source follower follows its output, so the follower
+puts on the output what its source row gives with the gate moving too,
+which is C<sub>ss</sub> + C<sub>sg</sub> = −(C<sub>sd</sub> + C<sub>sb</sub>),
+and as C<sub>sd</sub> is about zero in saturation this is
+|C<sub>sb</sub>| + C<sub>sb,junc</sub>, while its gate-source
+capacitance is left out. The mirror node of the 5T OTA carries the diode
+M3, the gate of M4 and the drain of M1, where we take M4's drain as
+held, as near the mirror pole C<sub>L</sub> holds the output down, so
+its gate-drain capacitance is not Miller-multiplied.
+
+A table of totals, such as one from the Spectre path or a CSV import,
+has no matrix, so on such a table a node adds up the terminal totals as
+before, which is an upper estimate in saturation, and the block says so
+in a warning. A table with the matrix but without the overlap and
+junction terms gives the entries alone, with `kit.cgdo_*` in place of a
+missing gate-drain overlap, and the blocks call the result optimistic
+(§6.2).
 
 ---
 
@@ -1212,12 +1258,11 @@ Each block records the assumptions that applied in `result["assumptions"]`.
 
 ### 16.1 Approximations in the analysis
 
-1. Single dominant pole for f<sub>3dB</sub> and GBW. At the output of
-   the common-source stage every device on the node contributes its
-   capacitance, the load device included, while the source follower,
-   the cascode and the mirror node of the 5T OTA still leave some
-   smaller terms out (§12.6). The 5T OTA's phase margin includes the
-   mirror pole only.
+1. Single dominant pole for f<sub>3dB</sub> and GBW. Each node takes
+   its capacitance from its own entries of the charge matrix, with the
+   source follower's gate taken as following its output and the drain
+   of M4 as held at the mirror node of the 5T OTA (§12.6). The 5T OTA's
+   phase margin includes the mirror pole only.
 2. V* = 2/(g<sub>m</sub>/I<sub>D</sub>) as the headroom metric, which
    is optimistic in strong inversion and pessimistic in weak inversion,
    with V<sub>dsat</sub> reported alongside.
@@ -1262,8 +1307,10 @@ Each block records the assumptions that applied in `result["assumptions"]`.
     AC ground (§12.2).
 15. On a table with only the intrinsic capacitance matrix, the
     capacitance-dependent metrics are optimistic unless `kit.cgdo_*` or
-    `C_*_extra` supply what is missing, and on a table with no
-    capacitance they are left out (§6.2).
+    `C_*_extra` supply what is missing, on a table of totals with no
+    matrix each node adds up its terminal totals, which is an upper
+    estimate, with a warning, and on a table with no capacitance they
+    are left out (§6.2, §12.6).
 16. On a table without V<sub>TH</sub>, `ota_5t` gives only the
     common-mode limit set by its tail, and leaves out the other limit and
     the ICMR.

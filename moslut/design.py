@@ -9,6 +9,8 @@ topologies, and it provides:
     scale_to_width     convert a size() primitive to the sized width
     cap                a positive lumped capacitance, from a total or
                        from the matrix and its overlap terms
+    node_capacitance   what a device puts on one node of a circuit,
+                       from the node's own rows of the matrix
     diode_bias         self-consistent VGS of a diode-connected device
     sigma_*            Pelgrom mismatch
     thermal_noise_*    input-referred thermal noise
@@ -581,6 +583,159 @@ def cap(device, terminal_pair, *, intrinsic_only=False):
         return value
 
     raise _missing_capacitance(device, terminal_pair)
+
+
+# The overlap and junction capacitances, each with the two terminals it
+# joins, which the charge matrix leaves out.
+_EXTRINSIC = (
+    ("g", "d", "cgdo"),
+    ("g", "s", "cgso"),
+    ("g", "b", "cgbo"),
+    ("d", "b", "capbd"),
+    ("s", "b", "capbs"),
+)
+
+
+def _node_terms(node, follows=""):
+    """
+    The matrix entries and the overlap and junction terms that make up
+    a node, as (entries, terms), for the terminals `node` on it and the
+    terminals `follows` that move with it.
+    """
+
+    moving = node + follows
+
+    entries = tuple(
+        f"c{row}{column}"
+        for row in "gdsb" if row in node
+        for column in "gdsb" if column in moving
+    )
+
+    # A term counts when one of its terminals is on the node and the
+    # other is held, so not one that joins two terminals of the node or
+    # one that moves with it.
+    terms = tuple(
+        name
+        for first, second, name in _EXTRINSIC
+        if (first in node and second not in moving)
+        or (second in node and first not in moving)
+    )
+
+    return entries, terms
+
+
+def _gate_bulk_overlap(device):
+    """
+    cgbo of a sized device, in F, which is CGBO * L_eff and so is read
+    at the device's length rather than scaled with its width, or zero
+    when the table doesn't carry it.
+    """
+
+    table = getattr(device, "table", None)
+    per_length = getattr(table, "CGBO_L", None)
+
+    if per_length is None:
+        return 0.0
+
+    return float(np.interp(device["L"], table.L, per_length))
+
+
+def _physical(device, pair):
+    """True when the device gives the terminal total of `pair`."""
+
+    return f"{pair}_tot" in device or (pair == "cgb" and "cgb" in device)
+
+
+def node_capacitance(device, node, *, fallback, follows="", overlap=0.0):
+    """
+    The capacitance that a sized device puts on one node of a circuit,
+    in F, with what its table lacked for it.
+
+    A node's capacitance is the derivative of the charge on the
+    terminals tied to it with respect to the node's own voltage, with
+    every other node at AC ground. The table stores the intrinsic
+    matrix as C_tu = dQ_t/dV_u with the model's signs, so that each row
+    sums to zero, and the node is then the sum of the entries C_tu over
+    the terminals t and u on it, plus the overlap and junction
+    capacitances (cgdo, cgso, cgbo, capbd and capbs) between a terminal
+    on the node and one off it. This gives
+
+        a drain whose gate is held   C_dd + cgdo + capbd
+        a diode, gate and drain      C_gg + C_gd + C_dg + C_dd
+                                     + cgso + cgbo + capbd
+        a source whose gate is held  C_ss + cgso + capbs
+        a gate whose drain is held   C_gg + cgso + cgdo + cgbo
+
+    In saturation the drain's own C_dd is about zero, while its
+    transcapacitances to the gate, the source and the bulk are not, and
+    these carry no current into the drain while the other terminals are
+    held. The terminal totals can't separate the two, so a sum of them
+    overstates the node, as cdb_tot holds |C_db| (on a 219 um GF180MCU
+    PFET at 50 uA, the totals put 384 fF on a drain whose gate is held,
+    where the matrix and ngspice give 169 fF and 167 fF).
+
+    `node` names the terminals on the node, as in "d", "gd" or "sb",
+    and `follows` names those that move with it, such as the gate of a
+    source follower, which add their columns of the matrix and carry no
+    overlap to the node. We read cgbo from the table's per-length array
+    when it has one and leave it out otherwise, as it is about five
+    orders of magnitude below the others.
+
+    A table that carries the matrix entries of the node but not all of
+    its overlap and junction terms gives the entries and the terms it
+    has, with `overlap` in place of a missing cgdo (the kit's stand-in,
+    which the blocks pass), and the blocks then warn that the result is
+    optimistic. When instead the table lacks the entries, or lacks the
+    terms but gives the terminal totals, we add up the terminal
+    capacitances of `fallback` through cap(), with `overlap` when "cgd"
+    is among them, which is an upper estimate in saturation.
+
+    Returns
+    -------
+    (float, tuple)
+        The capacitance in F, and the arrays the table lacked for the
+        matrix form when we took the terminal totals instead, which is
+        empty otherwise.
+    """
+
+    node = str(node).lower()
+    follows = str(follows).lower()
+
+    entries, terms = _node_terms(node, follows)
+
+    missing_entries = [entry for entry in entries if entry not in device]
+    missing_terms = [
+        term for term in terms if term != "cgbo" and term not in device
+    ]
+
+    totals = all(_physical(device, pair) for pair in fallback)
+
+    if not missing_entries and (not missing_terms or not totals):
+        value = sum(scale_to_width(device, entry) for entry in entries)
+
+        for term in terms:
+            if term == "cgbo":
+                value += _gate_bulk_overlap(device)
+
+            elif term in device:
+                value += scale_to_width(device, term)
+
+            elif term == "cgdo":
+                value += overlap
+
+        return float(value), ()
+
+    value = sum(cap(device, pair) for pair in fallback)
+
+    if "cgd" in fallback:
+        value += overlap
+
+    # A sum of intrinsic terms alone is not an upper estimate, and the
+    # blocks already call it optimistic, so we say what was lacking only
+    # when the totals stood in.
+    lacking = tuple(missing_entries + missing_terms) if totals else ()
+
+    return float(value), lacking
 
 
 # ----------------------------------------------------------------------

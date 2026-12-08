@@ -9,6 +9,7 @@ from the same analytic law as the extended fixture, so a metric a block
 keeps can be compared with the extended table's number.
 """
 
+import numpy as np
 import pytest
 
 import conftest
@@ -16,7 +17,7 @@ from conftest import TOTALS_ARRAYS, write_reduced_lut
 
 from moslut import MOSLUT, blocks
 from moslut.blocks import TWO_PI
-from moslut.design import DesignKit, cap, scale_to_width
+from moslut.design import DesignKit, cap, node_capacitance, scale_to_width
 
 from test_design_layer import GF180_NFET, GF180_PFET, with_pelgrom
 from test_reduced_blocks import CASES, _cs, _mirror, _ota
@@ -72,12 +73,14 @@ def test_common_source_keeps_c_in_without_cdb(load, tmp_path, extended_kit):
 
 @pytest.mark.parametrize("missing", ["CGB_TOT", "CGS_TOT"])
 def test_common_source_keeps_c_out_without_the_gate_capacitances(
-    missing, tmp_path, extended_kit,
+    missing, tmp_path, totals_kit,
 ):
     kit = _kit(tmp_path, _without(missing))
 
+    # Neither table has the matrix, so the output node is the sum of
+    # the terminal totals on both, which this one still has.
     result = _cs("current_source")(kit, "n")
-    full = _cs("current_source")(extended_kit, "n")
+    full = _cs("current_source")(totals_kit, "n")
 
     for metric in ("C_out", "f_3db", "GBW"):
         assert result[metric] == pytest.approx(full[metric], rel=1e-12, abs=0)
@@ -118,12 +121,12 @@ def test_common_source_keeps_c_in_when_only_the_load_table_is_minimal(
 
 
 def test_ota_without_the_load_cgs_keeps_the_output_node(
-    tmp_path, extended_kit,
+    tmp_path, totals_kit,
 ):
     kit = _kit(tmp_path, TOTALS_ARRAYS, keep_p=_without("CGS_TOT"))
 
     result = _ota(kit, "n")
-    full = _ota(extended_kit, "n")
+    full = _ota(totals_kit, "n")
 
     for metric in ("C_out", "GBW", "f_3db", "SR"):
         assert result[metric] == pytest.approx(full[metric], rel=1e-12, abs=0)
@@ -349,55 +352,265 @@ def test_mirror_pole_by_hand(device, extended_kit):
 
 
 # ----------------------------------------------------------------------
-# The common-source output node carries the load's own capacitance
+# A node is its own entries of the charge matrix, with the overlaps and
+# junctions to the other nodes
 # ----------------------------------------------------------------------
+
+def _scaled(m, *names):
+    return sum(scale_to_width(m, name) for name in names)
+
+
+def _cgbo(m):
+    # cgbo is CGBO * L_eff, so it is read at the length, not scaled.
+    return float(np.interp(m["L"], m.table.L, m.table.CGBO_L))
+
+
+def _held_drain(m):
+    """A drain whose gate is held."""
+
+    return _scaled(m, "cdd", "cgdo", "capbd")
+
+
+def _diode_node(m):
+    """A diode, with its gate and drain on the node."""
+
+    return _scaled(m, "cgg", "cgd", "cdg", "cdd", "cgso", "capbd") + _cgbo(m)
+
+
+def _held_source(m):
+    """A source whose gate is held, with the bulk at the rail."""
+
+    return _scaled(m, "css", "cgso", "capbs")
+
+
+def _gate_node(m):
+    """A gate whose drain is held."""
+
+    return _scaled(m, "cgg", "cgso", "cgdo") + _cgbo(m)
+
+
+@pytest.mark.parametrize("device", ["n", "p"])
+def test_node_capacitance_is_the_node_rows_of_the_matrix(device, extended_kit):
+    lut = extended_kit.device(device)
+    m = lut.size(ID=50e-6, gm_id=12.0, L=lut.L[1], VDS=1.5)
+
+    expected = {
+        ("d", ""): _held_drain(m),
+        ("gd", ""): _diode_node(m),
+        ("s", ""): _held_source(m),
+        ("g", ""): _gate_node(m),
+        # The source and the bulk of a follower in its own well, whose
+        # gate follows them, so its columns join the node and only the
+        # drain junction reaches the held drain.
+        ("sb", "g"): _scaled(
+            m, "csg", "css", "csb", "cbg", "cbs", "cbb", "capbd",
+        ),
+    }
+
+    for (node, follows), value in expected.items():
+        given, lacking = node_capacitance(
+            m, node, fallback=("cdb",), follows=follows,
+        )
+
+        assert lacking == ()
+        assert given == pytest.approx(value, rel=1e-12, abs=0), node
+
+    # Each row sums to zero, so a held drain is the drain's own row less
+    # its transcapacitances, which the sum of terminal totals adds.
+    assert _held_drain(m) == pytest.approx(
+        -_scaled(m, "cdg", "cds", "cdb") + _scaled(m, "cgdo", "capbd"),
+        rel=1e-12,
+    )
+
 
 @pytest.mark.parametrize("device", ["n", "p"])
 def test_common_source_output_capacitance_by_hand(device, extended_kit):
-    # A current source has its gate at an AC ground, so its gate-drain
-    # capacitance loads the output, and a diode has its gate on the
-    # output and its source on the rail, so its gate-source and
-    # gate-bulk capacitances do, while its gate-drain one is shorted.
-    def parts(m, *pairs):
-        total = 0.0
-
-        for pair in pairs:
-            value = abs(scale_to_width(m, pair))
-
-            partner = {"cgd": "cgdo", "cgs": "cgso", "cdb": "capbd"}.get(pair)
-
-            if partner:
-                value += abs(scale_to_width(m, partner))
-
-            total += value
-
-        return total
-
+    # The driver's gate is held by the input and a current source's gate
+    # by its bias, so each puts its held drain on the output, while a
+    # diode puts its gate and drain there together.
     current = _cs("current_source")(extended_kit, device)
     diode = _cs("diode")(extended_kit, device)
     resistive = _cs("resistive")(extended_kit, device)
 
     for result, load in (
-        (current, ("cdb", "cgd")),
-        (diode, ("cdb", "cgs", "cgb")),
-        (resistive, ()),
+        (current, _held_drain),
+        (diode, _diode_node),
+        (resistive, None),
     ):
         m1 = result["devices"]["M1"]
 
-        expected = 1e-12 + parts(m1, "cdb", "cgd")
+        expected = 1e-12 + _held_drain(m1)
 
         if load:
-            expected += parts(result["devices"]["MLOAD"], *load)
+            expected += load(result["devices"]["MLOAD"])
 
         assert result["C_out"] == pytest.approx(expected, rel=1e-12, abs=0)
+        assert result["GBW"] == pytest.approx(
+            m1["gm"] / (TWO_PI * expected), rel=1e-12, abs=0,
+        )
+        assert not any("upper estimate" in w for w in result["warnings"])
 
     # The diode's gate is a large part of the node, about the size of
-    # the driver's own drain and gate-drain capacitance together.
+    # the driver's own drain.
     load = diode["devices"]["MLOAD"]
 
-    assert parts(load, "cgs", "cgb") > 0.5 * parts(
-        diode["devices"]["M1"], "cdb", "cgd",
+    assert _diode_node(load) - _held_drain(load) > 0.5 * _held_drain(
+        diode["devices"]["M1"],
     )
+
+
+@pytest.mark.parametrize("device", ["n", "p"])
+def test_ota_nodes_by_hand(device, extended_kit):
+    result = _ota(extended_kit, device)
+
+    m1 = result["devices"]["M1"]
+    m3 = result["devices"]["M3"]
+
+    # The output carries the drains of M2 and M4, and the mirror node
+    # the diode M3, the gate of M4 and the drain of M1, where M2 and M4
+    # are M1 and M3 at the same bias.
+    assert result["C_out"] == pytest.approx(
+        2e-12 + _held_drain(m1) + _held_drain(m3), rel=1e-12, abs=0,
+    )
+    assert result["C_mirror"] == pytest.approx(
+        _diode_node(m3) + _gate_node(m3) + _held_drain(m1), rel=1e-12, abs=0,
+    )
+    assert result["SR"] == pytest.approx(
+        20e-6 / result["C_out"], rel=1e-12, abs=0,
+    )
+
+
+@pytest.mark.parametrize("device", ["n", "p"])
+def test_cascode_nodes_by_hand(device, extended_kit):
+    result = CASES["cascode_stage"][0](extended_kit, device)
+
+    m_in = result["devices"]["M1"]
+    m_cas = result["devices"]["M2"]
+
+    assert result["C_x"] == pytest.approx(
+        _held_drain(m_in) + _held_source(m_cas), rel=1e-12, abs=0,
+    )
+
+    # The output carries the cascode's own drain as well as C_L.
+    assert result["C_out"] == pytest.approx(
+        1e-12 + _held_drain(m_cas), rel=1e-12, abs=0,
+    )
+    assert result["f_3db"] == pytest.approx(
+        1.0 / (TWO_PI * result["Rout"] * result["C_out"]), rel=1e-12, abs=0,
+    )
+
+
+def test_cascode_without_a_load_has_no_output_node(extended_kit):
+    lut = extended_kit.device("n")
+
+    result = blocks.cascode_stage(
+        extended_kit, device="n", ID=20e-6, gm_id_in=12.0, L_in=lut.L[1],
+        gm_id_cas=12.0, L_cas=lut.L[1], VDS_in=0.4, VDS_cas=1.0,
+    )
+
+    for metric in ("CL", "C_out", "f_3db"):
+        assert metric not in result
+
+
+@pytest.mark.parametrize("device", ["n", "p"])
+def test_telescopic_output_by_hand(device, extended_kit):
+    result = CASES["telescopic_ota"][0](extended_kit, device)
+
+    assert result["C_out"] == pytest.approx(
+        2e-12
+        + _held_drain(result["devices"]["M2"])
+        + _held_drain(result["devices"]["M3"]),
+        rel=1e-12, abs=0,
+    )
+
+
+@pytest.mark.parametrize("device", ["n", "p"])
+def test_follower_tail_puts_its_held_drain_on_the_output(device, extended_kit):
+    result = CASES["source_follower_mos_tail"][0](extended_kit, device)
+
+    m1 = result["devices"]["M1"]
+    tail = result["devices"]["MTAIL"]
+
+    # The tail's gate is held by its bias, so its gate-drain overlap
+    # loads the output, as a current-source load's does.
+    assert result["C_out"] == pytest.approx(
+        1e-12 + cap(m1, "csb") + _held_drain(tail), rel=1e-12, abs=0,
+    )
+
+
+def test_a_table_of_totals_falls_back_on_the_terminal_totals(totals_kit):
+    result = _cs("current_source")(totals_kit, "n")
+
+    m1 = result["devices"]["M1"]
+    load = result["devices"]["MLOAD"]
+
+    def total(m, *pairs):
+        return sum(scale_to_width(m, f"{pair}_tot") for pair in pairs)
+
+    assert result["C_out"] == pytest.approx(
+        1e-12 + total(m1, "cdb", "cgd") + total(load, "cdb", "cgd"),
+        rel=1e-12, abs=0,
+    )
+
+    (warning,) = [w for w in result["warnings"] if "upper estimate" in w]
+
+    assert warning == (
+        "C_out, f_3db and GBW rest on an upper estimate of the "
+        "capacitance, as the synthetic_nfet (typical) and synthetic_pfet "
+        "(typical) tables lack cdd, cgdo and capbd, so the nodes add up "
+        "terminal totals, which can't separate a drain's own capacitance "
+        "from its transcapacitance to the bulk"
+    )
+
+    # The input node doesn't change, so the warning doesn't name C_in.
+    assert "C_in" in result
+
+
+def test_the_totals_warning_names_what_each_table_lacks(totals_kit):
+    result = _ota(totals_kit, "n")
+
+    (warning,) = [w for w in result["warnings"] if "upper estimate" in w]
+
+    assert warning.startswith(
+        "C_out, GBW, f_3db, SR, C_mirror, f_p_mirror and PM_est rest on an "
+        "upper estimate of the capacitance, as the synthetic_nfet (typical) "
+        "table lacks cdd, cgdo and capbd, and the synthetic_pfet (typical) "
+        "table lacks cgg, cgd, cdg, cdd, cgdo, cgso and capbd, so"
+    )
+
+
+def test_an_intrinsic_table_takes_the_matrix_and_the_kit_overlap(
+    synthetic_nfet_path, synthetic_pfet_path,
+):
+    # A first-generation table carries the matrix without the overlap
+    # and junction terms, so a held drain is its own C_dd with the kit's
+    # cgdo in place of the overlap, and nothing for the junction, which
+    # the assumptions say.
+    kit = DesignKit(
+        nmos=MOSLUT.load(synthetic_nfet_path),
+        pmos=MOSLUT.load(synthetic_pfet_path),
+        VDD=3.3,
+        cgdo_n=1.9e-10,
+        cgdo_p=1.9e-10,
+    )
+
+    result = _cs("current_source")(kit, "n")
+
+    m1 = result["devices"]["M1"]
+    load = result["devices"]["MLOAD"]
+
+    assert result["C_out"] == pytest.approx(
+        1e-12
+        + scale_to_width(m1, "cdd") + 1.9e-10 * m1["W"]
+        + scale_to_width(load, "cdd") + 1.9e-10 * load["W"],
+        rel=1e-12, abs=0,
+    )
+
+    assert not any("upper estimate" in w for w in result["warnings"])
+    assert (
+        "intrinsic LUT capacitance only: no junction or overlap capacitance "
+        "unless supplied via kit.cgdo_* or C_*_extra"
+    ) in result["assumptions"]
 
 
 def test_common_source_names_the_load_capacitance_it_lacks(tmp_path):

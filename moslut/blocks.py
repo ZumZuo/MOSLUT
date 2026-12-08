@@ -17,10 +17,15 @@ separate code path.
 
 Shared approximations
 ---------------------
-The capacitances come from moslut.design.cap(), which takes a table's
-total capacitances when it has them and otherwise the intrinsic terms
-plus their overlap and junction partners. On a table with only the
-intrinsic terms the bandwidths are optimistic unless kit.cgdo_* or the
+The capacitance of each node comes from
+moslut.design.node_capacitance(), which takes the node's own entries
+of the charge matrix with the overlap and junction terms to the other
+nodes, while a gate that carries the signal is handled by the block
+itself (the Miller term of C_in, or a follower's gate that follows its
+output). On a table without the matrix a node adds up the terminal
+totals that moslut.design.cap() gives instead, which is an upper
+estimate, and the block warns. On a table with only the intrinsic
+terms the bandwidths are optimistic unless kit.cgdo_* or the
 C_*_extra arguments make up the difference, and on a table with
 neither a block leaves out only the capacitance and bandwidth metrics
 that read the missing terms (C_in needs only the input device, for
@@ -46,6 +51,7 @@ from .design import (
     check_saturation,
     diode_bias,
     new_result,
+    node_capacitance,
     sigma_id_rel,
     sigma_vth,
     thermal_noise_density,
@@ -214,6 +220,96 @@ def _overlap(kit, which, W):
         return 0.0
 
     return kit.constants(which)["cgdo"] * W
+
+
+# The order in which a warning names the arrays a node lacked, which is
+# that of the matrix and then of the overlap and junction terms.
+_NODE_ARRAYS = tuple(
+    f"c{row}{column}" for row in "gdsb" for column in "gdsb"
+) + ("cgdo", "cgso", "cgbo", "capbd", "capbs")
+
+
+class _Nodes:
+    """
+    The capacitance that a block's devices put on its nodes, through
+    design.node_capacitance(), which keeps what each table lacked where
+    a node fell back on the terminal totals, so that the block can say
+    so once.
+    """
+
+    def __init__(self, kit):
+        self.kit = kit
+        self.tables = {}
+        self.metrics = []
+
+    def __call__(self, which, device, node, fallback, metrics, follows=""):
+        """
+        What `device` of type `which` puts on a node, where `node`,
+        `fallback` and `follows` are as for node_capacitance() and
+        `metrics` are the block's metrics that rest on the node.
+        """
+
+        value, lacking = node_capacitance(
+            device,
+            node,
+            fallback=fallback,
+            follows=follows,
+            overlap=_overlap(self.kit, which, device["W"]),
+        )
+
+        if lacking:
+            _, arrays = self.tables.setdefault(
+                self.kit._normalise(which),
+                (self.kit.device(which).label, []),
+            )
+
+            arrays.extend(name for name in lacking if name not in arrays)
+
+            self.metrics.extend(
+                metric for metric in metrics if metric not in self.metrics
+            )
+
+        return value
+
+    def note(self, result, metrics):
+        """
+        Warn once when a node fell back on the terminal totals, naming
+        the metrics of `metrics` that rest on it, in that order.
+        """
+
+        names = [
+            metric for metric in metrics
+            if metric in self.metrics and metric in result
+        ]
+
+        if not names:
+            return
+
+        # Tables that lack the same arrays are named together.
+        clauses = {}
+
+        for label, arrays in self.tables.values():
+            arrays = tuple(sorted(arrays, key=_NODE_ARRAYS.index))
+            clauses.setdefault(arrays, []).append(label)
+
+        tables = ", and ".join(
+            (
+                f"the {labels[0]} table lacks"
+                if len(labels) == 1
+                else f"the {_spoken_list(labels)} tables lack"
+            )
+            + f" {_spoken_list(arrays)}"
+            for arrays, labels in clauses.items()
+        )
+
+        warn(
+            result,
+            f"{_spoken_list(names)} "
+            f"{'rests' if len(names) == 1 else 'rest'} on an upper estimate "
+            f"of the capacitance, as {tables}, so the nodes add up terminal "
+            f"totals, which can't separate a drain's own capacitance from "
+            f"its transcapacitance to the bulk",
+        )
 
 
 def _node(kit, which, magnitude):
@@ -1157,12 +1253,16 @@ def common_source(
     which_load = "p" if kit._normalise(device) == "n" else "n"
 
     # C_in reads only the driver, while C_out, and the bandwidths that
-    # follow from it, read the driver's drain and the load. A current
-    # source has its gate at an AC ground, so its cgd loads the output
-    # as well as its cdb. A diode has its gate on the output and its
-    # source on the rail, so its cgs and cgb load the output, while its
-    # cgd joins the gate to the drain, which is the same node, and so
-    # carries no current (and no overlap stand-in is added for it).
+    # follow from it, read the driver's drain and the load, each as
+    # design.node_capacitance() gives it. For the output node the
+    # driver's gate is held by the input and a current source's gate by
+    # its bias, so each of them puts its own drain there, which is its
+    # C_dd with the gate-drain overlap and the drain junction. A diode
+    # has its gate on the output as well, so its gate row joins in, and
+    # its gate-drain overlap joins two points of the same node and
+    # carries no current (so no overlap stand-in is added for it). The
+    # pairs here are the terminal totals that a table without the
+    # matrix gives in its place.
     output_needs = [(device, ("cgd", "cdb"), True)]
 
     load_pairs = {
@@ -1226,29 +1326,23 @@ def common_source(
     # A table without the capacitances these need leaves them out, and
     # _note_capacitance_source() says which arrays were missing.
     bandwidth = {}
+    nodes = _Nodes(kit)
 
     if _given(capacitance, "output"):
-        cgd_in = cap(m1, "cgd") + _overlap(kit, device, m1["W"])
+        output = ("C_out", "f_3db", "GBW")
 
         C_out = (
             CL
-            + cap(m1, "cdb")
-            + cgd_in
+            + nodes(device, m1, "d", ("cdb", "cgd"), output)
             + C_out_extra
         )
 
         if load == "current_source":
-            C_out += (
-                cap(m_load, "cdb")
-                + cap(m_load, "cgd")
-                + _overlap(kit, which_load, m_load["W"])
-            )
+            C_out += nodes(which_load, m_load, "d", ("cdb", "cgd"), output)
 
         elif load == "diode":
-            C_out += (
-                cap(m_load, "cdb")
-                + cap(m_load, "cgs")
-                + cap(m_load, "cgb")
+            C_out += nodes(
+                which_load, m_load, "gd", ("cdb", "cgs", "cgb"), output,
             )
 
         bandwidth["C_out"] = float(C_out)
@@ -1360,6 +1454,8 @@ def common_source(
         result, kit, capacitance, ("C_out", "C_in", "f_3db", "GBW"),
     )
 
+    nodes.note(result, ("C_out", "f_3db", "GBW"))
+
     if "C_out" in bandwidth:
         _single_pole_note(result)
 
@@ -1419,12 +1515,22 @@ def source_follower(
     # A MOS tail is sized on the same table, so one look covers both.
     mos_tail = R_load is None and gm_id_tail is not None and L_tail is not None
 
+    # The tail's gate is held by its bias and its drain is the output,
+    # so it puts its own drain there, with the terminal totals cdb_tot
+    # and cgd_tot (and the kit's overlap stand-in) in its place on a
+    # table without the matrix.
     capacitance = _capacitance_groups(
         kit,
         {
             "output": (
                 ("C_out", "f_3db"),
-                [(device, ("csb", "cdb") if mos_tail else ("csb",), False)],
+                [
+                    (
+                        device,
+                        ("csb", "cdb", "cgd") if mos_tail else ("csb",),
+                        mos_tail,
+                    ),
+                ],
             ),
         },
     )
@@ -1514,13 +1620,23 @@ def source_follower(
     Rout = 1.0 / G_out
 
     bandwidth = {}
+    nodes = _Nodes(kit)
 
     if _given(capacitance, "output"):
+        # The gate follows the output, so the follower puts there what
+        # its source row gives with the gate moving too, which is
+        # C_ss + C_sg = -(C_sd + C_sb), and C_sd vanishes in saturation,
+        # so with the source junction it is csb_tot on any table, as
+        # before. The gate-source capacitance carries little current, as
+        # the gate is bootstrapped, so it is left out.
         C_out = (
             CL
             + cap(m1, "csb")
             + C_out_extra
-            + (cap(m_tail, "cdb") if m_tail is not None else 0.0)
+            + (
+                nodes(device, m_tail, "d", ("cdb", "cgd"), ("C_out", "f_3db"))
+                if m_tail is not None else 0.0
+            )
         )
 
         bandwidth = {
@@ -1585,6 +1701,8 @@ def source_follower(
     check_saturation(result, m1, VDS, "M1")
 
     _note_capacitance_source(result, kit, capacitance, ("C_out", "f_3db"))
+
+    nodes.note(result, ("C_out", "f_3db"))
 
     if bandwidth:
         _single_pole_note(result)
@@ -1781,12 +1899,24 @@ def cascode_stage(
 
     has_gmb = "gmb_gm" in m_cas
 
-    capacitance = _capacitance_groups(
-        kit,
-        {"node": (("C_x", "f_p2"), [(device, ("cgs", "cdb", "csb"), False)])},
-    )
+    # The middle node carries the input device's drain, whose gate is
+    # held by the input, and the cascode's source, whose gate is held by
+    # its bias, and the output carries the cascode's drain, with C_L.
+    # The pairs are the terminal totals that a table without the matrix
+    # gives in their place. The output node is there only with a load.
+    groups = {
+        "node": (("C_x", "f_p2"), [(device, ("cgs", "cdb", "csb"), True)]),
+    }
+
+    if CL > 0:
+        groups["output"] = (
+            ("C_out", "f_3db"), [(device, ("cdb", "cgd"), True)],
+        )
+
+    capacitance = _capacitance_groups(kit, groups)
 
     complete = _given(capacitance, "node")
+    loaded = CL > 0 and _given(capacitance, "output")
 
     # The body effect raises the cascode's effective transconductance,
     # so leaving it out makes the cascode look worse than it is.
@@ -1800,7 +1930,7 @@ def cascode_stage(
         m_cas,
         "the cascode's",
         f"{_spoken_list(low)} come out low"
-        + (" and f_3db high" if CL > 0 else "")
+        + (" and f_3db high" if loaded else "")
         + ", and gmb_cas is not given",
     )
 
@@ -1809,12 +1939,12 @@ def cascode_stage(
     Rout = ro_in * (1.0 + gain_boost) + ro_cas
 
     node = {}
+    nodes = _Nodes(kit)
 
     if complete:
         C_x = (
-            cap(m_cas, "cgs")
-            + cap(m_in, "cdb")
-            + cap(m_cas, "csb")
+            nodes(device, m_in, "d", ("cdb",), ("C_x", "f_p2"))
+            + nodes(device, m_cas, "s", ("cgs", "csb"), ("C_x", "f_p2"))
             + C_x_extra
         )
 
@@ -1865,8 +1995,15 @@ def cascode_stage(
 
     if CL > 0:
         result["CL"] = float(CL)
+
+    if loaded:
+        C_out = CL + nodes(
+            device, m_cas, "d", ("cdb", "cgd"), ("C_out", "f_3db"),
+        )
+
+        result["C_out"] = float(C_out)
         result["f_3db"] = float(
-            1.0 / (TWO_PI * Rout * CL)
+            1.0 / (TWO_PI * Rout * C_out)
         )
 
     check_saturation(result, m_in, VDS_in, "M1")
@@ -1878,7 +2015,11 @@ def cascode_stage(
         "the real load's gds separately",
     )
 
-    _note_capacitance_source(result, kit, capacitance, ("C_x", "f_p2"))
+    _note_capacitance_source(
+        result, kit, capacitance, ("C_x", "f_p2", "C_out", "f_3db"),
+    )
+
+    nodes.note(result, ("C_x", "f_p2", "C_out", "f_3db"))
 
     return result
 
@@ -2027,7 +2168,9 @@ def ota_5t(
     # the mirror node the load's gate as well, so a table without the
     # load's cgs costs only the mirror pole and the phase margin. The
     # kit's cgdo stands in for both tables' overlap wherever it applies,
-    # so every group carries the stand-in flag.
+    # so every group carries the stand-in flag. The pairs are the
+    # terminal totals that a table without the matrix gives in place of
+    # the nodes that design.node_capacitance() gives.
     output_needs = [
         (input_device, ("cgd", "cdb"), True),
         (load_device, ("cgd", "cdb"), True),
@@ -2054,17 +2197,18 @@ def ota_5t(
     )
 
     bandwidth = {}
+    nodes = _Nodes(kit)
 
     if _given(capacitance, "output"):
-        cgd_in = cap(m1, "cgd") + _overlap(kit, input_device, m1["W"])
-        cgd_load = cap(m3, "cgd") + _overlap(kit, load_device, m3["W"])
+        output = ("C_out", "GBW", "f_3db", "SR", "PM_est")
 
+        # The output carries the drains of M2 and M4, whose gates are
+        # held for this node, by the input and by the mirror node, as
+        # M2 and M4 are M1 and M3 at the same bias.
         C_out = (
             CL
-            + cap(m1, "cdb")
-            + cap(m3, "cdb")
-            + cgd_in
-            + cgd_load
+            + nodes(input_device, m1, "d", ("cdb", "cgd"), output)
+            + nodes(load_device, m3, "d", ("cdb", "cgd"), output)
             + C_out_extra
         )
 
@@ -2079,11 +2223,16 @@ def ota_5t(
         )
 
     if _given(capacitance, "mirror"):
-        # Mirror pole at the diode-connected node.
+        mirror = ("C_mirror", "f_p_mirror", "PM_est")
+
+        # Mirror pole at the diode-connected node, which carries the
+        # diode M3, the gate of M4 and the drain of M1. Near the mirror
+        # pole C_L holds the output down, so M4's drain is taken as held
+        # and its gate-drain capacitance is not Miller-multiplied.
         C_mirror = (
-            2.0 * cap(m3, "cgs")
-            + cap(m1, "cdb")
-            + cap(m3, "cdb")
+            nodes(load_device, m3, "gd", ("cgs", "cdb"), mirror)
+            + nodes(load_device, m3, "g", ("cgs",), mirror)
+            + nodes(input_device, m1, "d", ("cdb",), mirror)
         )
 
         # M3 is a diode with its source and bulk on the rail, so its gmb
@@ -2248,6 +2397,11 @@ def ota_5t(
         capacitance,
         ("C_out", "GBW", "f_3db", "SR", "C_mirror", "f_p_mirror", "PM_est"),
         either=("PM_est",),
+    )
+
+    nodes.note(
+        result,
+        ("C_out", "GBW", "f_3db", "SR", "C_mirror", "f_p_mirror", "PM_est"),
     )
 
     if "C_out" in bandwidth:
@@ -2502,16 +2656,17 @@ def telescopic_ota(
     Av = Gm * Rout
 
     bandwidth = {}
+    nodes = _Nodes(kit)
 
     if complete:
+        output = ("C_out", "GBW", "f_3db", "SR")
+
+        # The output carries the drains of the two cascodes, whose gates
+        # are held by their bias.
         C_out = (
             CL
-            + cap(m_cas, "cdb")
-            + cap(m_load_cas, "cdb")
-            + cap(m_cas, "cgd")
-            + _overlap(kit, input_device, m_cas["W"])
-            + cap(m_load_cas, "cgd")
-            + _overlap(kit, load_device, m_load_cas["W"])
+            + nodes(input_device, m_cas, "d", ("cdb", "cgd"), output)
+            + nodes(load_device, m_load_cas, "d", ("cdb", "cgd"), output)
             + C_out_extra
         )
 
@@ -2608,6 +2763,8 @@ def telescopic_ota(
     _note_capacitance_source(
         result, kit, capacitance, ("C_out", "GBW", "f_3db", "SR"),
     )
+
+    nodes.note(result, ("C_out", "GBW", "f_3db", "SR"))
 
     if bandwidth:
         _single_pole_note(result)

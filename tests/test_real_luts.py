@@ -25,7 +25,7 @@ import pytest
 from conftest import REAL_LUTS, real_luts_available
 
 from moslut import MOSLUT, database
-from moslut.blocks import ota_5t
+from moslut.blocks import cascode_stage, common_source, ota_5t
 from moslut.compare import complementary_width_ratio
 from moslut.design import DesignKit, diode_bias
 
@@ -296,7 +296,11 @@ def test_reference_ota_matches_its_measured_operating_point(real_kit):
     # 247.533, W_in = 14.8694 um and so on) came from an earlier build
     # of the tables than either generation we have now, and were up to
     # 0.2 % away from what both give, which a tolerance of 2e-3 had
-    # hidden.
+    # hidden. The capacitances and what follows from them were measured
+    # again on both generations once each node was taken from its own
+    # rows of the charge matrix, which moved C_out from 2041.56 fF to
+    # 2028.49 fF and C_mirror from 144.86 fF to 140.42 fF, where ngspice
+    # gives 2028.0 fF and 140.5 fF for the same nodes.
     expected = {
         "V_drop_load": 0.940229,
         "V_out_dc": 2.35977,
@@ -304,16 +308,18 @@ def test_reference_ota_matches_its_measured_operating_point(real_kit):
         "Gm": 150.0e-6,
         "Rout": 1.65348e6,
         "Av": 248.022,
-        "GBW": 11.69363e6,
-        "SR": 9.79643e6,
+        "GBW": 11.76896e6,
+        "SR": 9.85954e6,
         # 85.875 before the mirror pole stopped counting gmb, as the
-        # diode's source and bulk are both on the rail.
-        "PM_est": 83.9246,
+        # diode's source and bulk are both on the rail, and 83.9246
+        # before the nodes were taken from the charge matrix.
+        "PM_est": 84.0717,
         "power": 66.0e-6,
         "W_in": 14.8892e-6,
         "W_load": 20.0072e-6,
         "W_tail": 20.2027e-6,
-        "C_out": 2.04156e-12,
+        "C_out": 2.02849e-12,
+        "C_mirror": 140.424e-15,
         "V_icm": 1.141635,
         "ICMR_min": 1.041635,
     }
@@ -325,6 +331,58 @@ def test_reference_ota_matches_its_measured_operating_point(real_kit):
     assert ota["Av"] == pytest.approx(
         ota["Gm"] * ota["Rout"],
         rel=1e-9,
+    )
+
+
+# The capacitance of nodes of the blocks at the interface's default
+# forms, in fF, which we measured in ngspice 46 on the gf180mcuD PDK at
+# the typical corner, at the widths and bias the blocks give, by driving
+# an AC current of 1 A into the node at 1 MHz with every other node held
+# at its DC voltage (the load capacitance included). Summing the
+# terminal totals instead, as the blocks did before, gave 1426.5,
+# 2783.7, 1279.9, 1553.4, 66.6, 335.6, 2041.6, 144.9 and 92.0 fF.
+NGSPICE_NODES = {
+    ("cs_current_source", "n", "C_out"): 1196.86,
+    ("cs_diode", "n", "C_out"): 2126.29,
+    ("cs_current_source", "p", "C_out"): 1162.80,
+    ("cs_diode", "p", "C_out"): 1345.81,
+    ("cascode", "n", "C_x"): 53.19,
+    ("cascode", "p", "C_x"): 251.07,
+    ("ota", "n", "C_out"): 2027.99,
+    ("ota", "n", "C_mirror"): 140.48,
+    ("ota", "p", "C_mirror"): 74.00,
+}
+
+
+@pytest.mark.parametrize("case", sorted(NGSPICE_NODES), ids="-".join)
+def test_node_capacitances_match_ngspice(case, real_kit):
+    block, device, metric = case
+
+    if block.startswith("cs_"):
+        load = block[3:]
+
+        result = common_source(
+            real_kit, device=device, load=load, ID=50e-6, gm_id=12.0,
+            L=1e-6, CL=1e-12, gm_id_load=10.0, L_load=2e-6,
+            **({"V_out_dc": 1.65} if load == "current_source" else {}),
+        )
+
+    elif block == "cascode":
+        result = cascode_stage(
+            real_kit, device=device, ID=20e-6, gm_id_in=12.0, L_in=1e-6,
+            gm_id_cas=12.0, L_cas=1e-6, VDS_in=0.4, VDS_cas=1.0,
+        )
+
+    else:
+        result = ota_5t(
+            real_kit, input_device=device, ID_tail=20e-6, CL=2e-12,
+            gm_id_in=15.0, L_in=1e-6, gm_id_load=10.0, L_load=1e-6,
+            gm_id_tail=10.0, L_tail=2e-6, V_tail=0.30,
+        )
+
+    # The matrix gives each node to within 2 % of the simulation.
+    assert result[metric] * 1e15 == pytest.approx(
+        NGSPICE_NODES[case], rel=0.02,
     )
 
 
