@@ -1350,7 +1350,14 @@ def matching_row(key):
     """The help of one row or column of a Matching result."""
 
     name = {"gm_id": "gm/ID", "sigma": "sigma_id_rel", "gain": "gm_gds"}.get(key, key)
-    what = _METRIC_WHAT.get(name) if name in ("sigma_id_rel", "area") else _what(name)
+
+    if name == "area":
+        # Matching reports one device, where a block's area is the sum.
+        what = "Gate area of one device, in µm²."
+    elif name == "sigma_id_rel":
+        what = _METRIC_WHAT[name]
+    else:
+        what = _what(name)
 
     return {"what": what, "how": _MATCHING_HOW.get(key)}
 
@@ -1599,7 +1606,7 @@ for the output VDS of the current mirror.</li>
 <li>Analyse gives the gain, the frequency response, the bias, the headroom,
 the current and power, the capacitances, the geometry and the mismatch and
 noise, then each device's operating point under Devices, and last the
-assumptions that applied and the warnings.</li>
+warnings and the assumptions that applied.</li>
 </ul>
 <h3 id="guide-block-example">Worked examples</h3>
 <p>Each button fills in the tab with the example and analyses it.</p>
@@ -1710,8 +1717,8 @@ the rows says what each one sets.</li>
 device, in per cent. A matched pair's difference is √2 larger, so to
 keep a pair within 2 % we give 1.41.</li>
 <li>It needs the Pelgrom coefficients A<sub>VT</sub> and A<sub>β</sub>
-in the tables, which the footer gives, as the page takes them from nowhere
-else.</li>
+in the tables (the footer gives A<sub>VT</sub>), as the page takes them from
+nowhere else.</li>
 </ul>
 <h3 id="guide-match-example">Worked examples</h3>
 <p>Each button fills in the tab with the example and chooses a length.</p>
@@ -1890,7 +1897,7 @@ _GLOSSARY = """
 <p>Every quantity a table can give, with what it is, its unit, what it sets
 in a row of What is known, and whether the tables in use carry it. A name
 is typed as it is given here, in a row, in Also report and in Y-Expr, where
-its case doesn't matter.</p>
+V* is written vstar, and its case doesn't matter.</p>
 <div data-glossary></div>
 """
 
