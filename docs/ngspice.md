@@ -275,7 +275,9 @@ profile:
 A quantity that exists but is exactly 0 at the probe's bias is noted,
 as the model may give it as 0 everywhere. The exit status is 1 when
 anything needs changing. `--keep DIR` leaves the decks and the ngspice
-logs in DIR to look at.
+logs in DIR to look at, as `probe.spice` and `probe.log` in a folder
+for each device, with `probe-retry.spice` and `probe-retry.log` beside
+them when the probe ran again at the path where it found the device.
 
 For SKY130, with ngspice 46 and sky130A, this gives
 

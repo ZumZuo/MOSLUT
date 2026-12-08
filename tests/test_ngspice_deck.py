@@ -1003,3 +1003,26 @@ def test_the_probe_says_why_an_instance_line_of_the_template_does_not_load(
     assert "the netlist doesn't load (ngspice exit status 1)" in messages
     assert any(f"the instance line places a {hint}" in message
                or f"gives a {hint}" in message for message in messages)
+
+
+@needs_only_ngspice
+def test_the_probe_keeps_the_deck_and_log_of_its_retry_apart(tmp_path):
+    # At a wrong device path the probe runs again at the path ngspice
+    # gave the device, and the first deck and log are the ones that show
+    # the problem.
+    from moslut import pdk_tools
+
+    profile = _toy(tmp_path, device='device = "m9"')
+
+    probed, = pdk_tools.probe(
+        profile, "nch", pdk_root=tmp_path / "pdk", keep=tmp_path / "kept"
+    )
+
+    assert probed.found_path == "m1"
+
+    folder = tmp_path / "kept" / "toy_nch"
+
+    assert "show m9 :" in (folder / "probe.spice").read_text()
+    assert "show m1 :" in (folder / "probe-retry.spice").read_text()
+    assert (folder / "probe.log").is_file()
+    assert (folder / "probe-retry.log").is_file()

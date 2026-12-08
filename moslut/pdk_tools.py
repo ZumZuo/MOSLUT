@@ -932,8 +932,8 @@ def assess(profile, device, stdout, stderr, returncode, result=None, corner=None
 # probe: running ngspice
 # ----------------------------------------------------------------------
 
-def _run(ngspice, deck_text, folder, timeout):
-    deck = folder / "probe.spice"
+def _run(ngspice, deck_text, folder, timeout, name="probe"):
+    deck = folder / f"{name}.spice"
     deck.write_text(deck_text)
 
     started = time.perf_counter()
@@ -949,7 +949,7 @@ def _run(ngspice, deck_text, folder, timeout):
 
     seconds = time.perf_counter() - started
 
-    (folder / "probe.log").write_text(completed.stdout + completed.stderr)
+    (folder / f"{name}.log").write_text(completed.stdout + completed.stderr)
 
     return completed, seconds
 
@@ -998,11 +998,14 @@ def probe(profile, device=None, *, pdk_root=None, corner=None,
 
             # When the device is somewhere else, we run again at the
             # path ngspice gave it, so the user learns about its names
-            # too before changing the profile.
+            # too before changing the profile. The deck and the log of
+            # the retry are kept beside the first ones.
             if result.found_path:
                 retry = ProbeResult(profile.name, dev.name, chosen)
                 deck = probe_deck(profile, dev, chosen, root, path=result.found_path)
-                completed, seconds = _run(executable, deck, folder, timeout)
+                completed, seconds = _run(
+                    executable, deck, folder, timeout, name="probe-retry"
+                )
                 result.seconds += seconds
 
                 assess(
