@@ -676,7 +676,7 @@ _PROSE_SYMBOLS = (
     "R_out", "G_m", "g_m", "g_ds", "g_mb", "r_o",
     "I_D", "I_out", "I_in", "I_tail", "f_3dB", "f_3db", "f_T", "ft_in",
     "f_p2", "f_p_mirror", "A_mis",
-    "W_eff", "L_eff", "A_VT", "PM_est", "SR",
+    "W_eff", "L_eff", "A_VT", "A_β", "PM_est", "SR",
 )
 
 # Longest first, so V_DS is matched before V_D.
