@@ -301,6 +301,15 @@ def build_arrays(
         1.0,
     )
 
+    # The same holds for the whole drain column, as in saturation the
+    # charge on every terminal hardly depends on the drain voltage, so
+    # the drain's own C_dd falls to about zero as well, while its
+    # transcapacitances to the gate and the bulk stay, and so C_ds turns
+    # positive, as BSIM gives (the 219 um GF180MCU pfet of a diode load at
+    # 50 uA has a drain row of C_dg = -432 fF, C_dd = 0.3 fF, C_ds =
+    # 648 fF and C_db = -216 fF). The node capacitances that the blocks
+    # take from the matrix then move as they do on the characterised
+    # tables. At VDS = 0 the matrix is the same as without this.
     off_diagonal = {
         "g": {
             "d": 0.05 * c_total * inv * below,
@@ -308,18 +317,18 @@ def build_arrays(
             "b": 0.30 * c_total * dep,
         },
         "d": {
-            "g": 0.20 * c_total * inv * below,
+            "g": 0.20 * c_total * inv,
             "s": 0.15 * c_total * inv,
             "b": 0.08 * c_total * dep,
         },
         "s": {
             "g": 0.55 * c_total * inv,
-            "d": 0.12 * c_total * inv,
+            "d": 0.12 * c_total * inv * below,
             "b": 0.10 * c_total * dep,
         },
         "b": {
             "g": 0.25 * c_total * dep,
-            "d": 0.06 * c_total * dep,
+            "d": 0.06 * c_total * dep * below,
             "s": 0.09 * c_total * dep,
         },
     }
@@ -335,6 +344,13 @@ def build_arrays(
             diagonal = diagonal + value
 
         arrays[f"C{row}{row}".upper()] = diagonal
+
+    # The drain's own entry falls with the rest of its column, and its
+    # C_ds takes up the difference, so that the row still sums to zero.
+    own = arrays["CDD"] * below
+
+    arrays["CDS"] = arrays["CDS"] + arrays["CDD"] - own
+    arrays["CDD"] = own
 
     # ------------------------------------------------------------------
     # Terminal charges, summing to zero.

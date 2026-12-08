@@ -12,7 +12,7 @@ from conftest import write_lut
 from moslut import MOSLUT
 from moslut.blocks import common_source
 from moslut.corners import CornerSet, print_worst_case, worst_case
-from moslut.design import cap, scale_to_width
+from moslut.design import cap, node_capacitance, scale_to_width
 from moslut.ngspice_raw import (
     iter_raw_plots,
     raw_format,
@@ -127,6 +127,48 @@ def test_cap_is_unchanged_without_a_partner(lut):
     )
 
     assert cap(sized, "cgd") == cap(sized, "cgd", intrinsic_only=True)
+
+
+def test_the_drain_column_falls_away_in_saturation(extended_lut):
+    """
+    In saturation the charges hardly depend on the drain voltage, so the
+    synthetic matrix, as BSIM does, has the drain's own C_dd and the rest
+    of its column at about zero, while the drain row keeps its C_dg and
+    C_db and so has a positive C_ds.
+    """
+
+    sized = extended_lut.size(
+        ID=50e-6, gm_id=12.0, L=extended_lut.L[1], VDS=1.5,
+    )
+
+    def entry(name):
+        return scale_to_width(sized, name)
+
+    for name in ("cgd", "cdd", "csd", "cbd"):
+        assert abs(entry(name)) < 1e-9 * entry("cgg"), name
+
+    assert entry("cdg") < 0.0 and entry("cdb") < 0.0
+    assert entry("cds") == pytest.approx(
+        -(entry("cdg") + entry("cdb")), rel=1e-12,
+    )
+
+    # So a drain whose gate is held carries only its overlap and its
+    # junction, which is less than the sum of its terminal totals.
+    held, _ = node_capacitance(sized, "d", fallback=("cdb", "cgd"))
+
+    assert held == pytest.approx(entry("cgdo") + entry("capbd"), rel=1e-9)
+    assert held < cap(sized, "cdb") + cap(sized, "cgd")
+
+    # At the lowest VDS and the highest VGS the channel reaches the
+    # drain, so the drain's own entry is there, and C_ds is negative.
+    arrays = {
+        name: extended_lut.get(name)[:, :, 0, -1]
+        for name in ("cdg", "cdd", "cds", "cdb")
+    }
+
+    assert np.all(arrays["cdd"] > 0.0)
+    assert np.all(arrays["cds"] < 0.0)
+    assert np.allclose(sum(arrays.values()), 0.0, atol=1e-30)
 
 
 def test_overlap_makes_miller_appear(kit, extended_kit):

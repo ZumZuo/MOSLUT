@@ -1292,7 +1292,11 @@ The synthetic device reproduces the properties on which the library's
 correctness depends, which are that the capacitance-matrix rows sum to
 zero, that the intrinsic C<sub>gd</sub> collapses in saturation, so the
 Miller failure of §6.2 can be demonstrated, and that the NFET and PFET
-width offsets have opposite signs.
+width offsets have opposite signs. The rest of the drain column falls
+away in saturation as well, the drain's own C<sub>dd</sub> included,
+while the drain row keeps its C<sub>dg</sub> and C<sub>db</sub>, so its
+C<sub>ds</sub> turns positive, as BSIM gives (§12.6), and the node
+capacitances of the blocks move as they do on the characterised tables.
 
 The demonstration pair that `moslut ui --demo` serves comes from the
 same law with two options of `moslut.synthetic.build_arrays()` that the
