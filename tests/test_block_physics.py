@@ -17,7 +17,13 @@ from conftest import TOTALS_ARRAYS, write_reduced_lut
 
 from moslut import MOSLUT, blocks
 from moslut.blocks import TWO_PI
-from moslut.design import DesignKit, cap, node_capacitance, scale_to_width
+from moslut.design import (
+    BOLTZMANN,
+    DesignKit,
+    cap,
+    node_capacitance,
+    scale_to_width,
+)
 
 from test_design_layer import GF180_NFET, GF180_PFET, with_pelgrom
 from test_reduced_blocks import CASES, _cs, _mirror, _ota
@@ -309,6 +315,67 @@ def test_body_effect_warnings_on_a_table_with_capacitances(
     assert [w for w in result["warnings"] if "body effect" in w] == [
         warning.format(**labels) for warning in BODY_WARNINGS[name]
     ]
+
+
+# ----------------------------------------------------------------------
+# The telescopic OTA's noise counts its load pair
+# ----------------------------------------------------------------------
+
+@pytest.mark.parametrize("device", ["n", "p"])
+def test_telescopic_noise_counts_the_load_pair(device, extended_kit):
+    # The load's gamma differs from the input's, so that the test sees
+    # which device each one is taken for.
+    kit = DesignKit(
+        nmos=extended_kit.nmos, pmos=extended_kit.pmos, VDD=3.3,
+        gamma_n=2.0 / 3.0, gamma_p=1.0,
+    )
+
+    result = CASES["telescopic_ota"][0](kit, device)
+
+    gm_in = result["devices"]["M1"]["gm"]
+    gm_load = result["devices"]["M4"]["gm"]
+
+    gamma_in = kit.constants(device)["gamma"]
+    gamma_load = kit.constants(
+        "p" if device == "n" else "n"
+    )["gamma"]
+
+    kT4 = 4.0 * BOLTZMANN * kit.T
+
+    # The load pair's channel noise reaches the output as a current and
+    # refers to the input through gm_in squared, as in ota_5t().
+    pair = 2.0 * kT4 * gamma_in / gm_in
+    load = 2.0 * kT4 * gamma_load * gm_load / gm_in ** 2
+
+    assert result["vn_in"] == pytest.approx(
+        (pair + load) ** 0.5, rel=1e-12, abs=0,
+    )
+    assert result["vn_in"] > pair ** 0.5
+
+    assert (
+        "vn_in counts the input pair and the load pair, and leaves out the "
+        "cascodes, whose noise their degeneration keeps from the output, "
+        "and the tail, whose noise is common mode"
+    ) in result["assumptions"]
+
+
+def test_telescopic_and_5t_noise_agree_for_the_same_pair(extended_kit):
+    # With the same input pair and load pair, the two OTAs refer the
+    # same noise to the input.
+    telescopic = CASES["telescopic_ota"][0](extended_kit, "n")
+    five = _ota(extended_kit, "n")
+
+    for result, load in ((telescopic, "M4"), (five, "M3")):
+        m_in = result["devices"]["M1"]
+        m_load = result["devices"][load]
+
+        assert result["vn_in"] ** 2 / (
+            1.0 + m_load["gm"] / m_in["gm"]
+        ) == pytest.approx(
+            2.0 * 4.0 * BOLTZMANN * extended_kit.T * extended_kit.gamma_n
+            / m_in["gm"],
+            rel=1e-12, abs=0,
+        )
 
 
 # ----------------------------------------------------------------------

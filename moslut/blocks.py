@@ -2693,6 +2693,23 @@ def telescopic_ota(
     )
 
     gamma_in = kit.constants(input_device)["gamma"]
+    gamma_load = kit.constants(load_device)["gamma"]
+
+    # The load pair's channel noise, 4kT gamma gm_load at each output,
+    # refers to the input as gamma_load gm_load / (gamma_in gm_in) of the
+    # input pair's own noise, as the mirror's does in ota_5t(). The
+    # cascodes' noise hardly reaches the output, as each is degenerated
+    # by the output resistance of the device below it, and the tail's is
+    # common mode.
+    vn_in = np.sqrt(
+        2.0
+        * thermal_noise_density(
+            kit,
+            device=input_device,
+            gm=m_in["gm"],
+        )
+        * (1.0 + (gamma_load * m_load["gm"]) / (gamma_in * m_in["gm"]))
+    )
 
     result.update(
         {
@@ -2734,16 +2751,7 @@ def telescopic_ota(
                 + 2.0 * m_load_cas["W"] * L_load_cas
                 + m_tail["W"] * L_tail
             ),
-            "vn_in": float(
-                np.sqrt(
-                    2.0
-                    * thermal_noise_density(
-                        kit,
-                        device=input_device,
-                        gm=m_in["gm"],
-                    )
-                )
-            ),
+            "vn_in": float(vn_in),
             **_ft_in(result, m_in),
         }
     )
@@ -2756,8 +2764,9 @@ def telescopic_ota(
 
     assume(
         result,
-        "cascode devices contribute output resistance only; their "
-        "own noise and the tail's are not included in vn_in",
+        "vn_in counts the input pair and the load pair, and leaves out "
+        "the cascodes, whose noise their degeneration keeps from the "
+        "output, and the tail, whose noise is common mode",
     )
 
     _note_capacitance_source(

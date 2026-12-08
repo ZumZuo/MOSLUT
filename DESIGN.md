@@ -875,6 +875,18 @@ limitations of this plainly, which are that
 - gate-resistance noise requires `rgatemod=1` and a layout description,
   which the deck does not supply.
 
+In a block, the channel noise of an active load, 4kTγg<sub>m,load</sub>,
+reaches the output as a current and is referred to the input through
+the input device's g<sub>m</sub>, so the common-source stage, the 5T
+OTA and the telescopic OTA add γ<sub>load</sub>g<sub>m,load</sub> /
+(γ<sub>in</sub>g<sub>m,in</sub>) of the input device's own noise for
+their load. The telescopic OTA left its load pair out before this was
+corrected, which on the GF180MCU tables at the interface's defaults
+gave 12.13 nV/√Hz rather than 15.67 nV/√Hz. It still leaves out its
+cascodes, whose noise hardly reaches the output as each is degenerated
+by the output resistance of the device below it, and its tail, whose
+noise is common mode.
+
 `kit.T` scales 4kT and nothing else, and the databases are
 characterised at one temperature.
 
