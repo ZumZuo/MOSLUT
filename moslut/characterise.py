@@ -1524,7 +1524,7 @@ def _from_raw_main(argv, prog):
     parser = argparse.ArgumentParser(
         prog=prog,
         description=(
-            "Build a MOS LUT .npz from an ngspice RAW sweep (binary or "
+            "Build a moslut table (.npz) from an ngspice RAW sweep (binary or "
             "ASCII). With --profile, the device, its grid and its "
             "description come from the PDK profile. Otherwise the device "
             "type, --model, --technology and --width describe the table, "

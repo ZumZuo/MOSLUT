@@ -12,7 +12,7 @@ PAGE = r"""<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MOS LUT</title>
+<title>CMOS sizing assistant</title>
 <style>
   :root {
     --mint-pale:  #f4fbf7;
@@ -635,7 +635,7 @@ PAGE = r"""<!doctype html>
 <body>
 
 <header>
-  <h1>MOS LUT</h1>
+  <h1>CMOS sizing assistant</h1>
   <p id="subtitle">gm/ID design without writing any code</p>
   <div class="status" id="status">loading databases&hellip;</div>
 </header>
@@ -2352,7 +2352,7 @@ async function boot() {
   const names = [n, p].map(d => d.device || d.model).filter(Boolean);
   const where = [technology, n.corner].filter(Boolean);
 
-  document.title = ["MOS LUT", ...where].join(" \u00b7 ");
+  document.title = ["CMOS sizing assistant", ...where].join(" \u00b7 ");
 
   el("subtitle").innerHTML = STATE.demo
     ? "Synthetic demonstration device, not a real process. " +

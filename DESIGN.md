@@ -1,14 +1,14 @@
-# MOS LUT Design Reference
+# CMOS sizing assistant: design reference
 
 Disclaimer: Although the lookup table generation was mostly done by Ziad Elgendy, the rest of this utility has been made by ChatGPT+Claude andit's validity on actual designs hasn't been tested yet.
 
-In this document we describe the methods implemented in MOS LUT, which
-are how the devices are characterised, how the resulting tables are
-stored and queried, the equations behind each circuit block, and the
-assumptions that bound the validity of every number the library
-produces. It is intended for a reader who needs to trust the results or
-extend the implementation, while the [README](README.md) is the short
-introduction.
+In this document we describe the methods implemented in the CMOS sizing
+assistant (the moslut package), which are how the devices are
+characterised, how the resulting tables are stored and queried, the
+equations behind each circuit block, and the assumptions that bound the
+validity of every number the library produces. It is intended for a
+reader who needs to trust the results or extend the implementation,
+while the [README](README.md) is the short introduction.
 
 ## Contents
 
