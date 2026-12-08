@@ -1023,7 +1023,18 @@ def test_a_device_with_only_the_current_and_conductances_gives_a_table(
 
     assert set(built["arrays"]) == {"ID", "GM", "GDS"}
 
-    recorded = re.search(r"Not recorded by this deck: (.*)", capsys.readouterr().out)
+    printed = capsys.readouterr().out
+    recorded = re.search(r"Not recorded by this deck: (.*)", printed)
+
+    # With no full row of the matrix, the check says that it has nothing
+    # to check rather than print its heading alone, and the table's path
+    # is left to the caller.
+    assert (
+        "Capacitance-matrix charge conservation: no row of the matrix is "
+        "complete, so none is checked" in printed
+    )
+    assert "conservation\n------" not in printed
+    assert "Saved LUT" not in printed
 
     assert recorded and set(recorded.group(1).split(", ")) == (
         set(names) - {"ID", "GM", "GDS"}
@@ -1251,6 +1262,28 @@ def test_from_raw_without_a_profile_needs_the_description(tmp_path, capsys):
     )
     assert lut.W == 10e-6
     assert lut.W_eff == pytest.approx(W_EFFECTIVE)
+
+
+def test_from_raw_says_where_it_saved_the_table(tmp_path, capsys):
+    raw = write_sweep(
+        tmp_path / "sweep.raw",
+        lengths=SMALL_LENGTHS,
+        vsb_values=SMALL_VSB,
+        titled=True,
+    )
+
+    out = tmp_path / "t"
+
+    assert main([
+        "nfet", "--from-raw", str(raw), "--out", str(out),
+        "--model", "m", "--technology", "t", "--width", "10e-6",
+    ]) == 0
+
+    printed = capsys.readouterr().out
+
+    # The rows of the matrix are all there, so the check gives them.
+    assert "Capacitance-matrix charge conservation\n------" in printed
+    assert printed.rstrip().endswith(f"Saved LUT: {out}.npz")
 
 
 def _small_profile(tmp_path, device="m.xm1.m{model}", instance=None):

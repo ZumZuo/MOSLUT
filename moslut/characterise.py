@@ -960,8 +960,18 @@ def build_lut(
     report = check_capacitance_rows(arrays)
 
     log()
-    log("Capacitance-matrix charge conservation")
-    log("--------------------------------------")
+
+    # A model that reports only part of the matrix, as BSIM3 does in
+    # ngspice, has no row with all four of its entries.
+    if report:
+        log("Capacitance-matrix charge conservation")
+        log("--------------------------------------")
+
+    else:
+        log(
+            "Capacitance-matrix charge conservation: no row of the matrix "
+            "is complete, so none is checked"
+        )
 
     for name, entry in report.items():
         log(
@@ -1007,9 +1017,9 @@ def build_lut(
         dtype=storage.name,
     )
 
-    log()
-    log(f"Saved LUT: {output_file}")
-
+    # We don't say where the table went, as characterise() builds it in
+    # a work folder and says where it puts it, while the --from-raw
+    # command says it itself.
     return {
         "geometry": extras,
         "axes": {
@@ -1761,6 +1771,10 @@ def _from_raw_main(argv, prog):
         print(f"{parser.prog}: interrupted", file=sys.stderr)
 
         return 130
+
+    if not args.quiet:
+        print()
+        print(f"Saved LUT: {built['output_file']}")
 
     if args.plot:
         import matplotlib.pyplot as plt

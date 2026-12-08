@@ -698,6 +698,28 @@ def test_a_bsim3_device_gives_a_table_without_what_it_lacks(tmp_path, device):
 
 
 @needs_only_ngspice
+def test_characterise_names_only_the_table_it_keeps(tmp_path, capsys):
+    # The table is built in a hidden work folder and then moved, so the
+    # log names only where it ends up, and a BSIM3 device, which has no
+    # full row of the matrix, has nothing for the charge check.
+    profile = _toy(tmp_path)
+
+    table = characterise(
+        profile, "nch", "tt", pdk_root=tmp_path / "pdk",
+        out_dir=tmp_path / "out", verbose=True,
+    )
+
+    printed = capsys.readouterr().out
+
+    assert "Saved LUT" not in printed
+    assert (
+        "Capacitance-matrix charge conservation: no row of the matrix is "
+        "complete, so none is checked" in printed
+    )
+    assert table.is_file()
+
+
+@needs_only_ngspice
 def test_a_model_parameter_ngspice_ignores_does_not_stop_the_run(tmp_path):
     # ngspice prints "unrecognized parameter (hspicever) - ignored" for
     # this card, which the probe and characterise both let through.

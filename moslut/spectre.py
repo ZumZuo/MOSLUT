@@ -463,7 +463,13 @@ if [ $finished -lt @COUNT@ ]; then
     exit 0
 fi
 
-echo "Every length is done. Copy @RESULTS@/ and @MANIFEST@ back to where moslut is."
+# moslut sets MOSLUT_LOCAL when it runs this script itself, on the
+# machine it is installed on, where there is nothing to copy back.
+if [ -n "${MOSLUT_LOCAL:-}" ]; then
+    echo "Every length is done."
+else
+    echo "Every length is done. Copy @RESULTS@/ and @MANIFEST@ back to where moslut is."
+fi
 """
 
 
@@ -1507,8 +1513,9 @@ def characterise(profile, device, corner=None, *, pdk_root=None, out_dir=".",
         save_deck(files, folder)
 
         # The script is run from its own folder, so we give its name
-        # alone, which also holds when out_dir is relative.
-        environment = dict(os.environ, SPECTRE=command)
+        # alone, which also holds when out_dir is relative, and
+        # MOSLUT_LOCAL keeps it from asking us to copy the results back.
+        environment = dict(os.environ, SPECTRE=command, MOSLUT_LOCAL="1")
         result = subprocess.run(["sh", "run.sh"], env=environment, cwd=folder)
 
         if result.returncode != 0:

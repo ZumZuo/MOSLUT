@@ -824,6 +824,7 @@ def test_the_run_script_finds_the_device_in_either_spelling(tmp_path, fake_spect
 
     assert run.returncode == 0, run.stderr
     assert "Every length is done" in run.stdout
+    assert "Copy results/ and manifest.txt back to where moslut is." in run.stdout
 
 
 def test_the_name_check_matches_a_whole_name():
@@ -1125,6 +1126,26 @@ def test_characterise_runs_the_deck_and_writes_the_table(profile, tmp_path, fake
         assert "characterise from" in str(table["source"])
 
     assert sorted(p.name for p in (tmp_path / "again").iterdir()) == [other.name]
+
+
+def test_characterise_doesnt_ask_for_the_results_to_be_copied_back(
+    profile, tmp_path, fake_spectre, monkeypatch, capfd,
+):
+    # moslut runs run.sh on its own machine here, so the results are
+    # already where they are read.
+    environment, _, _ = fake_spectre
+
+    for key in ("PATH", "FAKE_LOG", "FAKE_STASH", "FAKE_FAIL"):
+        monkeypatch.setenv(key, environment[key])
+
+    spectre.characterise(
+        profile, "nfet_03v3", "typical", pdk_root="/pdk", out_dir=tmp_path / "out",
+    )
+
+    printed = capfd.readouterr().out
+
+    assert "Every length is done." in printed
+    assert "Copy" not in printed
 
 
 def test_characterise_starts_a_kept_deck_again_once_it_has_changed(profile, tmp_path, fake_spectre, monkeypatch):
