@@ -3,14 +3,16 @@
 This page goes through the browser interface of the CMOS sizing
 assistant one tab at a time, with a short worked example for each that
 can be followed on the GF180MCU tables that
-`moslut characterise gf180mcu` builds. Every tab has its own help
-under "How to use this tab", which this page follows, and we link to
-[DESIGN.md](../DESIGN.md) for the methods behind the numbers rather
-than repeat them here.
+`moslut characterise gf180mcu` builds. The page carries the same help
+itself, in its Guide tab and beside every field
+([Section 1.1](#11-help-in-the-page)), so it can be used without this
+page, and we link to [DESIGN.md](../DESIGN.md) for the methods behind
+the numbers rather than repeat them here.
 
 ## Contents
 
 1. [Starting the interface](#1-starting-the-interface)
+   1. [Help in the page](#11-help-in-the-page)
 2. [Operating point](#2-operating-point)
 3. [Circuit blocks](#3-circuit-blocks)
 4. [Plots](#4-plots)
@@ -85,6 +87,41 @@ scale it was typed in, which is 0.28u to 9.86u on these tables. The
 block forms say the same in the unit of the field, so an input length
 of `20` is refused as outside 0.28 µm to 9.86 µm.
 
+### 1.1 Help in the page
+
+The help is in the page itself, so that nothing has to be looked up
+here or in the code while it is used. Each tab opens with one line that
+says what it is for, with a link to its section of the Guide, which is
+the last tab, and every field has a small i beside its name, which opens
+a note on what the field is, its unit, how to type it (a SPICE suffix,
+or the plain number of a block form) and an example, with a link to the
+part of the Guide it belongs to. The i is a real button, so Tab reaches
+it, Enter or Space opens its note, Tab goes on into the note's link, and
+Escape closes the note and gives the focus back.
+
+A row of What is known, and of the Plots and Matching tabs, says under
+it what its quantity is, in which unit, and what it sets (the gate, the
+length or the width, or a bias), and its dropdown groups the quantities
+by what they set, so it can be seen which quantity can take the place
+of another. The meanings and units come from the table format in
+`moslut.database` and the derived quantities of `moslut.lut`, and what
+each quantity sets from `calculator.role()`, which agrees with the line
+under the rows. On a result, the name of each row explains itself when
+it is pointed at, reached with Tab or clicked, with what the quantity is
+and how its value was found, which is given, solved for, read from the
+table at the operating point, worked out from other quantities (gm/gds,
+say), scaled with the width, or for a block a metric with its own
+formula.
+
+The Guide has a section on getting started, which says what the page
+does, where the tables come from and what the header and the footer say
+(the line for tables set aside included), then one section for each tab
+with how to fill it in, worked examples with a button that fills in the
+tab and runs it, and how its numbers are calculated, a section on how
+the capacitances are used, a glossary of every quantity with whether the
+tables in use carry it, and the messages a user is most likely to meet
+with what to do about each.
+
 ---
 
 ## 2. Operating point
@@ -129,21 +166,24 @@ Further down, the result gives the per-width densities, the headroom
 capacitances and f<sub>T</sub>, while the intrinsic charge matrix, the
 overlap and junction parts, the terminal charges and the leakage are
 folded away under their titles and open with a click. The intrinsic
-cgd is about zero in saturation, as the help says, which is why the
+cgd is about zero in saturation, as the Capacitance section of the
+Guide says, which is why the
 expression above divides by `cgd_tot`
 ([DESIGN.md §6](../DESIGN.md#6-capacitance)).
 
 ### 2.2 Solving for the length
 
 Changing the dropdown of the L row to `gm_gds` (from the quantities
-under "any quantity") with the value 200 asks for the length at which
-g<sub>m</sub>/g<sub>ds</sub> = 200 at this g<sub>m</sub>/I<sub>D</sub>,
-and the line under the rows then says that "gm/ID sets the gate, gm_gds
-the length and ID the width". Calculate gives L = 550.4 nm, tagged
-solved, with a width of 80.68 µm and V<sub>GS</sub> = 0.7472 V. This is
-the help's case of gm/ID with gm_gds finding the length for an intrinsic
-gain, and any other quantity that does not depend on the width, such as
-`ft`, can set the length in the same way.
+under "sets the gate or the length", which is where the dropdown puts
+every quantity that doesn't depend on the width) with the value 200
+asks for the length at which g<sub>m</sub>/g<sub>ds</sub> = 200 at this
+g<sub>m</sub>/I<sub>D</sub>, and the line under the rows then says that
+"gm/ID sets the gate, gm_gds the length and ID the width". Calculate
+gives L = 550.4 nm, tagged solved, with a width of 80.68 µm and
+V<sub>GS</sub> = 0.7472 V. This is the Guide's case of gm/ID with gm_gds
+finding the length for an intrinsic gain, and any other quantity that
+does not depend on the width, such as `ft`, can set the length in the
+same way.
 
 ### 2.3 Several lengths, or both devices
 

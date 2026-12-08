@@ -271,6 +271,36 @@ the example of a unit from the value itself (a width of 2 is 2 um, so
 2e-6), and `calculator.Unreached` carries the fact and the span of a
 value that isn't reached.
 
+The page now carries its own help, so that it can be used without the
+repository or the code at hand, and the lists under "How to use this
+tab" are gone. Each tab opens with one line and a link to its section of
+a Guide, which is a tab of its own, and every field of every form has a
+small i beside its name that opens a note on what the field is, its
+unit, how to type it and an example, with a link to the Guide. The i is
+a real button, so Tab reaches it, Enter or Space opens its note and
+Escape closes the note again. A row of What is known, and of the Plots
+and Matching tabs, says under it what its quantity is and what it sets
+(the gate, the length or the width, or a bias), and its dropdown groups
+the quantities by what they set, so that it can be seen which quantity
+can take the place of another, and the name of each row of a result says
+what it is and how its value was found (given, solved for, read from the
+table, worked out from others, scaled with the width, or a block metric
+with its formula) when it is pointed at, focused or clicked. The Guide
+has a section on getting started, one for each tab with how to fill it
+in, worked examples with a button that fills in the tab and runs it, and
+how its numbers are calculated, one on how the capacitances are used, a
+glossary of every quantity with whether the tables in use carry it, and
+the messages a user is likely to meet with what to do about each. The
+help takes the meanings and units of the quantities from the table
+format and from `MOSLUT.DERIVED_MEANINGS`, which is new, and what each
+quantity sets from `calculator.role()`, which is new as well, so it
+can't drift from the code, and the tests hold every field, quantity,
+example, link and row of a result to it. In addition, the note of a
+result that no row sizes, and the calculator's refusal of a missing
+length, now name cgg_tot rather than Cgg among the quantities that size
+a device, as cgg is the intrinsic term and sizing by it gives a device
+whose gate capacitance is larger than asked for.
+
 ### The corrected circuit blocks
 
 We corrected several things in the blocks, so a number they gave in

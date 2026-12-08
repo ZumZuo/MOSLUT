@@ -400,26 +400,36 @@ the Matching panel, which needs them, says that they are missing.
 moslut ui
 ```
 
-(or `moslut-ui`) serves a local page at `http://127.0.0.1:8765/` with five panels:
+(or `moslut-ui`) serves a local page at `http://127.0.0.1:8765/` with five panels and a Guide:
 
 | panel | function |
 |---|---|
-| Operating point | a calculator: give the bias (V<sub>DS</sub> and V<sub>SB</sub>) and three facts that are known (g<sub>m</sub>/I<sub>D</sub>, V*, V<sub>GS</sub>, L, I<sub>D</sub>, W, C<sub>gg</sub>, g<sub>m</sub>/g<sub>ds</sub>, ...) and the gate, length and width are solved, for the NFET and the PFET side by side |
+| Operating point | a calculator: give the bias (V<sub>DS</sub> and V<sub>SB</sub>) and three facts that are known (g<sub>m</sub>/I<sub>D</sub>, V*, V<sub>GS</sub>, L, I<sub>D</sub>, W, C<sub>gg,total</sub>, g<sub>m</sub>/g<sub>ds</sub>, ...) and the gate, length and width are solved, for the NFET and the PFET side by side |
 | Circuit blocks | mirrors, common-source stages, followers, cascodes, two OTA topologies |
 | Plots | any quantity against any other, overlaid or stacked charts |
 | Matching | shortest channel length meeting a mismatch budget |
 | Corners | worst-case envelope across process corners |
+| Guide | how to use each panel, worked examples that fill a panel in, how each number is calculated, the glossary and the messages |
 
-Each panel has its own instructions under "How to use this tab", the
-results are typeset as symbols with subscripts, and every quantity is
-labelled with the width it refers to. On the Operating point and
-Matching panels, each row's dropdown chooses the quantity it holds, and
-a line under the rows says what each one sets (the gate, the length or
-the width), or which facts compete when there is one too many and what
-is missing when there is one too few, as they are typed. In addition,
-[docs/user-guide.md](docs/user-guide.md) goes through the panels one at
-a time, with a worked example for each on the GF180MCU tables and a
-screenshot of each panel. The Matching panel and the mismatch figures of
+The help is in the page, so it can be used without the repository at
+hand. Each panel opens with a line that links to its section of the
+Guide, every field has an i beside its name that says what it is, its
+unit, how to type it and an example, a row of the Operating point,
+Plots and Matching panels says under it what its quantity is and what
+it sets (the gate, the length or the width), with its dropdown grouped
+by that, and the name of each row of a result says what it is and how
+its value was found when it is pointed at or clicked. The Guide adds,
+for each panel, worked examples that fill the panel in and run it and
+how its numbers are calculated, with a section on how the capacitances
+are used, a glossary of every quantity and the messages a user is
+likely to meet. The results are typeset as symbols with subscripts,
+and every quantity is labelled with the width it refers to. On the
+Operating point and Matching panels, a line under the rows says what
+each fact sets, or which facts compete when there is one too many and
+what is missing when there is one too few, as they are typed. In
+addition, [docs/user-guide.md](docs/user-guide.md) goes through the
+panels one at a time, with a worked example for each on the GF180MCU
+tables and a screenshot of each panel. The Matching panel and the mismatch figures of
 the blocks need the Pelgrom constants that the tables record, which the
 interface takes from nowhere else, so on tables that record none (such
 as those the `sky130` profile builds) Matching says that they are
