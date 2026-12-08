@@ -27,7 +27,9 @@ headers, rather than searching the file for "Binary:", as the binary
 data may contain those bytes by chance. A file that ends before its
 last plot is complete is refused with a message that says so, which is
 what a run interrupted half way through, or a copy that didn't finish,
-leaves behind. A file compressed with gzip is read as it is.
+leaves behind. A file compressed with gzip is read as it is, and one
+whose compressed stream is cut short or damaged is refused in the same
+way, with a message that names it.
 
 This reader is separate from moslut.ngspice_raw, which reads ngspice's
 own RAW files in the machine's byte order, as the two formats differ in
@@ -40,6 +42,7 @@ from __future__ import annotations
 import gzip
 import io
 import re
+import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -390,6 +393,22 @@ def iter_plots(path):
     """
 
     path = Path(path)
+
+    # A gzip file that was cut short, by a copy that didn't finish say,
+    # makes the gzip module raise EOFError (or BadGzipFile when a byte
+    # is wrong) part way through, so we turn these into our own message
+    # that names the file.
+    try:
+        yield from _plots(path)
+
+    except (EOFError, zlib.error, gzip.BadGzipFile) as error:
+        raise ValueError(
+            f"{path.name}: the gzip file is truncated or damaged ({error}), "
+            f"so the run may have stopped or the copy may not have finished."
+        ) from error
+
+
+def _plots(path):
     order = None
     title = ""
     date = ""

@@ -79,10 +79,34 @@ def test_a_truncated_file_is_refused(tmp_path):
     with pytest.raises(ValueError, match="truncated"):
         nutbin.read(path)
 
+    # A complete gzip stream of a cut file.
     packed = tmp_path / "x.raw.gz"
     packed.write_bytes(gzip.compress(content[: len(content) // 2]))
 
     with pytest.raises(ValueError, match="truncated"):
+        nutbin.read(packed)
+
+
+@pytest.mark.parametrize("keep", [0.5, 0.9, 20, 10])
+def test_a_gzip_file_cut_short_is_refused_by_name(tmp_path, keep):
+    # The gzip stream itself is cut, as a copy that didn't finish leaves
+    # it, at a share of its length or after a number of bytes.
+    whole = gzip.compress(nutbin.write(tmp_path / "x.raw", _plots(50)).read_bytes())
+    size = int(keep * len(whole)) if keep < 1 else keep
+    packed = tmp_path / "L007.raw.gz"
+    packed.write_bytes(whole[:size])
+
+    with pytest.raises(ValueError, match=r"L007.raw.gz: the gzip file is truncated"):
+        nutbin.read(packed)
+
+
+def test_a_damaged_gzip_file_is_refused_by_name(tmp_path):
+    whole = bytearray(gzip.compress(nutbin.write(tmp_path / "x.raw", _plots()).read_bytes()))
+    whole[-6] ^= 0xFF  # the stored CRC, so only the check at the end fails
+    packed = tmp_path / "L003.raw.gz"
+    packed.write_bytes(bytes(whole))
+
+    with pytest.raises(ValueError, match=r"L003.raw.gz: .*damaged"):
         nutbin.read(packed)
 
 

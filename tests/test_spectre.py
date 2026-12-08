@@ -223,6 +223,25 @@ def test_a_truncated_result_is_refused(profile, tmp_path):
         spectre.read(folder, profile, "nfet_03v3")
 
 
+def test_a_result_cut_short_by_the_copy_is_reported_plainly(profile, tmp_path, capsys):
+    folder = _deck(profile, tmp_path / "deck")
+    values, _ = _spectre_values("nfet")
+    _fabricate(folder, values, "nfet")
+
+    # This is what an interrupted scp leaves, the gzip stream cut short.
+    path = folder / spectre.RESULTS / "L001.raw.gz"
+    packed = path.read_bytes()
+    path.write_bytes(packed[: len(packed) // 2])
+
+    status = cli.main(
+        ["spectre", "read", str(folder), "--profile", str(profile.path),
+         "--device", "nfet_03v3"]
+    )
+
+    assert status == 1
+    assert "L001.raw.gz: the gzip file is truncated" in capsys.readouterr().err
+
+
 def test_a_missing_length_says_to_run_again(profile, tmp_path):
     folder = _deck(profile, tmp_path / "deck")
     values, _ = _spectre_values("nfet")
