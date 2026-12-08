@@ -348,6 +348,17 @@ def test_the_plan_says_what_each_fact_sets(extended_lut, facts, roles):
         # gm/ID and V* say the same thing twice, so they can't fix the
         # length between them, even though they are two facts.
         ([("gm/ID", 12.0), ("V*", 0.2)], ["gm/ID", "V*"], "gate", 1),
+        ([("gm/ID", 12.0), ("V*", 0.2), ("L", 1e-6)],
+         ["gm/ID", "V*"], "gate", 1),
+        ([("gm/ID", 12.0), ("V*", 0.2), ("gm_gds", 30.0)],
+         ["gm/ID", "V*"], "gate", 1),
+        # A VGS sets the gate with them, and is named with them.
+        ([("gm/ID", 15.0), ("V*", 0.133), ("VGS", 0.7), ("ID", 1e-4)],
+         ["gm/ID", "V*", "VGS"], "gate", 1),
+        ([("gm/ID", 15.0), ("V*", 0.133), ("VGS", 0.7), ("L", 1e-6)],
+         ["gm/ID", "V*", "VGS", "L"], "gate and length", 2),
+        ([("gm/ID", 12.0), ("V*", 0.2), ("gm", 1e-4), ("ID", 1e-5)],
+         ["gm/ID", "V*", "ID with gm"], "gate", 2),
         ([("VGS", 0.8), ("gm/ID", 15.0), ("L", 1e-6), ("gm_gds", 30.0)],
          ["VGS", "gm/ID", "L", "gm_gds"], "gate and length", 2),
     ],
@@ -368,6 +379,86 @@ def test_the_plan_names_the_facts_that_compete(
 
     assert str(caught.value) == planned["message"]
     assert "too many" in planned["message"]
+
+
+@pytest.mark.parametrize(
+    "facts, message",
+    [
+        ([("gm/ID", 15.0), ("V*", 0.133), ("VGS", 0.7), ("ID", 1e-4)],
+         "gm/ID, V* and VGS all set the gate, which is one too many, so "
+         "give only one of gm/ID and V*."),
+        ([("VGS", 0.7), ("V*", 0.133), ("gm/ID", 15.0)],
+         "VGS, V* and gm/ID all set the gate, which is one too many, so "
+         "give only one of V* and gm/ID."),
+        ([("gm/ID", 15.0), ("V*", 0.133), ("VGS", 0.7), ("L", 1e-6)],
+         "gm/ID, V*, VGS and L are four facts, but only the gate and the "
+         "length are free to satisfy them, which is two too many."),
+        ([("gm/ID", 15.0), ("V*", 0.133), ("L", 1e-6)],
+         "gm/ID and V* both set the gate, which is one too many, so give "
+         "only one of them."),
+        ([("gm/ID", 12.0), ("V*", 0.2), ("gm", 1e-4), ("ID", 1e-5)],
+         "gm/ID, V* and ID with gm all set the gate, which is two too many, "
+         "so give only one of them."),
+    ],
+)
+def test_two_facts_that_fix_gm_id_are_named_with_what_competes(
+    extended_lut, facts, message,
+):
+    lut = extended_lut
+
+    with pytest.raises(ConstraintError) as caught:
+        calculate(lut, _bias(lut) + facts)
+
+    assert str(caught.value).startswith(message)
+
+
+def test_the_facts_too_many_are_counted_as_they_are_named(extended_lut):
+    import itertools
+
+    lut = extended_lut
+
+    # No two size facts, so that each label is one row and leaving a
+    # fact out is leaving its row out.
+    pool = [
+        fact for fact in _pool(lut) if fact[0] not in ("W", "gm")
+    ]
+
+    def left(facts):
+        return plan(lut, _bias(lut) + list(facts))["status"] != "too many"
+
+    for size in range(2, 6):
+        for facts in itertools.combinations(pool, size):
+            planned = plan(lut, _bias(lut) + list(facts))
+
+            if planned["status"] != "too many":
+                continue
+
+            named = {name.lstrip("="): (name, value) for name, value in facts}
+            competing, extra = planned["competing"], planned["extra"]
+
+            if planned["slot"] == "gate and length":
+                # Every fact is named, and all but two are too many.
+                assert competing == planned["entries"], facts
+                assert extra == len(competing) - 2, facts
+                among = competing
+            else:
+                # All but one of those to keep one of are too many.
+                assert set(planned["keep_one"]) <= set(competing), facts
+                assert extra == len(planned["keep_one"]) - 1, facts
+                among = planned["keep_one"]
+
+            # Leaving `extra` of them empty can be enough, and no fewer
+            # facts left empty are.
+            assert any(
+                left(fact for fact in facts if fact not in dropped)
+                for dropped in itertools.combinations(
+                    [named[label] for label in among], extra
+                )
+            ), facts
+            assert not any(
+                left(kept)
+                for kept in itertools.combinations(facts, size - extra + 1)
+            ), facts
 
 
 @pytest.mark.parametrize(

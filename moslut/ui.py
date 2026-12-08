@@ -3677,10 +3677,16 @@ def _plan_sentence(planned, matching):
             )
 
         together = "both" if len(competing) == 2 else "all"
+        keep_one = [name(label) for label in planned["keep_one"]]
+
+        # When VGS competes with two facts that each fix gm/ID, one of
+        # those two should be left empty, as VGS and the other one then
+        # set the gate and the length between them.
+        which = "them" if keep_one == competing else _spoken(keep_one)
 
         return (
             f"{_spoken(competing)} {together} set the {planned['slot']}, "
-            f"so {_counted(extra)} of them should be left empty."
+            f"so {_counted(extra)} of {which} should be left empty."
         )
 
     clauses = []

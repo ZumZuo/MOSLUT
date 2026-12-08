@@ -546,29 +546,12 @@ def _tally(pinned, facts):
     place. Returns a dict with "status", which is "ok", "too many" or
     "too few", and for too many also "competing" (the labels that
     compete, in the order they were given), "slot" (what they compete
-    for, "gate", "length" or "gate and length") and "extra" (how many
-    too many there are).
+    for, "gate", "length" or "gate and length"), "extra" (how many too
+    many there are) and, for the gate or the length, "keep_one" (the
+    labels among them of which only one should be given).
     """
 
     count = len(pinned) + len(facts)
-    by_gm_id = [fact for fact in facts if fact.gm_id is not None]
-
-    # Two facts that each fix gm/ID (gm/ID, V*, or gm with ID) say the
-    # same thing twice, so they can't fix the length between them as
-    # well, and the length would then be met everywhere or nowhere.
-    if len(by_gm_id) > 1:
-        return {
-            "status": "too many",
-            "competing": [fact.label for fact in by_gm_id],
-            "slot": "gate",
-            "extra": max(len(by_gm_id) - 1, count - 2),
-        }
-
-    if count < 2:
-        return {"status": "too few"}
-
-    if count == 2:
-        return {"status": "ok"}
 
     # Each fact goes with what it sets on its own, the gate for VGS,
     # gm/ID and V*, the length for L, and either for any other, which
@@ -585,6 +568,46 @@ def _tally(pinned, facts):
         if not sets_gate and label != "L"
     ]
     everything = [label for _, label, _ in entries]
+
+    # Two facts that each fix gm/ID (gm/ID, V*, or gm with ID) say the
+    # same thing twice, so they can't fix the length between them as
+    # well, and the length would then be met everywhere or nowhere.
+    alike = [
+        fact.label
+        for fact in sorted(facts, key=lambda fact: fact.position)
+        if fact.gm_id is not None
+    ]
+
+    if len(alike) > 1:
+        if count == len(alike):
+            # Nothing else is given, so all but one of them are too
+            # many, even though the length would then still be free.
+            competing, slot, extra = alike, "gate", len(alike) - 1
+
+        elif count == 3:
+            # Two of them and one other fact, so one of the two is too
+            # many. A VGS is named with them, as it sets the gate as
+            # well, while an L or any other fact sets the length.
+            competing, slot, extra = gate, "gate", 1
+
+        else:
+            # Four facts or more, which are all named, as the gate and
+            # the length take two of them.
+            competing, slot, extra = everything, "gate and length", count - 2
+
+        return {
+            "status": "too many",
+            "competing": competing,
+            "slot": slot,
+            "extra": extra,
+            "keep_one": alike if slot == "gate" else [],
+        }
+
+    if count < 2:
+        return {"status": "too few"}
+
+    if count == 2:
+        return {"status": "ok"}
 
     extra = count - 2
 
@@ -609,6 +632,7 @@ def _tally(pinned, facts):
         "competing": competing,
         "slot": slot,
         "extra": extra,
+        "keep_one": competing if slot != "gate and length" else [],
     }
 
 
@@ -620,20 +644,22 @@ def _count_message(bias, facts, standing):
 
     if standing["status"] == "too many":
         competing = standing["competing"]
+        keep_one = standing["keep_one"]
         extra = _count_word(standing["extra"])
 
         if standing["slot"] == "gate and length":
             message = (
-                f"{_spoken(competing)} are {len(competing)} facts, but "
-                f"only the gate and the length are free to satisfy them, "
-                f"which is {extra} too many."
+                f"{_spoken(competing)} are {_count_word(len(competing))} "
+                f"facts, but only the gate and the length are free to "
+                f"satisfy them, which is {extra} too many."
             )
         else:
             together = "both" if len(competing) == 2 else "all"
+            which = "them" if keep_one == competing else _spoken(keep_one)
             message = (
                 f"{_spoken(competing)} {together} set the "
                 f"{standing['slot']}, which is {extra} too many, so give "
-                f"only one of them."
+                f"only one of {which}."
             )
 
         if any(fact.pair for fact in facts):
@@ -710,6 +736,10 @@ def plan(lut, given):
         "needs"     : for too few, "gate", "length" or "gate and length"
         "competing", "slot", "extra" : for too many, as the labels that
                       compete, what for and how many too many
+        "keep_one"  : for too many in the gate or the length, the labels
+                      among "competing" of which only one should be
+                      given, which are all of them unless VGS competes
+                      with two facts that each fix gm/ID
         "pairs"     : {label: (first, second)} for the facts that are
                       the ratio of two size facts, as typed
         "entries"   : every label that sets the gate or the length, in
@@ -762,6 +792,7 @@ def plan(lut, given):
         "competing": standing.get("competing", []),
         "slot": standing.get("slot"),
         "extra": standing.get("extra", 0),
+        "keep_one": standing.get("keep_one", []),
         "pairs": {
             fact.label: fact.pair for fact in facts if fact.pair
         },

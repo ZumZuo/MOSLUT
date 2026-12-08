@@ -269,6 +269,37 @@ def test_the_line_says_what_each_fact_sets(api, change, text):
     assert planned["ok"] == ("both" not in text and "needs" not in text)
 
 
+@pytest.mark.parametrize(
+    "facts, text",
+    [
+        ([("gm/ID", "15"), ("V*", "133m"), ("VGS", "0.7"), ("ID", "100u")],
+         "gm/ID, V* and VGS all set the gate, so one of gm/ID and V* "
+         "should be left empty."),
+        ([("gm/ID", "15"), ("V*", "133m"), ("VGS", "0.7"), ("L", "1u")],
+         "gm/ID, V*, VGS and L are four facts for the gate and the length, "
+         "which take two, so two of them should be left empty."),
+        ([("gm/ID", "15"), ("V*", "133m"), ("gm", "1m"), ("ID", "100u")],
+         "gm/ID, V* and gm with ID (which is gm/ID) all set the gate, so "
+         "two of them should be left empty."),
+    ],
+)
+def test_the_line_names_all_that_compete_with_two_that_fix_gm_id(
+    api, facts, text,
+):
+    lut = api.session.lut("nfet")
+    payload = {"rows": _rows(lut, *facts)}
+
+    planned = api.plan(payload)
+
+    assert not planned["ok"]
+    assert planned["text"] == text
+
+    with pytest.raises(ConstraintError) as caught:
+        api.calculate(payload)
+
+    assert str(caught.value) == text
+
+
 def test_the_line_says_the_width_is_the_characterised_one(api):
     lut = api.session.lut("nfet")
     facts = _default(lut)[:2]
