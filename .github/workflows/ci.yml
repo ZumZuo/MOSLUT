@@ -15,7 +15,10 @@ concurrency:
 jobs:
   tests:
     name: Python ${{ matrix.python }}
-    runs-on: ubuntu-latest
+    # ubuntu-latest (26.04) has no build of Python 3.9, so 3.9 runs on
+    # 24.04, the newest image that still has one.
+    runs-on: ${{ matrix.python == '3.9' && 'ubuntu-24.04' || 'ubuntu-latest' }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -27,8 +30,11 @@ jobs:
           python-version: ${{ matrix.python }}
       # Not an editable install: the tests then run against the package
       # as it is built, and a module left out of the wheel fails here.
+      # pytest-timeout gives a test that hangs as a failure with its name
+      # and the stack of every thread, where the job would otherwise be
+      # stopped at its time limit without saying which test it was.
       - name: Install moslut
-        run: python -m pip install ".[dev]"
+        run: python -m pip install ".[dev]" pytest-timeout
       # The runner has sh (dash) and bash, and with busybox the Spectre
       # run script is also checked in the shell that small servers have.
       - name: Install busybox
@@ -38,7 +44,7 @@ jobs:
       # The lookup tables are not in the repository and the runner has
       # no ngspice or PDK, so the tests that need them are skipped.
       - name: Run the tests
-        run: pytest
+        run: pytest --timeout=300
 
   # One job on each of the other two systems, as a user of Spectre may
   # read their tables on a Windows or a macOS machine. The shell tests of
@@ -46,6 +52,7 @@ jobs:
   other-systems:
     name: Python 3.13 on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -56,13 +63,14 @@ jobs:
         with:
           python-version: "3.13"
       - name: Install moslut
-        run: python -m pip install ".[dev]"
+        run: python -m pip install ".[dev]" pytest-timeout
       - name: Run the tests
-        run: pytest
+        run: pytest --timeout=300
 
   lint:
     name: Lint
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -75,7 +83,9 @@ jobs:
 
   oldest:
     name: Oldest supported dependencies
-    runs-on: ubuntu-latest
+    # As for the 3.9 job of the matrix, 26.04 has no Python 3.9.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -83,8 +93,8 @@ jobs:
           python-version: "3.9"
       # The lower bounds given in pyproject.toml; change both together.
       - name: Install moslut on the oldest supported dependencies
-        run: python -m pip install ".[dev]" numpy==1.24.0 scipy==1.10.0 matplotlib==3.7.0
+        run: python -m pip install ".[dev]" pytest-timeout numpy==1.24.0 scipy==1.10.0 matplotlib==3.7.0
       - name: Show what was installed
         run: python -m pip list
       - name: Run the tests
-        run: pytest
+        run: pytest --timeout=300
