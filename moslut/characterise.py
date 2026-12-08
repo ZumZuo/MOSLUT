@@ -1416,7 +1416,7 @@ def _from_raw_main(argv, prog):
 
         built = build_lut(
             device_type=device.type,
-            device_path=profile.simulator("ngspice").device,
+            device_path=profile.simulator("ngspice").device_path(device),
             L=device.L,
             meta=profile.table_meta(device, corner, "ngspice"),
             **{**options, "VSB_values": options["VSB_values"] or device.VSB},

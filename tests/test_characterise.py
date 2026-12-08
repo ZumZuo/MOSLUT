@@ -40,8 +40,11 @@ W_EFFECTIVE = 2.82e-6
 # A fabricated sweep
 # ----------------------------------------------------------------------
 
-def _vector_names():
-    """LUT array name -> RAW vector name, for everything a deck saves."""
+def _vector_names(path="m.xm1.m0"):
+    """
+    LUT array name -> RAW vector name, for everything a deck saves, for
+    the device at `path`.
+    """
 
     names = dict(DEVICE_VECTORS)
     names.update(OPTIONAL_DEVICE_VECTORS)
@@ -50,7 +53,9 @@ def _vector_names():
         for name, parameter in group.items():
             names[name] = f"@m.xm1.m0[{parameter}]"
 
-    return names
+    return {
+        name: vector.replace("m.xm1.m0", path) for name, vector in names.items()
+    }
 
 
 def _marker(order, l_idx, vsb_idx, n_vds, n_vgs):
@@ -89,11 +94,13 @@ def write_sweep(
     titled=False,
     plot_order=None,
     flagged=(),
+    device_path="m.xm1.m0",
 ):
     """
     Write a binary RAW file shaped like a characterisation sweep: body
     bias in the outer loop, length in the inner, one plot for each
-    pair, the gate swept inside the drain.
+    pair, the gate swept inside the drain, for the device at
+    `device_path`.
 
     The header has a Command line only when `command` is given, as we
     use it to check that the builder records the simulator only when
@@ -107,7 +114,7 @@ def write_sweep(
 
     n_vds, n_vgs = len(VDS), len(VGS)
 
-    names = _vector_names()
+    names = _vector_names(device_path)
 
     if plot_order is None:
         plot_order = [
@@ -149,7 +156,9 @@ def write_sweep(
             }
 
             for vector, value in geometry.items():
-                columns[vector] = np.full(n_points, value)
+                columns[vector.replace("m.xm1.m0", device_path)] = np.full(
+                    n_points, value
+                )
 
             header = [
                 f"Title: moslut l={float(length)!r} vsb={vsb:.12g}"
@@ -929,6 +938,71 @@ def test_from_raw_with_a_profile(tmp_path):
             "--from-raw", str(raw), "--profile", "gf180mcu",
             "--device", "pfet_03v3", "--out", str(out), "--quiet",
         ])
+
+
+def _small_profile(tmp_path, device="m.xm1.m{model}", instance=None):
+    """
+    A profile whose grid is the one write_sweep() gives, with the
+    device's operating point under a name that holds the model's, as on
+    SKY130.
+    """
+
+    lengths = ", ".join(repr(float(v)) for v in SMALL_LENGTHS)
+    instance = instance or "XM1 d g s b {model} L={L} W={W} nf={nf}"
+
+    path = tmp_path / "small.toml"
+    path.write_text(
+        f"""
+[pdk]
+name = "small"
+
+[devices.nch]
+type = "nfet"
+vdd = 1.0
+W = 2.8e-6
+L = [{lengths}]
+VGS = [0.0, 0.5, 1.0]
+VDS = [0.1, 0.2]
+VSB = [0.0, 0.3]
+corners = ["tt", "ss"]
+
+[ngspice]
+library = '.lib "{{pdk_root}}/small.lib" {{section}}'
+corners = {{ tt = "tt", ss = "ss" }}
+instance = "{instance}"
+device = "{device}"
+models = {{ nch = "SMALL__nch" }}
+"""
+    )
+
+    return path
+
+
+def test_from_raw_reads_the_device_path_of_the_profile(tmp_path):
+    # The profile's device path holds the model's name, which ngspice
+    # writes in lower case, so the RAW file has m.xm1.msmall__nch.
+    raw = write_sweep(
+        tmp_path / "sweep.raw",
+        lengths=SMALL_LENGTHS,
+        vsb_values=SMALL_VSB,
+        titled=True,
+        device_path="m.xm1.msmall__nch",
+    )
+
+    out = tmp_path / "t.npz"
+
+    assert main([
+        "--from-raw", str(raw), "--profile", str(_small_profile(tmp_path)),
+        "--device", "nch", "--corner", "tt", "--out", str(out), "--quiet",
+    ]) == 0
+
+    lut = MOSLUT(out)
+    names = list(_vector_names())
+
+    assert lut.device == "nch" and lut.model == "SMALL__nch"
+    assert np.allclose(
+        lut.get("GM")[2, 1], _marker(names.index("GM"), 2, 1, 2, 3)
+    )
 
 
 # ----------------------------------------------------------------------
