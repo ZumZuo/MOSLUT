@@ -323,8 +323,68 @@ def test_a_wrong_device_path_lists_what_is_there(profile, tmp_path):
     other = tmp_path / "other.toml"
     other.write_text(text)
 
-    with pytest.raises(ValueError, match="X1.M0:ids.*M1:ids"):
+    with pytest.raises(ValueError, match="X1.M0:ids.*M1:ids") as refused:
         spectre.read(folder, pdk.load(other), "nfet_03v3")
+
+    # There is no deck.json, so the name came from the profile.
+    assert "We looked for X1.M0, which the profile's [spectre] device gives" in str(refused.value)
+    assert "inline subcircuit" in str(refused.value)
+
+
+def _renamed(folder, prefix):
+    """Give the results in `folder` the device name `prefix` in place of M1."""
+
+    for path in sorted(folder.glob("L*.raw*")):
+        plots = nutbin.read(path)
+        nutbin.write(
+            path,
+            [
+                (plot.name, [v.replace("M1:", f"{prefix}:") for v in plot.variables],
+                 plot.units, plot.data)
+                for plot in plots
+            ],
+            title=plots[0].title,
+            compress=path.suffix == ".gz",
+        )
+
+
+def test_a_device_path_from_the_deck_is_named_with_what_to_do(profile, tmp_path):
+    wrong = _edited(tmp_path, 'device = "M1"', 'device = "X1.M0"')
+    folder = _deck(wrong, tmp_path / "deck")
+    values, _ = _spectre_values("nfet")
+    _fabricate(folder, values, "nfet")
+
+    with pytest.raises(ValueError, match="X1.M0:ids") as refused:
+        spectre.read(folder, wrong, "nfet_03v3")
+
+    assert "the name deck.json says the deck saved them under" in str(refused.value)
+    assert "write the deck again with moslut spectre deck and run it again" in str(refused.value)
+
+    # Correcting the profile doesn't help until the deck is written and
+    # run again, as the deck saved the quantities under the old name, and
+    # the message says so.
+    with pytest.raises(ValueError, match="X1.M0:ids") as refused:
+        spectre.read(folder, profile, "nfet_03v3", warn=lambda text: None)
+
+    assert "The profile now gives M1, which takes effect only once the deck is written again" in str(refused.value)
+
+
+@pytest.mark.parametrize("written", ["XM1/m0", "xm1.M0", "XM1/M0"])
+def test_a_device_name_that_differs_in_delimiter_or_case_is_read(profile, tmp_path, written):
+    saved = _edited(tmp_path, 'device = "M1"', 'device = "XM1.m0"')
+    folder = _deck(saved, tmp_path / "deck")
+    values, expected = _spectre_values("nfet")
+    _fabricate(folder, values, "nfet")
+    _renamed(folder / spectre.RESULTS, written)
+    seen = []
+
+    path = spectre.read(folder, saved, "nfet_03v3", dtype="float64", warn=seen.append)
+
+    assert seen == [
+        f"Spectre wrote the device's quantities under {written}, where the "
+        f"deck saved them under XM1.m0, so we read them under that name."
+    ]
+    _assert_table(path, expected, "nfet")
 
 
 def test_the_title_of_each_result_must_name_its_length(profile, tmp_path):
@@ -674,6 +734,66 @@ def test_the_run_script_is_valid_sh(profile, tmp_path, shell):
     folder = _deck(profile, tmp_path / "deck")
 
     subprocess.run([*shell, "-n", str(folder / "run.sh")], check=True)
+
+
+@pytest.mark.parametrize("shell", SHELLS, ids=[" ".join(s) for s in SHELLS])
+def test_the_run_script_stops_when_the_first_result_lacks_the_device(profile, tmp_path, fake_spectre, shell):
+    environment, _, calls = fake_spectre
+    wrong = _edited(tmp_path, 'device = "M1"', 'device = "X1.M0"')
+    folder = _deck(wrong, tmp_path / "deck")
+
+    def run():
+        return subprocess.run(
+            [*shell, "run.sh"], cwd=folder, capture_output=True, text=True,
+            env=environment,
+        )
+
+    first = run()
+
+    assert first.returncode == 1
+    assert "L000: the results have no X1.M0:ids" in first.stderr
+    assert "gzip -dc results/L000.raw.gz | head -c 4000" in first.stderr
+    assert "L001" not in first.stdout
+
+    # Running it again doesn't get past the check either.
+    second = run()
+
+    assert second.returncode == 1
+    assert "L000: done before, skipped" in second.stdout
+    assert "L000: the results have no X1.M0:ids" in second.stderr
+
+    runs = [line for line in calls.read_text().splitlines() if "-raw" in line]
+    assert len(runs) == 1
+
+
+@pytest.mark.parametrize("shell", SHELLS, ids=[" ".join(s) for s in SHELLS])
+@pytest.mark.parametrize("device, written", [("M1", "M1"), ("XM1.m0", "XM1/m0"), ("XM1.m0", "xm1.M0")])
+def test_the_run_script_finds_the_device_in_either_spelling(tmp_path, fake_spectre, shell, device, written):
+    environment, _, _ = fake_spectre
+    _renamed(tmp_path / "stash", written)
+    folder = _deck(_edited(tmp_path, 'device = "M1"', f'device = "{device}"'), tmp_path / "deck")
+
+    run = subprocess.run(
+        [*shell, "run.sh"], cwd=folder, capture_output=True, text=True, env=environment
+    )
+
+    assert run.returncode == 0, run.stderr
+    assert "Every length is done" in run.stdout
+
+
+def test_the_name_check_matches_a_whole_name():
+    # M1 must not be found inside XM1:ids, and the dots of a path are
+    # not "any character".
+    pattern = spectre._pattern("M1")
+    variables = "\t\t3\tXM1:ids\tI\n\t\t4\tM1x:ids\tI\n\t\t5\tMa1:ids\n"
+
+    assert pattern == "[[:space:]]M1"
+    assert spectre._pattern("X1.m0/a") == "[[:space:]]X1[./]m0[./]a"
+
+    found = subprocess.run(
+        ["grep", "-qi", "-e", pattern + ":ids"], input=variables, text=True
+    )
+    assert found.returncode == 1
 
 
 def test_the_version_comes_from_a_log_without_a_manifest(tmp_path):

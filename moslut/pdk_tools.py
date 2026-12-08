@@ -368,7 +368,10 @@ _TEMPLATE_SPECTRE = '''
 #           and b, with {model}, {L}, {W} and {nf} where the values go.
 # device    The instance name Spectre gives the device's operating
 #           point. For a device wrapped in a subcircuit it is the
-#           instance and the element inside it, such as M1.m0.
+#           instance and the element inside it, such as M1.m0, unless
+#           the subcircuit is an inline one (as the *_mac models of some
+#           PDKs are), where the device takes the instance's own name,
+#           M1. run.sh checks it on the first length it runs.
 # scale     1e-6 when the PDK sets "options scale=1u", so that the
 #           instance line writes micrometres, and 1 otherwise.
 # models    The model name of each device, when it isn't the device's

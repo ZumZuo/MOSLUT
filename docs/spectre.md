@@ -88,7 +88,14 @@ where the keys are
 - `device`, the name under which Spectre reports the transistor's
   operating point. It is the instance name for a plain MOSFET, and for a
   PDK that wraps the device in a subcircuit it is the path to the
-  MOSFET inside it, such as `X1.M0`.
+  MOSFET inside it, such as `X1.M0`. The exception is an inline
+  subcircuit, which commercial PDKs often use to wrap BSIM4 (the
+  `*_mac` models of some PDKs are such subcircuits), as its MOSFET takes
+  the name of the subcircuit's instance itself, `X1`, rather than
+  `X1.M0`. The PDK's documentation usually says which kind its
+  subcircuits are, and `run.sh` checks the name on the first length it
+  runs (section 4), so a wrong name costs one length rather than the
+  whole run.
 - `scale`, the unit that the instance line's lengths are written in,
   which is 1 when the library takes metres and 1e-6 when it sets
   `scale=1u`.
@@ -178,6 +185,10 @@ complete, so a run that was cut off half way never looks finished. We
 can also run a few lengths only, such as `sh run.sh L000 L001`, which
 lets the work be split between machines that share the folder, and the
 script then ends by saying how many of the lengths are done so far.
+Once the first length is done, `run.sh` checks that its file has the
+transistor's ids under the profile's `device` name (in either case,
+and with `/` or `.` between the levels), and if it doesn't, it stops
+there and says where to look for the names that Spectre did write.
 The manifest also records a hash of the netlists, and `run.sh` stops
 before running anything when the manifest in the folder is from other
 netlists, which is what happens when a new deck is copied over the
@@ -227,7 +238,13 @@ device, its corner and the hash of its netlists) and that each file's
 title, which Spectre takes from the first line of the netlist, names
 the length it is read for, so that the results of another corner, or
 of a deck that has changed since, are refused rather than read under
-the wrong name. It then
+the wrong name. The transistor's quantities are looked for under the
+name the deck saved them under, and if Spectre wrote that name with
+`/` in place of `.` or in another case, they are read under it with a
+warning. When they aren't there at all, the message gives the name we
+looked for and the variables that the file has. Correcting the
+profile's `device` then needs the deck to be written again and run
+again, as the deck saved the quantities under the name it had. It then
 converts the quantities as in section 7, writes the table through
 `database.write()` with the profile's description of the device,
 Spectre's version line from the manifest and the folder it came from,

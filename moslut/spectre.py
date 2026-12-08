@@ -83,6 +83,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -327,7 +328,9 @@ fi
 # other netlists (from before the deck was written again, say) must not
 # be taken for this deck's.
 if [ -f @MANIFEST@ ] && ! grep -q "^deck_sha256=@DECK@\$" @MANIFEST@; then
-    echo "run.sh: @MANIFEST@ and @RESULTS@/ here are from another deck, as its netlists have changed since they were run. Move them away, or copy the deck into a new folder, and run it again." >&2
+    echo "run.sh: @MANIFEST@ and @RESULTS@/ here are from another deck, as its" >&2
+    echo "netlists have changed since they were run. Move them away, or copy" >&2
+    echo "the deck into a new folder, and run it again." >&2
     exit 1
 fi
 
@@ -359,6 +362,28 @@ fi
 
 failed=0
 
+# The first result tells us whether the device's quantities are in the
+# file under the name the deck saved them under (in either case, and
+# with "/" or "." between the levels), so that a wrong name costs one
+# length rather than the whole run.
+checked=0
+
+check_names() {
+    if gzip -dc "$here/@RESULTS@/$1.raw.gz" 2>/dev/null | grep -qi -e @IDS@; then
+        checked=1
+        return 0
+    fi
+
+    echo "$1: the results have no @PATH@:ids, so the profile's [spectre] device" >&2
+    echo "may not be the name Spectre gives the transistor (an inline subcircuit" >&2
+    echo "gives it the name of its own instance, for example). The names it has" >&2
+    echo "are near the top of the file, which this shows:" >&2
+    echo "    gzip -dc @RESULTS@/$1.raw.gz | head -c 4000" >&2
+    echo "The other lengths were not run. Correct the profile, then write the" >&2
+    echo "deck again into a new folder and run that." >&2
+    exit 1
+}
+
 for name in $lengths; do
     out="$here/@RESULTS@/$name"
 
@@ -372,6 +397,7 @@ for name in $lengths; do
     # write it under another name and rename it at the end.
     if [ -s "$out.raw.gz" ] && gzip -t "$out.raw.gz" 2>/dev/null; then
         echo "$name: done before, skipped"
+        [ $checked -eq 1 ] || check_names "$name"
         continue
     fi
 
@@ -411,6 +437,7 @@ for name in $lengths; do
     rm -rf "$out.raw.psf"
     echo "$name done $(date)" >> @MANIFEST@
     echo "$name: done"
+    [ $checked -eq 1 ] || check_names "$name"
 done
 
 if [ $failed -ne 0 ]; then
@@ -477,6 +504,26 @@ The files here are:
 """
 
 
+def _pattern(path):
+    """
+    A basic regular expression for grep that matches the device path as
+    a whole variable name, in any case (with grep -i) and with "/" or "."
+    between the levels.
+    """
+
+    parts = []
+
+    for character in path:
+        if character in "./":
+            parts.append("[./]")
+        elif character in "\\[]*^$":
+            parts.append("\\" + character)
+        else:
+            parts.append(character)
+
+    return "[[:space:]]" + "".join(parts)
+
+
 def write_deck(profile, device, corner=None, pdk_root=None):
     """
     The files of a Spectre characterisation of `device` at `corner`, as
@@ -510,7 +557,10 @@ def write_deck(profile, device, corner=None, pdk_root=None):
         )
 
     deck_sha256 = _deck_sha256(files)
+    path = setup.device_path(device)
     replacements = {
+        "@PATH@": path,
+        "@IDS@": shlex.quote(_pattern(path) + ":ids"),
         "@DEVICE@": device.name,
         "@PROFILE@": profile.name,
         "@CORNER@": corner,
@@ -770,8 +820,38 @@ def _check_title(path, found, wanted):
         )
 
 
-def _read_length(path, device, device_path, index, title):
-    """The saved quantities of one length, each of shape (VSB, VDS, VGS)."""
+def _normal(name):
+    return name.replace("/", ".").lower()
+
+
+def _device_prefix(variables, device_path):
+    """
+    The name the file gives the device's quantities under, which is the
+    one the deck saved them under, or failing that one that differs from
+    it only in case or in "/" for "." between the levels (BAG maps one
+    onto the other, which suggests that Spectre may write it so). The
+    deck saves the quantities of one device only, so this can't pick up
+    another device.
+    """
+
+    if f"{device_path}:ids" in variables:
+        return device_path
+
+    for variable in variables:
+        prefix, _, name = variable.rpartition(":")
+
+        if name == "ids" and _normal(prefix) == _normal(device_path):
+            return prefix
+
+    return device_path
+
+
+def _read_length(path, device, device_path, index, title, hint=""):
+    """
+    The saved quantities of one length, each of shape (VSB, VDS, VGS),
+    with the variables of the first plot and the name the device's
+    quantities were found under.
+    """
 
     n_vsb, n_vds, n_vgs = len(device.VSB), len(device.VDS), len(device.VGS)
     sign = 1.0 if device.type == "nfet" else -1.0
@@ -795,6 +875,8 @@ def _read_length(path, device, device_path, index, title):
         )
 
     found = {}
+    saved_path = device_path
+    device_path = _device_prefix(plots[0].variables, saved_path)
 
     for position, plot in enumerate(plots):
         j, k = divmod(position, n_vds)
@@ -850,12 +932,10 @@ def _read_length(path, device, device_path, index, title):
     if missing:
         raise ValueError(
             f"{path.name} has no {', '.join(f'{device_path}:{m}' for m in missing)}. "
-            f"Its variables are: {', '.join(plots[0].variables)}. Check that "
-            f"the profile's [spectre] device is the name Spectre gives the "
-            f"transistor."
+            f"Its variables are: {', '.join(plots[0].variables)}. {hint}"
         )
 
-    return found, plots[0].variables
+    return found, plots[0].variables, device_path
 
 
 def _fraction(mask):
@@ -1014,7 +1094,9 @@ def _check_overlap(raw, totals, usable, warn):
                 f"where we expect it and the totals may be wrong."
             )
 
-    if np.nanmedian(overlap_gd[usable]) <= 1e-3 * np.nanmedian(totals["CGD_TOT"][usable]):
+    gate_drain = np.nanmedian(totals["CGD_TOT"][usable])
+
+    if np.nanmedian(overlap_gd[usable]) <= 1e-3 * gate_drain:
         warn(
             "cgd is about equal to its intrinsic part cgdbo, so the "
             "overlap capacitance does not seem to be included in it, "
@@ -1138,7 +1220,7 @@ def read(folder, profile, device, corner=None, out=None, *, dtype="float32",
     meta = profile.table_meta(device, corner, "spectre")
 
     info_path = folder / DECK_INFO
-    device_path = setup.device_path(device)
+    device_path = profile_path = setup.device_path(device)
     info = None
 
     if info_path.is_file():
@@ -1171,6 +1253,34 @@ def read(folder, profile, device, corner=None, out=None, *, dtype="float32",
 
     _check_manifest(folder, info, profile, device, corner)
 
+    # What to say when the device's quantities aren't in a file, where
+    # correcting the profile helps only once the deck is written again,
+    # as the deck saved them under the name it had then.
+    if info is None:
+        hint = (
+            f"We looked for {device_path}, which the profile's [spectre] "
+            f"device gives."
+        )
+    else:
+        hint = (
+            f"We looked for {device_path}, the name {DECK_INFO} says the "
+            f"deck saved them under."
+        )
+
+    if device_path != profile_path:
+        hint += (
+            f" The profile now gives {profile_path}, which takes effect "
+            f"only once the deck is written again with moslut spectre "
+            f"deck and run again."
+        )
+    else:
+        hint += (
+            " If that isn't the name Spectre gives the transistor (an "
+            "inline subcircuit gives it the name of its own instance, for "
+            "example), correct the profile's [spectre] device, then write "
+            "the deck again with moslut spectre deck and run it again."
+        )
+
     names = [_length_name(index) for index in range(len(device.L))]
     failed = _failed(folder)
     paths = [_result_file(folder, name, failed) for name in names]
@@ -1197,13 +1307,20 @@ def read(folder, profile, device, corner=None, out=None, *, dtype="float32",
     lengths = {}
 
     for index, path in enumerate(paths):
-        found, variables = _read_length(
+        found, variables, found_under = _read_length(
             path, device, device_path, index,
-            _title(profile, device, corner, index, device.L[index]),
+            _title(profile, device, corner, index, device.L[index]), hint,
         )
 
         if index == 0:
             first = variables
+
+            if found_under != device_path:
+                warn(
+                    f"Spectre wrote the device's quantities under "
+                    f"{found_under}, where the deck saved them under "
+                    f"{device_path}, so we read them under that name."
+                )
 
         for quantity, values in found.items():
             raw.setdefault(quantity, np.zeros(shape))[index] = values
@@ -1226,7 +1343,7 @@ def read(folder, profile, device, corner=None, out=None, *, dtype="float32",
     if absent:
         warn(
             f"{paths[0].name} has no "
-            f"{', '.join(f'{device_path}:{name}' for name in absent)}, so "
+            f"{', '.join(f'{found_under}:{name}' for name in absent)}, so "
             f"the table leaves out what needs "
             f"{'it' if len(absent) == 1 else 'them'}. Its variables are: "
             f"{', '.join(first)}."
