@@ -759,6 +759,26 @@ def test_a_range_in_a_chart_is_offered_at_one_scale(api):
     )
 
 
+@pytest.mark.parametrize(
+    "raw, message",
+    [
+        ("5:", "'5:' is not a range. Write it as low:high, with a number on "
+               "each side of the colon."),
+        ("1:2:3", "'1:2:3' is not a range. Write it as low:high, which for "
+                  "the first and last of these is 1:3."),
+        ("25:5", "'25:5' runs the wrong way, as a range needs low:high with "
+                 "low below high, which is 5:25."),
+        ("5:5", "'5:5' is one value, as a range needs low:high with low "
+                "below high. To hold it, write 5 alone."),
+    ],
+)
+def test_a_range_written_wrongly_is_shown_with_its_own_numbers(raw, message):
+    with pytest.raises(ValueError) as caught:
+        ui.parse_slot(raw)
+
+    assert str(caught.value) == message
+
+
 # ----------------------------------------------------------------------
 # The page
 # ----------------------------------------------------------------------

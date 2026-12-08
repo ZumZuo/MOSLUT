@@ -2233,20 +2233,37 @@ def parse_slot(text):
         return "empty", None
 
     if ":" in raw:
-        parts = [part for part in raw.split(":") if part.strip()]
+        parts = [part.strip() for part in raw.split(":") if part.strip()]
+
+        # The example is made of the numbers typed, as a fixed one would
+        # be a value of some other quantity (100m:400m is a V* and not a
+        # gm/ID).
+        if len(parts) > 2:
+            raise ValueError(
+                f"'{raw}' is not a range. Write it as low:high, which "
+                f"for the first and last of these is "
+                f"{parts[0]}:{parts[-1]}."
+            )
 
         if len(parts) != 2:
             raise ValueError(
-                f"'{raw}' is not a range. Write it as low:high, "
-                f"for example 100m:400m."
+                f"'{raw}' is not a range. Write it as low:high, with a "
+                f"number on each side of the colon."
             )
 
         low, high = (parse_eng(part) for part in parts)
 
-        if not high > low:
+        if high < low:
             raise ValueError(
                 f"'{raw}' runs the wrong way, as a range needs "
-                f"low:high with low below high."
+                f"low:high with low below high, which is "
+                f"{parts[1]}:{parts[0]}."
+            )
+
+        if not high > low:
+            raise ValueError(
+                f"'{raw}' is one value, as a range needs low:high with "
+                f"low below high. To hold it, write {parts[0]} alone."
             )
 
         return "range", (low, high)
