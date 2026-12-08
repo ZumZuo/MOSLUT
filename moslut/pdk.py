@@ -560,6 +560,13 @@ def load(name_or_path):
         )
 
     pdk = data.get("pdk", {})
+    unknown = set(pdk) - {"name", "description", "pdk_root"}
+
+    if unknown:
+        raise ValueError(
+            f"{path.name} [pdk] has {', '.join(sorted(unknown))}, which it "
+            f"doesn't take. The keys are: description, name, pdk_root."
+        )
 
     defaults = data.get("defaults", {})
     unknown = set(defaults) - {"temperature", "corners"}
@@ -575,19 +582,36 @@ def load(name_or_path):
     if not devices:
         raise ValueError(f"{path.name} has no [devices.<name>] table.")
 
+    devices = {
+        name: _device(name, table, defaults, f"{path.name} [devices.{name}]")
+        for name, table in devices.items()
+    }
+
+    simulators = {
+        name: _simulator(name, data[name], f"{path.name} [{name}]")
+        for name in SIMULATORS
+        if name in data
+    }
+
+    # A model given for a device the profile doesn't have is most likely
+    # a misspelt device, which would otherwise be simulated with its own
+    # name as the model.
+    for name, setup in simulators.items():
+        unknown = set(setup.models) - set(devices)
+
+        if unknown:
+            raise ValueError(
+                f"{path.name} [{name}] models has {', '.join(sorted(unknown))}, "
+                f"which is not a device of the profile. The devices are: "
+                f"{', '.join(devices)}."
+            )
+
     return Profile(
         name=str(pdk.get("name", path.stem)),
         description=str(pdk.get("description", "")),
         path=path,
         sha256=hashlib.sha256(raw).hexdigest(),
-        devices={
-            name: _device(name, table, defaults, f"{path.name} [devices.{name}]")
-            for name, table in devices.items()
-        },
-        simulators={
-            name: _simulator(name, data[name], f"{path.name} [{name}]")
-            for name in SIMULATORS
-            if name in data
-        },
+        devices=devices,
+        simulators=simulators,
         pdk_root=pdk.get("pdk_root"),
     )

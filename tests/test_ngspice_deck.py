@@ -420,6 +420,13 @@ def test_raw_name_with_a_space_is_refused(gf180):
         write_deck(gf180, "nfet_03v3", "typical", PDK_ROOT, "my run.raw")
 
 
+def test_a_pdk_folder_with_a_space_is_refused(gf180):
+    # ngspice reads '.lib "/home/me/my pdks/..."' only up to the space,
+    # and then can't find the library.
+    with pytest.raises(ValueError, match="PDK folder can't have spaces"):
+        write_deck(gf180, "nfet_03v3", "typical", "/home/me/my pdks", "out.raw")
+
+
 # ----------------------------------------------------------------------
 # End to end through ngspice
 # ----------------------------------------------------------------------

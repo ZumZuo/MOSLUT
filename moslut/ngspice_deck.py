@@ -39,7 +39,7 @@ import numpy as np
 from . import pdk as _pdk
 
 
-__all__ = ["QUANTITIES", "FAIL_STATUS", "write_deck", "sweep_steps"]
+__all__ = ["QUANTITIES", "FAIL_STATUS", "check_root", "write_deck", "sweep_steps"]
 
 
 # These are the operating-point quantities the deck saves, by their
@@ -77,6 +77,21 @@ def _voltage(value):
     """A voltage as the deck writes it, rounded to 12 significant digits."""
 
     return f"{float(value):.12g}"
+
+
+def check_root(pdk_root):
+    """
+    Refuse a PDK folder whose path has a space in it, as ngspice reads
+    the file name of a library line only up to the first space, even
+    when it is in quotes, and then can't find the library.
+    """
+
+    if re.search(r"\s", str(pdk_root)):
+        raise ValueError(
+            f"The PDK folder can't have spaces in its path, as ngspice reads "
+            f"a library line only up to the first space: {str(pdk_root)!r}. "
+            f"A link to it from a path without spaces works."
+        )
 
 
 def sweep_steps(values, where):
@@ -153,6 +168,8 @@ def write_deck(profile, device, corner, pdk_root, raw_path, *, lengths=None):
             f"{device.name} is characterised at the corners "
             f"{', '.join(device.corners)}, not '{corner}'."
         )
+
+    check_root(pdk_root)
 
     raw_path = str(raw_path)
 

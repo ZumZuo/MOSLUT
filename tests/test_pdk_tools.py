@@ -449,6 +449,15 @@ def test_the_probe_finds_ngspice_as_characterise_does(
     )
 
 
+def test_the_probe_refuses_a_pdk_folder_with_a_space(tmp_path, capsys):
+    # The library files are there, but ngspice can't read their path.
+    folder = tmp_path / "my pdks"
+    (folder / "gf180mcuD").mkdir(parents=True)
+
+    assert cli.main(["pdk", "probe", "gf180mcu", "--pdk-root", str(folder)]) == 1
+    assert "The PDK folder can't have spaces" in capsys.readouterr().err
+
+
 # ----------------------------------------------------------------------
 # The probe with a real ngspice
 # ----------------------------------------------------------------------

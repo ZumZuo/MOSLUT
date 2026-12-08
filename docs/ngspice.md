@@ -66,7 +66,10 @@ export PDK_ROOT=/path/to/PDKs
 A relative `PDK_ROOT` or `--pdk-root` is taken from the current folder,
 and a relative `pdk_root` in a profile from the folder of the profile
 file, so a profile can sit next to its PDK and name it as, for example,
-`pdk_root = "pdks"`.
+`pdk_root = "pdks"`. The path can't have a space in it, as ngspice
+reads the file name of a library line only up to the first space, even
+in quotes, so a PDK in such a folder is reached through a link from a
+path without spaces.
 
 If ngspice is not on `PATH`, both `moslut characterise` and
 `moslut pdk probe` take its location with `--ngspice`, or from the

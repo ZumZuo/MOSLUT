@@ -47,6 +47,7 @@ import numpy as np
 
 from . import pdk
 from .characterise import find_ngspice, log_problems
+from .ngspice_deck import check_root
 
 
 __all__ = [
@@ -930,6 +931,7 @@ def probe(profile, device=None, *, pdk_root=None, corner=None,
     profile = profile if isinstance(profile, pdk.Profile) else pdk.load(profile)
     setup = profile.simulator("ngspice")
     root = profile.local_root(pdk_root)
+    check_root(root)
 
     executable = find_ngspice(ngspice)
 
