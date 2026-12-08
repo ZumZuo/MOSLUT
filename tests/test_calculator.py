@@ -8,7 +8,9 @@ import pickle
 import numpy as np
 import pytest
 
-from moslut.calculator import ConstraintError, Unreached, calculate, plan
+from moslut.calculator import (
+    ConstraintError, Unreached, calculate, plan, role,
+)
 
 
 def _bias(lut):
@@ -518,3 +520,83 @@ def test_the_plan_notes_a_missing_bias_and_a_wrong_value(extended_lut):
     ]
     assert planned["status"] == "ok"
     assert planned["width"] == "ID"
+
+
+# ----------------------------------------------------------------------
+# The role of each quantity, which the interface groups the rows by
+# ----------------------------------------------------------------------
+
+def _offered(lut):
+    """What a row of the Operating point tab may name on this table."""
+
+    return [
+        name for name in lut.available_quantities if name != "id"
+    ] + ["gm/ID", "V*", "VGS", "L", "ID", "W", "W_eff"]
+
+
+def test_every_role_is_what_the_plan_does_with_the_quantity(extended_lut):
+    # The interface groups and describes each quantity by role(), so a
+    # quantity has to do what its role says whenever it is given.
+    bias = _bias(extended_lut)
+    L = float(extended_lut.L[1])
+    VGS = 0.8
+
+    for name in _offered(extended_lut):
+        kind = role(name)
+
+        if kind == "gate":
+            value = VGS if name == "VGS" else 15.0
+            assert plan(extended_lut, bias + [("L", L), (name, value)])[
+                "gate"
+            ] == [name], name
+
+            if name == "VGS":
+                continue
+
+            # Beside L, it competes with VGS for the gate, ahead of any
+            # quantity that could set the length.
+            planned = plan(
+                extended_lut,
+                bias + [("L", L), ("VGS", VGS), (name, value)],
+            )
+
+            assert planned["status"] == "too many", name
+            assert planned["slot"] == "gate", name
+            assert name in planned["competing"], name
+
+        elif kind == "length":
+            assert plan(extended_lut, bias + [("gm/ID", 15.0), (name, L)])[
+                "length"
+            ] == [name], name
+
+        elif kind == "width":
+            planned = plan(
+                extended_lut,
+                bias + [("gm/ID", 15.0), ("L", L), (name, 1e-6)],
+            )
+
+            assert planned["status"] == "ok", name
+            assert planned["width"] == name, name
+
+        else:
+            assert kind == "gate or length", name
+            assert plan(extended_lut, bias + [("L", L), (name, 1.0)])[
+                "gate"
+            ] == [name], name
+            assert plan(extended_lut, bias + [("VGS", VGS), (name, 1.0)])[
+                "length"
+            ] == [name], name
+
+
+@pytest.mark.parametrize(
+    "name, kind",
+    [
+        ("VDS", "bias"), ("VSB", "bias"), ("VGS", "gate"), ("gm/ID", "gate"),
+        ("V*", "gate"), ("L", "length"), ("ID", "width"), ("W", "width"),
+        ("ro", "width"), ("cgg_tot", "width"), ("gm_gds", "gate or length"),
+        ("ft", "gate or length"), ("=gm/cgd_tot", "gate or length"),
+        ("=gm*2", None),
+    ],
+)
+def test_the_role_of_a_quantity(name, kind):
+    assert role(name) == kind

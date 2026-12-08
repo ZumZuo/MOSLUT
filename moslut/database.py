@@ -111,6 +111,16 @@ AXES = ("L", "VSB", "VDS", "VGS")
 
 AXIS_UNITS = {"L": "m", "VSB": "V", "VDS": "V", "VGS": "V"}
 
+# What each axis is, which the interface shows beside it. The voltages of
+# a PFET are stored as magnitudes, so its VGS is the source-gate voltage
+# and so on.
+AXIS_MEANINGS = {
+    "L": "drawn channel length",
+    "VSB": "source-bulk voltage (bulk-source on a PFET)",
+    "VDS": "drain-source voltage (source-drain on a PFET)",
+    "VGS": "gate-source voltage (source-gate on a PFET)",
+}
+
 
 # ----------------------------------------------------------------------
 # What a table may carry

@@ -157,6 +157,43 @@ def depends_on_width(quantity, sizing_names=("W", "W_eff", "ID")):
     return not np.isclose(before, after, rtol=1e-9, atol=0.0)
 
 
+# What each role is called where the interface names it.
+ROLES = ("gate", "length", "width", "gate or length", "bias")
+
+
+def role(name):
+    """
+    What a quantity sets among the facts of calculate(), whatever its
+    value, which is how the interface groups and describes them.
+
+    It is "bias" for VDS and VSB, which are given and never solved,
+    "gate" for VGS, gm/ID and V*, which set the gate ahead of any other
+    fact, as _tally() places them, so that beside L only one of them
+    can be given, "length" for L, "width" for a quantity that
+    scales with the width, where the first such fact sets the width and
+    a second one counts as its ratio to the first, and "gate or length"
+    for any other, which doesn't depend on the width and sets the gate,
+    or the length when another fact sets the gate. An expression that
+    depends on the width can't be a fact at all, and gives None.
+    """
+
+    name = str(name)
+
+    if name in ("VDS", "VSB"):
+        return "bias"
+
+    if name == "L":
+        return "length"
+
+    if name == "VGS" or name in _ALIASES or name in _ALIASES.values():
+        return "gate"
+
+    if plotting.is_expression(name):
+        return None if depends_on_width(name) else "gate or length"
+
+    return "width" if width_power(name) else "gate or length"
+
+
 # ----------------------------------------------------------------------
 # Reading the table
 # ----------------------------------------------------------------------

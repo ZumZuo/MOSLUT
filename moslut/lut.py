@@ -196,6 +196,45 @@ class MOSLUT:
         "gmb_gm": ("gmb", "gm"),
     }
 
+    # What each derived quantity is, as (unit, meaning, formula), which
+    # the interface shows beside the quantity and in its glossary, with
+    # ft, which is derived from the total gate capacitance. The formula
+    # is the one _derive() takes, written as a designer writes it, and
+    # the tests hold this to DERIVED, so that nothing is derived without
+    # a description.
+    DERIVED_MEANINGS = {
+        "gm_id": ("1/V", "transconductance efficiency", "gm/ID"),
+        "gm_gds": ("", "intrinsic gain", "gm/gds"),
+        "gds_id": ("1/V", "output conductance per unit of current", "gds/ID"),
+        "id_w": (
+            "A/m", "current density, where 1 A/m is 1 \u00b5A/\u00b5m",
+            "ID/W_eff",
+        ),
+        "gm_w": (
+            "S/m", "transconductance per unit of width", "gm/W_eff",
+        ),
+        "gds_w": (
+            "S/m", "output conductance per unit of width", "gds/W_eff",
+        ),
+        "ro": ("\u03a9", "small-signal output resistance", "1/gds"),
+        "vstar": (
+            "V", "the inversion level written as a voltage", "2 ID/gm",
+        ),
+        "cgg_w": (
+            "F/m", "intrinsic gate capacitance per unit of width",
+            "cgg/W_eff",
+        ),
+        "ft_est": (
+            "Hz", "transit frequency from the intrinsic gate capacitance, "
+            "which leaves out the overlaps", "gm/(2\u03c0 cgg)",
+        ),
+        "gmb_gm": ("", "body transconductance over gm", "gmb/gm"),
+        "ft": (
+            "Hz", "transit frequency, with the overlaps",
+            "gm/(2\u03c0 cgg_tot)",
+        ),
+    }
+
     # The six total capacitances, which are positive and include the
     # overlap and the junction terms. Each one is either stored in the
     # table or assembled from the parts in database.TOTALS_FROM_PARTS.

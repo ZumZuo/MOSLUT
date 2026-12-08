@@ -723,6 +723,16 @@ KNOWN = sorted(
     set(database.BY_KEY) | set(MOSLUT.DERIVED) | set(MOSLUT.TOTALS) | {"ft"}
 )
 
+def test_every_derived_quantity_says_what_it_is():
+    # The interface shows these beside each quantity and in its glossary,
+    # so a quantity derived without one would be offered unexplained.
+    assert set(MOSLUT.DERIVED_MEANINGS) == set(MOSLUT.DERIVED) | {"ft"}
+
+    for name, (unit, meaning, formula) in MOSLUT.DERIVED_MEANINGS.items():
+        assert meaning and formula, name
+        assert isinstance(unit, str), name
+
+
 # These two we computed with the code at 68983a4, before the table
 # format changed, and a table that carries everything it carried then
 # must offer exactly the same, in the same order.
