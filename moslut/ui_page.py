@@ -721,7 +721,16 @@ PAGE = r"""<!doctype html>
   .guide-toc { margin: 0; padding-left: 18px; line-height: 1.75; }
   .guide-toc a { color: var(--green); text-decoration: none; }
   .guide-toc a:hover { text-decoration: underline; }
-  #tab-guide .layout > .panel:first-child { position: sticky; top: 12px; }
+  /* The contents stay in view beside the text, but only in two columns,
+     as across the full width they would cover the section being read. */
+  @media (min-width: 901px) {
+    #tab-guide .layout > .panel:first-child {
+      position: sticky;
+      top: 12px;
+      max-height: calc(100vh - 24px);
+      overflow-y: auto;
+    }
+  }
   .guide-toc ul { padding-left: 16px; margin: 0; font-size: 14px; }
   .gsec { margin-bottom: 26px; }
   .gsec:focus, .gsec h3:focus { outline: none; }
