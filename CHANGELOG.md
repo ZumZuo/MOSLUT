@@ -191,17 +191,18 @@ tab at a time with a worked example for each. `moslut ui --demo` opens
 it on a synthetic pair of devices (the law is in `moslut.synthetic`,
 with a triode region and a PFET that carries 0.4 times the NFET's
 current), so it can be tried without building a table. The page takes
-the supply, the defaults of its forms and its header from the tables,
-and the header and the footer give the length and drain ranges, the
-temperature, the width and the number format of each device when the
-two tables differ. The operating point and the first chart start at a
-length that both tables hold, the tail node of the OTA forms starts at
-no less than the tail's V* plus 50 mV, so at a 1.8 V supply the 5T OTA
-no longer starts with its tail out of saturation, and a chart held at a
-bias outside its tables is refused with the calculator's message. The
-Matching panel, which needs the Pelgrom constants, says that they have
-to be in the tables when they are missing, as the page has no other way
-to take them.
+the supply and its header from the tables, and the defaults of its
+forms follow them, as each voltage is a fraction of the supply and each
+length a multiple of the shortest one, where the tail node of the OTA
+forms is kept at no less than the tail's V* plus 50 mV, so that at a
+1.8 V supply the tail still starts in saturation. The header and the
+footer give the length and drain ranges, the temperature, the width and
+the number format of each device when the two tables differ, the
+operating point and the first chart start at a length that both tables
+hold, and a chart held at a bias outside its tables is refused with the
+calculator's message. The Matching panel, which needs the Pelgrom
+constants, says that they have to be in the tables when they are
+missing, as the page has no other way to take them.
 
 ### The corrected circuit blocks
 
