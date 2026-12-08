@@ -215,6 +215,25 @@ calculator's message. The Matching panel, which needs the Pelgrom
 constants, says that they have to be in the tables when they are
 missing, as the page has no other way to take them.
 
+On the Operating point and Matching tabs, VDS and VSB now have fields
+of their own under Bias, apart from the rows of What is known, which no
+longer offer them, and the rows open with gm/ID, L and ID and a spare
+row. A line under the rows says, as they are typed, what each fact sets
+(the gate, the length or the width), which facts compete when there is
+one too many (such as gm/ID and VGS, which both set the gate), what is
+missing when there is one too few, when the width is the characterised
+one and when the table can't give a quantity, and Calculate refuses a
+fact too many or too few in the same words. The line comes from the
+calculator itself, through `calculator.plan()`, which reads the facts as
+`calculate()` does without solving anything, and the calculator now
+also refuses two facts that each fix g<sub>m</sub>/I<sub>D</sub>, such
+as gm/ID and V*, as they can't fix the length between them. Also report
+only reports at the result, so an entry that sets a value, such as
+`2*ID/gm = 5`, is refused with the row that would set it (V* for
+2*ID/gm). The tables set aside for newer ones fold into one line of the
+header, which opens to a note for each that names the table used in
+its place.
+
 ### The corrected circuit blocks
 
 We corrected several things in the blocks, so a number they gave in

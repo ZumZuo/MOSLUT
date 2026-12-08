@@ -404,7 +404,7 @@ moslut ui
 
 | panel | function |
 |---|---|
-| Operating point | a calculator: give whatever is known (bias, g<sub>m</sub>/I<sub>D</sub>, V*, I<sub>D</sub>, W, C<sub>gg</sub>, g<sub>m</sub>/g<sub>ds</sub>, ...) and the gate, length and width are solved, for the NFET and the PFET side by side |
+| Operating point | a calculator: give the bias (V<sub>DS</sub> and V<sub>SB</sub>) and three facts that are known (g<sub>m</sub>/I<sub>D</sub>, V*, V<sub>GS</sub>, L, I<sub>D</sub>, W, C<sub>gg</sub>, g<sub>m</sub>/g<sub>ds</sub>, ...) and the gate, length and width are solved, for the NFET and the PFET side by side |
 | Circuit blocks | mirrors, common-source stages, followers, cascodes, two OTA topologies |
 | Plots | any quantity against any other, overlaid or stacked charts |
 | Matching | shortest channel length meeting a mismatch budget |
@@ -412,7 +412,11 @@ moslut ui
 
 Each panel has its own instructions under "How to use this tab", the
 results are typeset as symbols with subscripts, and every quantity is
-labelled with the width it refers to, while
+labelled with the width it refers to. On the Operating point and
+Matching panels, each row's dropdown chooses the quantity it holds, and
+a line under the rows says what each one sets (the gate, the length or
+the width), or which facts compete when there is one too many and what
+is missing when there is one too few, as they are typed. In addition,
 [docs/user-guide.md](docs/user-guide.md) goes through the panels one at
 a time, with a worked example for each on the GF180MCU tables and a
 screenshot of each panel. The Matching panel and the mismatch figures of
@@ -431,7 +435,10 @@ the tables record, `--demo` serves a synthetic pair of devices instead,
 from a temporary folder that is removed when the server stops, whether
 by Ctrl+C, `kill` or a terminal that was closed, `--port` sets the port and `--no-browser` keeps it from opening a
 window. The first request loads the databases, which takes about ten
-seconds and 1.5 GB of memory for one corner.
+seconds and 1.5 GB of memory for one corner. Of two tables of the same
+device at the same corner only the newer is used, such as a table built
+again beside the one it replaces, and the header then says in one line
+how many were set aside, with a note for each a click away.
 
 The server is built on the Python standard library, and it binds to the
 loopback interface only and answers only requests addressed to

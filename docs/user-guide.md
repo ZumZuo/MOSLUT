@@ -50,36 +50,52 @@ its Pelgrom coefficient A<sub>VT</sub>. Without `--corner` the command
 builds all five corners, which only the Corners tab needs
 ([Section 6](#6-corners)), so we start with one.
 
+A folder may also hold an older table of the same device at the same
+corner, such as one built by an earlier version of moslut under another
+name, or one built again beside the table it replaces. Only the newer
+of the two is used, and a line under the header then says how many were
+set aside (for example "2 older tables in data were set aside"), which
+opens to a note for each that names the table used in its place, so
+moving the older ones out of the folder removes the line. A folder that
+holds only the tables `moslut characterise` has just built gives no
+such line.
+
 Without a PDK, `moslut ui --demo` opens the same page on a synthetic
 pair of devices, which is a quick way to try every tab before any table
 is built. The numbers are then those of an analytic model rather than
 of a process (its header says synthetic, and its 11 lengths run from
 0.3 µm to about 6 µm), so they differ from the ones below.
 
-In the rows of the Operating point, Plots and Matching tabs, a value is
-in SI units and takes a suffix as in SPICE, so `1u` is a length of
-1 µm, `100u` a current of 100 µA and `1.5Meg` a resistance of 1.5 MΩ,
-while a field of a block form is a plain number in the unit it gives in
-brackets, apart from an inversion field, which takes a suffix as well,
-so that a V* of 150 mV can be typed as `150m`
-([Section 3](#3-circuit-blocks)).
+In the rows of the Operating point, Plots and Matching tabs, and in the
+VDS and VSB fields, a value is in SI units and takes a suffix as in
+SPICE, so `1u` is a length of 1 µm, `100u` a current of 100 µA and
+`1.5Meg` a resistance of 1.5 MΩ, while a field of a block form is a
+plain number in the unit it gives in brackets, apart from an inversion
+field, which takes a suffix as well, so that a V* of 150 mV can be typed
+as `150m` ([Section 3](#3-circuit-blocks)).
 
 ---
 
 ## 2. Operating point
 
 The Operating point tab is a calculator, which takes whatever we know
-about one device and works out the rest. Each row names one fact and
-holds its value, VDS and VSB are always needed, and three more facts
-then fix the gate, the length and the width.
+about one device and works out the rest. VDS and VSB are given under
+Bias, and each row of What is known holds one fact about the device,
+where its dropdown chooses the quantity and the field beside it holds
+the value. Three facts then fix the gate, the length and the width, and
+a line under the rows says what each one sets as they are typed, or
+which facts compete when there is one too many, or what is missing when
+there is one too few, so it can be seen before Calculate is pressed.
 [DESIGN.md §8.4](../DESIGN.md#84-the-operating-point-calculator)
 describes how they are solved.
 
 ### 2.1 Sizing for a current
 
-The tab opens with the rows of Figure 1, which are Device nfet,
-gm/ID 15, L 1u, VDS 1.22, VSB 0 and ID 100u, where VDS starts about a
-third of the way up the drain range of the tables. Pressing Calculate
+The tab opens as in Figure 1, with Device nfet, VDS 1.22 and VSB 0
+under Bias, where VDS starts about a third of the way up the drain range
+of the tables, and gm/ID 15, L 1u and ID 100u under What is known, with
+a spare row beneath them, where the line under the rows says that
+"gm/ID sets the gate, L the length and ID the width". Pressing Calculate
 gives an NFET 148.91 µm wide at V<sub>GS</sub> = 0.7376 V, with
 g<sub>m</sub> = 1.5 mS, an intrinsic gain g<sub>m</sub>/g<sub>ds</sub>
 of 355.82, f<sub>T</sub> = 626.9 MHz and C<sub>gg,total</sub> =
@@ -87,12 +103,15 @@ of 355.82, f<sub>T</sub> = 626.9 MHz and C<sub>gg,total</sub> =
 and the width are tagged solved. With `gm/cgd_tot, 2*ID/gm` in Also
 report, the result starts with these two expressions at the solved
 point, 65.84 G (g<sub>m</sub>/C<sub>gd</sub> in s⁻¹) and 133.3 m, which
-is V* in volts.
+is V* in volts. Also report only reports at the result, so an entry
+that sets a value, such as `2*ID/gm = 5`, is refused with the row that
+would set it, which for 2*ID/gm is V*, as the hint under the field says
+as soon as it is typed.
 
 ![The Operating point tab sizing an NFET for 100 µA at gm/ID = 15 and L = 1 µm](images/operating-point.png)
 
-Figure 1: The Operating point tab on the GF180MCU tables, with the rows
-it opens with and two expressions in Also report.
+Figure 1: The Operating point tab on the GF180MCU tables, with the bias
+and the rows it opens with and two expressions in Also report.
 
 Further down, the result gives the per-width densities, the headroom
 (V<sub>TH</sub>, V<sub>ov</sub> and V<sub>dsat</sub>), the physical
@@ -105,19 +124,21 @@ expression above divides by `cgd_tot`
 
 ### 2.2 Solving for the length
 
-Changing the L row to `gm_gds` (from the quantities in its menu) with
-the value 200 asks for the length at which g<sub>m</sub>/g<sub>ds</sub> =
-200 at this g<sub>m</sub>/I<sub>D</sub>, and Calculate then gives
-L = 550.4 nm, tagged solved, with a width of 80.68 µm and
-V<sub>GS</sub> = 0.7472 V. This is the help's case of gm/ID with gm_gds
-finding the length for an intrinsic gain, and any other quantity that
-does not depend on the width, such as `ft`, can set the length in the
-same way.
+Changing the dropdown of the L row to `gm_gds` (from the quantities
+under "any quantity") with the value 200 asks for the length at which
+g<sub>m</sub>/g<sub>ds</sub> = 200 at this g<sub>m</sub>/I<sub>D</sub>,
+and the line under the rows then says that "gm/ID sets the gate, gm_gds
+the length and ID the width". Calculate gives L = 550.4 nm, tagged
+solved, with a width of 80.68 µm and V<sub>GS</sub> = 0.7472 V. This is
+the help's case of gm/ID with gm_gds finding the length for an intrinsic
+gain, and any other quantity that does not depend on the width, such as
+`ft`, can set the length in the same way.
 
 ### 2.3 Several lengths, or both devices
 
-A comma list in one row gives one column per value, so with L back as
-a row and `0.5u, 1u, 2u` in it there are three columns, where the width
+A comma list in one row, or in VDS or VSB, gives one column per value,
+so with L back in its row and `0.5u, 1u, 2u` in it there are three
+columns, where the width
 goes from 73.28 µm to 148.91 µm and 335.54 µm, the intrinsic gain from
 165.1 to 355.82 and 539.48, and f<sub>T</sub> from 2.287 GHz to
 626.9 MHz and 142.2 MHz, which is the trade between gain and speed that
@@ -129,7 +150,7 @@ f<sub>T</sub> is 107.3 MHz (N/P of 5.843).
 
 ### 2.4 Sizing by capacitance
 
-Replacing the ID row by `cgg_tot` with the value `100f` sizes the NFET
+Changing the ID row to `cgg_tot` with the value `100f` sizes the NFET
 by its gate capacitance instead, which gives a width of 39.12 µm and
 I<sub>D</sub> = 26.26 µA at the same V<sub>GS</sub>. We use `cgg_tot`
 here rather than `cgg`, as `cgg` is the intrinsic charge-model term,
@@ -138,10 +159,24 @@ part and are the physical capacitances.
 
 ### 2.5 Notes and refusals
 
+A fact too many is refused, as the gate, the length and the width take
+three facts, so adding VGS in the spare row to the rows the tab opens
+with gives "gm/ID and VGS both set the gate, so one of them should be
+left empty", under the rows as soon as it is typed and again on
+Calculate. To set the gate by VGS (or by V*) instead, the gm/ID row is
+emptied or its dropdown changed to VGS (or V*), and in the same way a
+second quantity that sets the length, such as `gm_gds` beside L, gives
+"L and gm_gds both set the length". A fact too few is refused as well,
+so with the L row emptied the line says that "the length needs L or a
+second quantity that doesn't depend on the width", and VSB left empty
+is refused with "VSB needs a value", where 0 is a source tied to the
+body.
+
 When no row sets the width (no ID, W, gm, cgg_tot and so on), the
-device is the characterised one, 2.8 µm wide on these tables, and a
-note says that the currents, conductances, capacitances and charges are
-for that width. A target that is met at more than one gate voltage is
+device is the characterised one, 2.8 µm wide on these tables, which
+the line under the rows says before Calculate, and a note in the result
+says that the currents, conductances, capacitances and charges are for
+that width. A target that is met at more than one gate voltage is
 solved at the lowest, with a note that lists the others, so that VGS
 can be pinned to choose another one. For example, `gm_gds` = 300 in
 place of gm/ID, with L = 1 µm and ID = 100 µA, is met at 0.524 V,
@@ -283,20 +318,22 @@ that point instead, as Operating point does.
 
 ## 5. Matching
 
-The Matching tab chooses the shortest length at which one device meets
-a mismatch budget. Its rows describe the device as on Operating point
-but without L, every characterised length is tried with the gate and
-the width solved at each as the rows say, and the shortest one whose
-σ(I<sub>D</sub>)/I<sub>D</sub> meets the budget is chosen, with the
-whole trade tabulated beneath. With the device held at a current and a
-g<sub>m</sub>/I<sub>D</sub>, the width follows the length, so the gate
-area, and with it the mismatch, depends on L alone. The tab needs the
-Pelgrom constants that the tables record, which the `gf180mcu` profile
-gives ([DESIGN.md §10](../DESIGN.md#10-mismatch)).
+The Matching tab chooses the shortest length at which one device meets a
+mismatch budget. Its Bias line and its rows describe the device as on
+Operating point but without L, every characterised length is tried with
+the gate and the width solved at each as the rows say, and the shortest
+one whose σ(I<sub>D</sub>)/I<sub>D</sub> meets the budget is chosen,
+with the whole trade tabulated beneath. With the device held at a
+current and a g<sub>m</sub>/I<sub>D</sub>, the width follows the length,
+so the gate area, and with it the mismatch, depends on L alone. The tab
+needs the Pelgrom constants that the tables record, which the `gf180mcu`
+profile gives ([DESIGN.md §10](../DESIGN.md#10-mismatch)).
 
-The tab opens with the rows of Figure 4, which are an NFET at gm/ID 10
-and ID 20u, with VDS 1.22 and VSB 0, and a budget of 2 %. Pressing
-Choose a length gives L = 948.2 nm and a drawn width of 8.80 µm, for
+The tab opens as in Figure 4, with an NFET at VDS 1.22 and VSB 0 under
+Bias, gm/ID 10 and ID 20u in its rows with a spare row beneath them, and
+a budget of 2 %, where the line under the rows says that "gm/ID sets
+the gate and ID the width at each length". Pressing Choose a length
+gives L = 948.2 nm and a drawn width of 8.80 µm, for
 σ(I<sub>D</sub>)/I<sub>D</sub> = 1.905 % and a gate area of 8.347 µm²,
 and the table beneath has one row per length, where the shortest
 length, 0.28 µm, gives 8.067 % with an intrinsic gain of 29, and the
@@ -304,8 +341,13 @@ chosen one 1.905 % with a gain of 328.
 
 ![The Matching tab choosing the shortest length for a 2 % mismatch budget](images/matching.png)
 
-Figure 4: The Matching tab with the rows it opens with and a budget of
-2 %.
+Figure 4: The Matching tab with the bias and the rows it opens with and
+a budget of 2 %.
+
+As the length is swept, the rows need only set the gate and the width,
+so a quantity such as `gm_gds` added in the spare row is refused, with
+"gm/ID and gm_gds both set the gate, as the length is swept, so one of
+them should be left empty", and an L row is refused as well.
 
 With a budget of 1 %, the length is 1.703 µm and the width 16.65 µm,
 for σ(I<sub>D</sub>)/I<sub>D</sub> = 0.996 % and 28.35 µm² of gate, as
