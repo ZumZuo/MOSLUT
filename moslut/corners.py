@@ -53,15 +53,28 @@ _CORNER_ALIASES = {"tt": "typical", "nom": "typical", "typ": "typical"}
 _OLD_NAME = re.compile(r"^gf180_(nfet|pfet)_3v3_(?P<corner>.+)$")
 _PROFILE_NAME = re.compile(r"^[^_]+_.+_(?P<corner>[^_]+)$")
 
+# The last field of any other name may just as well be a flavour of the
+# device, as in my_nfet_lvt.npz, so we take it as the corner only when
+# it is one of the corners of the profiles that come with moslut (the
+# SKY130 ones are tt, ff, ss, fs and sf) or one of the aliases, in any
+# case.
+_KNOWN_CORNERS = frozenset((*GF180_CORNERS, *_CORNER_ALIASES))
+
 UNSPECIFIED = "unspecified"
 
 
 def _corner_from_name(path):
-    for pattern in (_OLD_NAME, _PROFILE_NAME):
-        match = pattern.match(Path(path).stem)
+    stem = Path(path).stem
 
-        if match:
-            return match.group("corner")
+    match = _OLD_NAME.match(stem)
+
+    if match:
+        return match.group("corner")
+
+    match = _PROFILE_NAME.match(stem)
+
+    if match and match.group("corner").lower() in _KNOWN_CORNERS:
+        return match.group("corner")
 
     return UNSPECIFIED
 
@@ -163,8 +176,9 @@ def discover(directory):
     tables by technology, corner and device. The corner is the one the
     table records, and for a table that doesn't record one (the
     first-generation tables say "unspecified") it is taken from the
-    file name. A file that is not a table, or is damaged, is listed in
-    `skipped` rather than stopping the search.
+    file name when the name ends in a corner we know, and is otherwise
+    left as "unspecified". A file that is not a table, or is damaged,
+    is listed in `skipped` rather than stopping the search.
     """
 
     directory = Path(directory)

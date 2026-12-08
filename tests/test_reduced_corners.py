@@ -217,6 +217,31 @@ def test_an_unspecified_corner_is_taken_from_the_file_name(tmp_path):
     assert found.tables["gf180mcu"].keys() == {"ss"}
 
 
+def test_a_name_gives_the_corner_only_when_it_ends_in_a_known_one(tmp_path):
+    from moslut.corners import discover
+
+    # The last field of these names is the flavour of the device, which
+    # would split the pair into two corners that have one device each.
+    for device, flavour in (("nfet", "lvt"), ("pfet", "hvt")):
+        write_reduced_lut(
+            tmp_path / "flavours" / f"my_{device}_{flavour}.npz",
+            keep=MINIMAL_ARRAYS, device_type=device, corner="unspecified",
+        )
+
+    found = discover(tmp_path / "flavours")
+
+    assert found.tables["synthetic"].keys() == {"unspecified"}
+    assert found.unpaired == [] and found.notes == []
+
+    # A corner of the profiles that come with moslut is taken in any
+    # case, and is kept as it is written.
+    _pair(
+        tmp_path / "known", "sky130_{device}_01v8_TT.npz", corner="unspecified"
+    )
+
+    assert discover(tmp_path / "known").tables["synthetic"].keys() == {"TT"}
+
+
 def test_several_technologies_must_be_chosen_between(tmp_path):
     from moslut.corners import discover
 
