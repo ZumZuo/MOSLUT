@@ -1,14 +1,20 @@
 """
 Checks against the characterised GF180MCU databases.
 
-These are skipped when data/*.npz is absent, which is the normal case,
-as the files are about 550 MB each and are not tracked. We build them
-with
+These are skipped when the tables are not in data/, which is the normal
+case, as the files are about 550 MB each and are not tracked. We build
+them with
 
-    scripts/run_corners.sh nfet typical
-    scripts/run_corners.sh pfet typical
+    moslut characterise gf180mcu --corner typical --out data
 
-Every expected value below was measured from the real databases.
+which writes gf180mcu_nfet_03v3_typical.npz and
+gf180mcu_pfet_03v3_typical.npz, and when these are not there the tests
+take the first-generation tables, gf180_nfet_3v3_typical.npz and
+gf180_pfet_3v3_typical.npz, instead (REAL_LUTS in conftest.py).
+
+Every expected value below was measured from the real databases, where
+the two generations give the same numbers to within a few parts per
+million.
 """
 
 import time
@@ -283,29 +289,37 @@ def test_reference_ota_matches_its_measured_operating_point(real_kit):
     # C_out and therefore GBW, SR and PM_est all sit a little below the
     # intrinsic-only figures, which is expected, as those were
     # optimistic.
+    #
+    # We measured these with the code at 3f44cf9 on both generations of
+    # tables, which differ by 2e-6 at most (in W_tail), so the tolerance
+    # is only a little wider than that. The values pinned before (Av =
+    # 247.533, W_in = 14.8694 um and so on) came from an earlier build
+    # of the tables than either generation we have now, and were up to
+    # 0.2 % away from what both give, which a tolerance of 2e-3 had
+    # hidden.
     expected = {
-        "V_drop_load": 0.940225,
-        "V_out_dc": 2.35978,
-        "V_bias_tail": 0.817656,
+        "V_drop_load": 0.940229,
+        "V_out_dc": 2.35977,
+        "V_bias_tail": 0.817632,
         "Gm": 150.0e-6,
-        "Rout": 1.65022e6,
-        "Av": 247.533,
-        "GBW": 11.694e6,
-        "SR": 9.79675e6,
+        "Rout": 1.65348e6,
+        "Av": 248.022,
+        "GBW": 11.69363e6,
+        "SR": 9.79643e6,
         # 85.875 before the mirror pole stopped counting gmb, as the
         # diode's source and bulk are both on the rail.
         "PM_est": 83.9246,
         "power": 66.0e-6,
-        "W_in": 14.8694e-6,
-        "W_load": 19.9729e-6,
-        "W_tail": 20.1786e-6,
-        "C_out": 2.04149e-12,
-        "V_icm": 1.14164,
-        "ICMR_min": 1.04164,
+        "W_in": 14.8892e-6,
+        "W_load": 20.0072e-6,
+        "W_tail": 20.2027e-6,
+        "C_out": 2.04156e-12,
+        "V_icm": 1.141635,
+        "ICMR_min": 1.041635,
     }
 
     for key, value in expected.items():
-        assert ota[key] == pytest.approx(value, rel=2e-3), key
+        assert ota[key] == pytest.approx(value, rel=1e-5), key
 
     # The ratio form and the absolute form are the same algebra.
     assert ota["Av"] == pytest.approx(
@@ -316,15 +330,14 @@ def test_reference_ota_matches_its_measured_operating_point(real_kit):
 
 def test_reference_ota_offset_with_the_gf180_coefficients(real_kit):
     """
-    The first-generation tables carry no Pelgrom coefficients, so the
-    OTA leaves its offset out until they are given, and with the GF180
-    ones given it has the offset it always had.
+    The rebuilt tables record the Pelgrom coefficients of the gf180mcu
+    profile, which the kit takes from them, while the first-generation
+    tables carry none, so there the OTA leaves its offset out until they
+    are given. With the GF180 ones given it has the offset it always
+    had, and the rebuilt tables give the same offset by themselves.
     """
 
     from test_design_layer import GF180_PELGROM
-
-    assert real_kit.nmos.constants == {}
-    assert real_kit.avt_n is None and real_kit.abeta_p is None
 
     common = dict(
         input_device="n",
@@ -339,7 +352,7 @@ def test_reference_ota_offset_with_the_gf180_coefficients(real_kit):
         V_tail=0.30,
     )
 
-    bare = ota_5t(real_kit, **common)
+    own = ota_5t(real_kit, **common)
 
     kit = DesignKit(
         nmos=real_kit.nmos,
@@ -354,10 +367,17 @@ def test_reference_ota_offset_with_the_gf180_coefficients(real_kit):
     # coefficients as its defaults.
     assert full["sigma_offset"] == pytest.approx(2.27235e-3, rel=1e-5)
 
-    assert set(full) - set(bare) == {"sigma_offset"}
+    if real_kit.nmos.constants or real_kit.pmos.constants:
+        # The table stores the profile's coefficients in float32.
+        assert own["sigma_offset"] == pytest.approx(
+            full["sigma_offset"], rel=1e-6
+        )
+    else:
+        assert real_kit.avt_n is None and real_kit.abeta_p is None
+        assert set(full) - set(own) == {"sigma_offset"}
 
     for key in ("Av", "GBW", "PM_est", "W_in", "W_load"):
-        assert bare[key] == full[key], key
+        assert own[key] == full[key], key
 
 
 def test_ota_is_sizeable_for_both_input_polarities(real_kit):

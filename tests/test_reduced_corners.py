@@ -604,6 +604,26 @@ def test_load_finds_a_corner_asked_for_under_another_of_its_names(tmp_path):
         CornerSet.load(tmp_path, VDD=3.3, corners=["ss"])
 
 
+def test_the_slow_tests_read_the_tables_that_characterise_writes():
+    from conftest import REAL_LUT_NAMES
+
+    from moslut import pdk
+    from moslut.corners import DEFAULT_PATTERN
+
+    # The tables the slow tests take first are the ones the README
+    # builds, and the first-generation ones are taken after them.
+    profile = pdk.load("gf180mcu")
+
+    assert REAL_LUT_NAMES[0] == {
+        kind: profile.table_name(f"{kind}_03v3", "typical")
+        for kind in ("nfet", "pfet")
+    }
+    assert REAL_LUT_NAMES[1] == {
+        kind: DEFAULT_PATTERN.format(device=kind, corner="typical")
+        for kind in ("nfet", "pfet")
+    }
+
+
 def test_a_pattern_is_not_given_with_a_technology(tmp_path):
     from moslut.corners import DEFAULT_PATTERN
 

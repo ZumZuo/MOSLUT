@@ -1178,8 +1178,11 @@ width offsets have opposite signs.
 - the kit's overlap constant is not added to a database that already
   carries the term.
 
-The tests against the characterised databases are marked `slow`, are
-skipped when `data/` is absent, and pin the reference OTA's operating point.
+The tests against the characterised databases are marked `slow`, read
+the typical GF180MCU tables in `data/` under the names that
+`moslut characterise gf180mcu` gives them, or the first-generation ones
+when those are not there, are skipped when neither pair is present, and
+pin the reference OTA's operating point.
 
 ---
 

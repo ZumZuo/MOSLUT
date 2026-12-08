@@ -417,10 +417,37 @@ def totals_kit(totals_nfet_path, totals_pfet_path):
 
 DATA_DIR = Path(__file__).resolve().parents[1] / "data"
 
-REAL_LUTS = {
-    "nfet": DATA_DIR / "gf180_nfet_3v3_typical.npz",
-    "pfet": DATA_DIR / "gf180_pfet_3v3_typical.npz",
-}
+# The tables under the names `moslut characterise gf180mcu --out data`
+# gives them, else the first-generation ones that were built before the
+# profiles, so the slow tests run on whichever of the two we have. The
+# numbers they pin hold for both, within what the two generations
+# differ by.
+REAL_LUT_NAMES = (
+    {
+        "nfet": "gf180mcu_nfet_03v3_typical.npz",
+        "pfet": "gf180mcu_pfet_03v3_typical.npz",
+    },
+    {
+        "nfet": "gf180_nfet_3v3_typical.npz",
+        "pfet": "gf180_pfet_3v3_typical.npz",
+    },
+)
+
+
+def _real_luts():
+    for names in REAL_LUT_NAMES:
+        paths = {device: DATA_DIR / name for device, name in names.items()}
+
+        if all(path.exists() for path in paths.values()):
+            return paths
+
+    return {
+        device: DATA_DIR / name
+        for device, name in REAL_LUT_NAMES[0].items()
+    }
+
+
+REAL_LUTS = _real_luts()
 
 
 def real_luts_available():
