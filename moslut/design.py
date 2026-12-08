@@ -21,6 +21,7 @@ topologies, and it provides:
     print_design
 """
 
+import os
 import warnings
 
 import numpy as np
@@ -72,6 +73,9 @@ class DesignKit:
     """
     A technology corner: both device LUTs, the supply rails, and the
     process constants that the LUTs do not carry.
+
+    nmos and pmos are the two tables, either as MOSLUT objects or as the
+    paths of their .npz files, which the kit then loads.
 
     Every block takes a kit as its first positional argument, because
     almost every block-level metric (output swing, ICMR, DC node
@@ -138,6 +142,13 @@ class DesignKit:
         cgdo_n=0.0,
         cgdo_p=0.0,
     ):
+        # A path is loaded here, as the blocks need the tables themselves.
+        if isinstance(nmos, (str, os.PathLike)):
+            nmos = MOSLUT(nmos)
+
+        if isinstance(pmos, (str, os.PathLike)):
+            pmos = MOSLUT(pmos)
+
         self.nmos = nmos
         self.pmos = pmos
 

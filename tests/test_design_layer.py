@@ -10,13 +10,11 @@ from conftest import MINIMAL_ARRAYS, write_reduced_lut
 from moslut import MOSLUT, MissingQuantity, blocks, compare, search, design
 from moslut.design import (
     DesignKit,
-    cap,
     diode_bias,
     min_area_for_matching,
     mismatch_area,
     new_result,
     pelgrom_unit_note,
-    scale_to_width,
     sigma_id_rel,
     sigma_vth,
     thermal_noise_density,
@@ -1208,3 +1206,17 @@ def test_compare_by_gmid_returns_aligned_curves(kit):
         data["nfet"] / data["pfet"],
         nan_ok=True,
     )
+
+
+def test_a_kit_takes_the_paths_of_its_tables(tmp_path):
+    """The tables can be given as their .npz files, which the kit loads."""
+
+    from conftest import write_lut
+
+    nmos = write_lut(tmp_path / "n.npz", device_type="nfet")
+    pmos = write_lut(tmp_path / "p.npz", device_type="pfet", model="synthetic_pfet")
+
+    kit = DesignKit(nmos=nmos, pmos=str(pmos), VDD=3.3)
+
+    assert isinstance(kit.nmos, MOSLUT) and isinstance(kit.pmos, MOSLUT)
+    assert kit.nmos.device_type == "nfet" and kit.pmos.device_type == "pfet"
