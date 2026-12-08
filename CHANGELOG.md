@@ -124,10 +124,17 @@ done. The reader refuses a length that `run.sh` says has failed and a
 result cut short by a copy that didn't finish, and it names every saved
 quantity that a result lacks, with a warning when the gate totals may
 lack the overlap (as with PSP). A NaN in the results is reported as
-such, with the quantity and the bias of the first point, the PDK folder
-is written into the deck as it is given, so `~` is left for Spectre to
-expand on the server, and the deck's lines end in `\n` when it is
-written on Windows as well. A table from this path stores the six
+such, with the quantity and the bias of the first point, and
+`moslut spectre deck` writes the PDK folder into the deck as it is
+given, so `~` is left for Spectre to expand on the server, while
+`moslut characterise --simulator spectre`, which runs on the machine
+that has the PDK, takes a relative `--pdk-root` or `PDK_ROOT` from the
+current folder and a profile's `pdk_root` from the profile's folder, as
+the ngspice path does. The deck's lines end in `\n` when it is written
+on Windows as well, `run.sh` no longer asks for the results to be
+copied back when moslut runs it itself, and the Spectre template of a
+profile names `moslut pdk show` as its check, as `moslut pdk probe`
+runs ngspice. A table from this path stores the six
 terminal totals, and `CGB_TOT` is the magnitude of cgb.
 
 ### The CSV importer
@@ -150,8 +157,10 @@ takes one from its file name only when the name ends in a corner we
 know. Only another table of the same device at the same corner is set
 aside, the older of the two, with a note, while tables of two devices of
 one kind, such as the 3.3 V and the 6 V NFET, are both kept, where
-`devices=` of `CornerSet.load` chooses between them and the interface
-needs a folder for each device. `CornerSet.load` finds its tables in
+`devices=` of `CornerSet.load` chooses between them (without it,
+`corners.TablesToChooseFrom`, a `ValueError`, names `technology=` and
+`devices=`) and the interface, which takes one device of each kind,
+says that the tables of each device need a folder of their own. `CornerSet.load` finds its tables in
 this way when no `pattern=` is given, takes its corners from the tables
 it finds rather than from GF180MCU's names (so a SKY130 `tt` corner is
 no longer dropped), says which corners it left out and finds the
@@ -190,7 +199,9 @@ and the command stay moslut, and docs/user-guide.md goes through it one
 tab at a time with a worked example for each. `moslut ui --demo` opens
 it on a synthetic pair of devices (the law is in `moslut.synthetic`,
 with a triode region and a PFET that carries 0.4 times the NFET's
-current), so it can be tried without building a table. The page takes
+current), so it can be tried without building a table, and it removes
+its temporary folder however it is stopped, by Ctrl-C, by kill or by a
+closed terminal. The page takes
 the supply and its header from the tables, and the defaults of its
 forms follow them, as each voltage is a fraction of the supply and each
 length a multiple of the shortest one, where the tail node of the OTA
@@ -253,7 +264,10 @@ overstates a drain in saturation, with one warning per block that they
 are an upper estimate, and a table with only the intrinsic matrix gives
 bandwidths that the blocks call optimistic, even with the kit's
 `cgdo_n` or `cgdo_p` set, as that stands in for the gate-drain overlap
-alone and not for the junctions.
+alone and not for the junctions. A table from plain BSIM3 cards has no
+cdb or csb either, so the blocks leave out the bandwidths that need
+them, which `moslut check` now says as well. The warnings of the
+nodes are typeset on the page as the result rows are.
 
 The source follower takes its f_3db from the pole and the zero that its
 gate's coupling to the output gives, as the gate carries the input,
