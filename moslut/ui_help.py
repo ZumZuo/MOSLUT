@@ -1467,7 +1467,7 @@ beside its name, which opens a short note on what the field is, its unit,
 how to type it and an example, with a link to the section of this Guide
 that it belongs to. A row of What is known says under it what its quantity
 is and what it sets, and its dropdown groups the quantities by what they
-set. On a result, the name of each row explains itself when it is pointed
+set, with a few words on each beside its name. On a result, the name of each row explains itself when it is pointed
 at, focused or clicked, with what the quantity is and how its value was
 found (given, solved for, read from the table, worked out from other
 quantities or scaled with the width). Escape closes a note, and the
@@ -1665,7 +1665,8 @@ plane.</li>
 <li>ID and W together hold the current density, from which the gate or the
 length is solved, and ID can be swept while W is held.</li>
 <li>Plot beside a quantity puts it on the current chart, where several share
-an axis when they share a unit and take the right-hand axis otherwise.
+an axis when they share a unit and take the right-hand axis otherwise, and
+its button under Traces on this chart takes it off again.
 Y-Expr draws an expression in the quantities, + adds a chart beneath with
 this one's settings, and Columns lays the charts side by side.</li>
 <li>With no row holding a range, Draw gives the values at that point, as
