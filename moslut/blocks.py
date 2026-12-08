@@ -2075,7 +2075,9 @@ def cascode_stage(
     # which are most of that node, so an intrinsic table still calls C_x
     # and f_p2 optimistic with the kit's cgdo set.
     groups = {
-        "node": (("C_x", "f_p2"), [(device, ("cgs", "cdb", "csb"), True)]),
+        "node": (
+            ("C_x", "f_p2"), [(device, ("cgs", "cdb", "csb", "cgd"), True)],
+        ),
     }
 
     if CL > 0:
@@ -2113,7 +2115,7 @@ def cascode_stage(
 
     if complete:
         C_x = (
-            nodes(device, m_in, "d", ("cdb",), ("C_x", "f_p2"))
+            nodes(device, m_in, "d", ("cdb", "cgd"), ("C_x", "f_p2"))
             + nodes(device, m_cas, "s", ("cgs", "csb"), ("C_x", "f_p2"))
             + C_x_extra
         )
@@ -2347,8 +2349,8 @@ def ota_5t(
     ]
 
     mirror_needs = [
-        (input_device, ("cdb",), True),
-        (load_device, ("cdb", "cgs"), True),
+        (input_device, ("cdb", "cgd"), True),
+        (load_device, ("cdb", "cgs", "cgd", "cgb"), True),
     ]
 
     capacitance = _capacitance_groups(
@@ -2360,7 +2362,7 @@ def ota_5t(
                 ("PM_est",),
                 [
                     (input_device, ("cgd", "cdb"), True),
-                    (load_device, ("cgd", "cdb", "cgs"), True),
+                    (load_device, ("cgd", "cdb", "cgs", "cgb"), True),
                 ],
             ),
         },
@@ -2398,11 +2400,14 @@ def ota_5t(
         # Mirror pole at the diode-connected node, which carries the
         # diode M3, the gate of M4 and the drain of M1. Near the mirror
         # pole C_L holds the output down, so M4's drain is taken as held
-        # and its gate-drain capacitance is not Miller-multiplied.
+        # and its gate-drain capacitance is not Miller-multiplied. On a
+        # table of totals, M4's gate is then cgg_tot, which is its whole
+        # gate row, and the diode and M1's drain take the same totals as
+        # in common_source(), each of which bounds its node from above.
         C_mirror = (
-            nodes(load_device, m3, "gd", ("cgs", "cdb"), mirror)
-            + nodes(load_device, m3, "g", ("cgs",), mirror)
-            + nodes(input_device, m1, "d", ("cdb",), mirror)
+            nodes(load_device, m3, "gd", ("cgs", "cdb", "cgb"), mirror)
+            + nodes(load_device, m3, "g", ("cgs", "cgd", "cgb"), mirror)
+            + nodes(input_device, m1, "d", ("cdb", "cgd"), mirror)
         )
 
         # M3 is a diode with its source and bulk on the rail, so its gmb

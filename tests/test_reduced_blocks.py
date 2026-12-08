@@ -578,8 +578,8 @@ def test_missing_capacitance_names_only_the_table_that_lacks_it(
     (warning,) = [w for w in result["warnings"] if "left out, as" in w]
 
     assert (
-        "the synthetic_pfet (typical) table lacks cgd_tot, cdb_tot and "
-        "cgs_tot" in warning
+        "the synthetic_pfet (typical) table lacks cgd_tot, cdb_tot, "
+        "cgs_tot and cgb_tot" in warning
     )
     assert "synthetic_nfet" not in warning
 

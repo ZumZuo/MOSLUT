@@ -959,6 +959,50 @@ def test_the_totals_warning_names_what_each_table_lacks(totals_kit):
     )
 
 
+def test_the_mirror_node_of_a_table_of_totals_takes_whole_rows(totals_kit):
+    # M4's gate is its whole gate row, cgg_tot, and the diode and M1's
+    # drain take the totals that common_source() takes for them, so that
+    # each bounds its node from above.
+    result = _ota(totals_kit, "n")
+
+    m1 = result["devices"]["M1"]
+    m3 = result["devices"]["M3"]
+
+    def total(m, *pairs):
+        return sum(cap(m, pair) for pair in pairs)
+
+    assert total(m3, "cgs", "cgd", "cgb") == pytest.approx(
+        scale_to_width(m3, "cgg_tot"), rel=1e-12, abs=0,
+    )
+
+    assert result["C_mirror"] == pytest.approx(
+        total(m3, "cgs", "cdb", "cgb")
+        + total(m3, "cgs", "cgd", "cgb")
+        + total(m1, "cdb", "cgd"),
+        rel=1e-12, abs=0,
+    )
+
+
+@pytest.mark.parametrize("device", ["n", "p"])
+@pytest.mark.parametrize(
+    "name", sorted(name for name in CASES if CASES[name][1]),
+)
+def test_a_table_of_totals_bounds_every_node_from_above(
+    name, device, totals_kit, extended_kit,
+):
+    # The totals fixture and the extended one come from the same law, so
+    # a node that adds up terminal totals, which the warning calls an
+    # upper estimate, has to come out at or above the matrix's value.
+    run = CASES[name][0]
+
+    totals = run(totals_kit, device)
+    matrix = run(extended_kit, device)
+
+    for metric in ("C_out", "C_x", "C_mirror"):
+        if metric in matrix:
+            assert totals[metric] >= matrix[metric], metric
+
+
 def test_an_intrinsic_table_takes_the_matrix_and_the_kit_overlap(
     synthetic_nfet_path, synthetic_pfet_path,
 ):

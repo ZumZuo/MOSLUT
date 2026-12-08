@@ -1140,7 +1140,10 @@ and the block says so in its warning.
 The mirror node of the 5T OTA carries the diode M3, the gate of M4 and
 the drain of M1, where we take M4's drain as held, as near the mirror
 pole C<sub>L</sub> holds the output down, so its gate-drain capacitance
-is not Miller-multiplied.
+is not Miller-multiplied. On a table of totals, M4's gate is then
+C<sub>gg,total</sub>, which is its whole gate row, and the diode and
+M1's drain take the same totals as in the common-source stage, so that
+each of them bounds its node from above, as the warning says.
 
 A table of totals, such as one from the Spectre path or a CSV import,
 has no matrix, so on such a table a node adds up the terminal totals as
