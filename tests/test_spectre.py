@@ -446,6 +446,56 @@ def test_the_deck_has_unix_line_endings_when_written_on_windows(profile, tmp_pat
     subprocess.run(["sh", "-n", str(folder / "run.sh")], check=True)
 
 
+@pytest.mark.parametrize("root", ["~/pdks", "$HOME/pdks", "/srv/my pdks", "pdks"])
+def test_the_pdk_root_goes_into_the_deck_as_it_is_given(profile, root, monkeypatch):
+    # It is a path on the machine that runs Spectre, which expands "~"
+    # and "$HOME" itself, so nothing here may expand or resolve it.
+    monkeypatch.setenv("PDK_ROOT", "/somewhere/else")
+    files = spectre.write_deck(profile, "nfet_03v3", "typical", pdk_root=root)
+
+    assert f'include "{root}/models/design.scs" section=tt' in files["device.scs"]
+    assert f'include "{root}/models/design.scs" section=tt' in files["README.txt"]
+
+
+def test_the_pdk_root_is_not_written_as_a_windows_path(profile, monkeypatch):
+    # On Windows a Path of "/srv/pdks" is written "\\srv\\pdks", which the
+    # server can't use, so the root must stay a string.
+    monkeypatch.setattr(pdk, "Path", pathlib.PureWindowsPath)
+    files = spectre.write_deck(profile, "nfet_03v3", "typical", pdk_root="/srv/pdks")
+
+    assert 'include "/srv/pdks/models/design.scs" section=tt' in files["device.scs"]
+
+
+def test_the_pdk_root_comes_from_the_profile_then_from_pdk_root(tmp_path, monkeypatch, capsys):
+    text = _profile_text().replace('name = "demo"', 'name = "demo"\npdk_root = "~/kits"')
+    (tmp_path / "rooted.toml").write_text(text)
+    (tmp_path / "plain.toml").write_text(_profile_text())
+    monkeypatch.setenv("PDK_ROOT", "/local/pdks")
+
+    def deck(name):
+        status = cli.main(
+            ["spectre", "deck", str(tmp_path / f"{name}.toml"), "--device",
+             "nfet_03v3", "-o", str(tmp_path / name)]
+        )
+        assert status == 0
+
+        return (tmp_path / name / "device.scs").read_text(), capsys.readouterr().err
+
+    body, err = deck("rooted")
+    assert 'include "~/kits/models/design.scs"' in body
+    assert "PDK_ROOT" not in err
+
+    # PDK_ROOT is this machine's, so the deck warns that it took it.
+    body, err = deck("plain")
+    assert 'include "/local/pdks/models/design.scs"' in body
+    assert "warning: The deck takes the PDK folder from this machine's PDK_ROOT, /local/pdks" in err
+
+    monkeypatch.delenv("PDK_ROOT")
+
+    with pytest.raises(ValueError, match="Pass --pdk-root"):
+        spectre.write_deck(tmp_path / "plain.toml", "nfet_03v3")
+
+
 def test_a_corner_the_spectre_setup_lacks_is_refused(profile):
     with pytest.raises(ValueError, match="corner"):
         spectre.write_deck(profile, "nfet_03v3", "ss", pdk_root="/pdk")

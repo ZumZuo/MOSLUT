@@ -170,16 +170,45 @@ def _device_and_setup(profile, device):
     return profile, device, profile.simulator("spectre")
 
 
-def _body(profile, device, setup, corner, pdk_root):
-    needs_root = any(
-        "{pdk_root}" in line for line in setup.library + setup.options
-    )
-    root = profile.root(pdk_root) if needs_root else ""
+def _root(profile, setup, pdk_root):
+    """
+    The folder the PDK is installed in on the machine that runs Spectre,
+    with where we took it from ("argument", "profile" or "PDK_ROOT"),
+    which is ("", None) when the setup doesn't need it.
 
+    We keep it as the plain string it was given and don't resolve it
+    here, as it is a path on that machine, which may well not be this
+    one. Spectre expands "~" and environment variables in an include
+    path itself, and a Path would be written with backslashes on
+    Windows.
+    """
+
+    if not any("{pdk_root}" in line for line in setup.library + setup.options):
+        return "", None
+
+    for value, source in (
+        (pdk_root, "argument"),
+        (profile.pdk_root, "profile"),
+        (os.environ.get("PDK_ROOT"), "PDK_ROOT"),
+    ):
+        if value:
+            if isinstance(value, os.PathLike):
+                value = Path(value).as_posix()
+
+            return str(value), source
+
+    raise ValueError(
+        f"The {profile.name} profile's [spectre] library needs the folder "
+        f"the PDK is installed in on the machine that runs Spectre. Pass "
+        f"--pdk-root, or set pdk_root in the profile's [pdk] table."
+    )
+
+
+def _body(profile, device, setup, corner, root):
     # Any other lines the profile gives go in after the library, with
     # the same two placeholders filled in.
     options = [
-        line.replace("{pdk_root}", str(root)).replace(
+        line.replace("{pdk_root}", root).replace(
             "{section}", setup.section(corner)
         )
         for line in setup.options
@@ -409,7 +438,9 @@ def write_deck(profile, device, corner=None, pdk_root=None):
 
     `profile` is a Profile or what pdk.load() takes, and `pdk_root` is
     the folder the PDK is installed in on the machine that runs Spectre,
-    which defaults to the profile's pdk_root and then to PDK_ROOT.
+    which defaults to the profile's pdk_root and then to PDK_ROOT. It
+    goes into the include lines as it is given, so "~" and "$HOME" are
+    left for Spectre to expand on that machine.
     """
 
     from . import __version__
@@ -421,7 +452,8 @@ def write_deck(profile, device, corner=None, pdk_root=None):
     profile.table_meta(device, corner, "spectre")
     setup.section(corner)
 
-    files = {"device.scs": _body(profile, device, setup, corner, pdk_root)}
+    root, _ = _root(profile, setup, pdk_root)
+    files = {"device.scs": _body(profile, device, setup, corner, root)}
     names = []
 
     for index, length in enumerate(device.L):
@@ -447,11 +479,6 @@ def write_deck(profile, device, corner=None, pdk_root=None):
         run = run.replace(key, value)
 
     files["run.sh"] = run
-
-    needs_root = any(
-        "{pdk_root}" in line for line in setup.library + setup.options
-    )
-    root = profile.root(pdk_root) if needs_root else ""
 
     files["README.txt"] = _README.format(
         device=device.name,
@@ -1108,11 +1135,22 @@ def _print_warning(text):
 
 def _deck_command(args):
     try:
-        files = write_deck(args.profile, args.device, args.corner, args.pdk_root)
+        profile, _, setup = _device_and_setup(args.profile, args.device)
+        files = write_deck(profile, args.device, args.corner, args.pdk_root)
+        root, source = _root(profile, setup, args.pdk_root)
 
     except (ValueError, ModuleNotFoundError) as error:
         print(f"moslut spectre deck: {error}", file=sys.stderr)
         return 1
+
+    # PDK_ROOT is where the PDK is on this machine, which is right only
+    # when Spectre runs here or the server has the PDK at the same path.
+    if source == "PDK_ROOT":
+        _print_warning(
+            f"The deck takes the PDK folder from this machine's PDK_ROOT, "
+            f"{root}, which must also be where the PDK is on the machine "
+            f"that runs Spectre (pass --pdk-root if it isn't)."
+        )
 
     folder = save_deck(files, args.output)
     print(

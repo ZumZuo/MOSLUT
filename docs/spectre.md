@@ -108,9 +108,14 @@ moslut spectre deck mypdk.toml --device nfet_03v3 --corner typical \
 ```
 
 where `--pdk-root` is where the PDK is on the server, which may well
-differ from anything on our own machine (it defaults to the profile's
-`pdk_root` and then to the `PDK_ROOT` environment variable). The folder
-then holds
+differ from anything on our own machine. It goes into the include lines
+just as it is given, so `~` and environment variables such as `$HOME`
+are left for Spectre to expand on the server (which it does in include
+paths), as long as they are quoted so that our own shell doesn't expand
+them first, as in `--pdk-root '~/pdks'`. Without `--pdk-root`, the
+profile's `pdk_root` is used, and then the `PDK_ROOT` environment
+variable, where the command warns, as `PDK_ROOT` is where the PDK is on
+our own machine. The folder then holds
 
 - `device.scs`, the netlist proper, with the library, the transistor,
   the sources, the saves and the sweeps,
