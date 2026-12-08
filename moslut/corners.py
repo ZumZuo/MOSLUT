@@ -399,6 +399,21 @@ def _canonical(corner):
     return _CORNER_ALIASES.get(lowered, lowered)
 
 
+def _same_corner(corner, names):
+    """
+    `corner` if it is one of `names`, else the one of them that is the
+    same corner under another name, else None.
+    """
+
+    if corner in names:
+        return corner
+
+    return next(
+        (name for name in names if _canonical(name) == _canonical(corner)),
+        None,
+    )
+
+
 def _tables_in(directory, technology, devices, corners):
     """
     The {corner: {"nfet": path, "pfet": path}} that discover() finds in
@@ -433,13 +448,7 @@ def _tables_in(directory, technology, devices, corners):
     missing = {}
 
     for corner in corners:
-        match = corner if corner in paths else next(
-            (
-                name for name in paths
-                if _canonical(name) == _canonical(corner)
-            ),
-            None,
-        )
+        match = _same_corner(corner, paths)
 
         if match is not None:
             kept[match] = paths[match]
@@ -447,14 +456,16 @@ def _tables_in(directory, technology, devices, corners):
 
         # Either the corner has tables of other devices only, or it has
         # one kind of device, or nothing at all.
-        at = found.tables[technology].get(corner)
+        place = _same_corner(corner, found.tables[technology])
 
-        if at is not None:
+        if place is not None:
+            at = found.tables[technology][place]
             have = [kind for kind in at if chosen[kind] in at[kind]]
         else:
             have = [
                 kind for name, place, kind in found.unpaired
-                if (name, place) == (technology, corner)
+                if name == technology
+                and _canonical(place) == _canonical(corner)
             ]
 
         missing[corner] = [

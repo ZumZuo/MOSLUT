@@ -731,6 +731,30 @@ def test_a_corner_without_the_chosen_devices_is_said_to_be_missing(
         "ff": ["nfet_03v3 table", "pfet_03v3 table"],
     }
 
+    # The same when it is asked for under another of its names, while
+    # the pfet_03v3 table at another name of a corner is found.
+    _device(
+        tmp_path, "gf180mcu_pfet_03v3_ss.npz", "pfet_03v3", "ss",
+        technology="gf180mcu",
+    )
+
+    with pytest.warns(UserWarning) as caught:
+        corner_set = CornerSet.load(
+            tmp_path, VDD=3.3, devices=["nfet_03v3", "pfet_03v3"],
+            corners=["TT", "FF", "SS"],
+        )
+
+    assert [str(warning.message) for warning in caught] == [
+        "The gf180mcu ss corner has only the pfet table, so it is left out.",
+        f"The FF and SS corners are left out, as they have no pair of "
+        f"tables in {tmp_path}.",
+    ]
+
+    assert corner_set.missing == {
+        "FF": ["nfet_03v3 table", "pfet_03v3 table"],
+        "SS": ["nfet_03v3 table"],
+    }
+
 
 # ----------------------------------------------------------------------
 # The nominal corner
