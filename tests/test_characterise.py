@@ -1356,3 +1356,32 @@ def test_from_raw_names_a_raw_file_that_is_not_there(tmp_path, capsys):
 
     assert caught.value.code == 2
     assert f"no RAW file at {missing}" in capsys.readouterr().err
+
+
+def test_from_raw_takes_the_device_type_after_the_raw_files(tmp_path, capsys):
+    # The usage line puts the device type last, where --from-raw would
+    # take it for one more RAW file.
+    raw = write_sweep(
+        tmp_path / "sweep.raw",
+        lengths=SMALL_LENGTHS,
+        vsb_values=SMALL_VSB,
+        titled=True,
+        device_type="pfet",
+    )
+
+    out = tmp_path / "t.npz"
+
+    assert characterise.main([
+        "--from-raw", str(raw), "pfet", "--out", str(out), "--quiet",
+        "--model", "p", "--technology", "t", "--width", "1e-6",
+    ]) == 0
+
+    assert MOSLUT(out).device_type == "pfet"
+
+    with pytest.raises(SystemExit):
+        characterise.main(["--from-raw", "--help"], prog="moslut characterise")
+
+    usage = capsys.readouterr().out.split("\n\n", 1)[0]
+
+    assert usage.startswith("usage: moslut characterise [-h] --from-raw RAW")
+    assert usage.count("--from-raw") == 1

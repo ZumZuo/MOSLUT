@@ -1266,8 +1266,10 @@ def plot_validation(built, *, target_vds=1.2, vsb_idx=0, n_curves=5):
 def _from_raw_main(argv, prog):
     """Build a table from a RAW file that has already been simulated."""
 
+    # The usage line names --from-raw itself, so the program's name is
+    # the command's without it.
     parser = argparse.ArgumentParser(
-        prog=f"{prog} --from-raw" if prog else None,
+        prog=prog,
         description=(
             "Build a MOS LUT .npz from an ngspice RAW sweep (binary or "
             "ASCII). With --profile, the device, its grid and its "
@@ -1400,6 +1402,18 @@ def _from_raw_main(argv, prog):
     argv = sorted(argv, key=lambda arg: arg not in ("-h", "--help"))
 
     args = parser.parse_args(argv)
+
+    # --from-raw takes every word up to the next option, so a device
+    # type written after the RAW files ends up among them, and we take
+    # it back from there.
+    types = [
+        raw for raw in args.raw
+        if raw in ("nfet", "pfet") and not Path(raw).is_file()
+    ]
+
+    if args.device_type is None and len(types) == 1:
+        args.device_type = types[0]
+        args.raw.remove(types[0])
 
     missing = [raw for raw in args.raw if not Path(raw).is_file()]
 
