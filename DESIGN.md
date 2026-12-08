@@ -269,13 +269,16 @@ when recovering the axes, is the entire difference between the two
 devices:
 
 ```python
-VGS = np.unique(sign * first["v(g)"])
-VDS = np.unique(sign * first["v(d)"])
+VGS = np.unique(np.round(sign * first["v(g)"], 12)) + 0.0
+VDS = np.unique(np.round(sign * first["v(d)"], 12)) + 0.0
 expected_vb = -sign * VSB[vsb_idx]
 ```
 
 All subsequent processing is identical, and both databases store
-positive magnitudes.
+positive magnitudes. ngspice steps a DC sweep by adding the step, so
+the node voltages carry its rounding (1.7000000000000002 V for 1.7 V),
+which the rounding to 12 decimals takes out, and adding 0.0 turns the
+PFET's first gate voltage of −0.0 V into 0.0 V.
 
 ### 3.2 Validation
 
@@ -321,7 +324,9 @@ writes
 - the description, with `device_type`, `technology`, `model` and
   `corner`, the `simulator` taken from the `Command:` line of the RAW
   header and the `source`, which is the RAW file's name and the title of
-  its first plot, or the profile for a table built from one,
+  its first plot (the name alone when that title is the length and body
+  bias that moslut's deck writes there), or the profile for a table
+  built from one,
 - for a table built from a profile, the profile's name and SHA-256
   (`profile` and `profile_sha256`), the supply, the temperature and the
   Pelgrom constants that the profile gives,

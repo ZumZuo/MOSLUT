@@ -307,7 +307,8 @@ def _raw_provenance(raw_file, title):
     We only take what the file says, so a header without a Command line
     gives no simulator rather than a guessed one. The source is the
     name of the RAW file without its directory, followed by the title
-    of its first plot, which is the first line of the deck.
+    of its first plot, which is the first line of the deck, unless it
+    is the title moslut's deck gives each plot.
     """
 
     provenance = {}
@@ -325,6 +326,11 @@ def _raw_provenance(raw_file, title):
     # last separator.
     title = (title or "").lstrip("*").strip()
     title = re.sub(r"(?<!\S)(?:[A-Za-z]:|~)?[\\/].*[\\/]", "", title)
+
+    # A deck written by moslut titles each plot with its length and body
+    # bias, which says nothing about the file as a whole.
+    if _title_point(title) is not None:
+        title = ""
 
     provenance["source"] = (
         f"{raw_file.name} (title: {title})" if title else raw_file.name
@@ -610,8 +616,13 @@ def build_lut(
 
     vectors = first_plot["vectors"]
 
-    VGS = np.unique(sign * vectors["v(g)"])
-    VDS = np.unique(sign * vectors["v(d)"])
+    # ngspice steps a DC sweep by adding the step, so the node voltages
+    # carry rounding noise (1.7000000000000002 V for 1.7 V), and with
+    # the sign of a PFET turned its first gate voltage is -0.0 V. We
+    # round the axes to 12 decimals, as the profile's grids are, and
+    # adding 0.0 turns -0.0 into 0.0.
+    VGS = np.unique(np.round(sign * vectors["v(g)"], 12)) + 0.0
+    VDS = np.unique(np.round(sign * vectors["v(d)"], 12)) + 0.0
 
     # Read with the wrong sign convention, every gate and drain voltage
     # comes out negative. Caught here because the per-plot checks would

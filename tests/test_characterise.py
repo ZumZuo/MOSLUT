@@ -693,6 +693,51 @@ def test_simulator_is_left_out_when_the_raw_file_does_not_name_it(tmp_path):
     assert provenance["source"] == "sweep.raw (title: fabricated sweep)"
 
 
+@pytest.mark.parametrize("device", ["nfet", "pfet"])
+def test_axes_are_stored_without_the_rounding_noise_of_the_sweep(
+    tmp_path, device
+):
+    # ngspice adds up the steps of a DC sweep, so 1.7 V comes back as
+    # 1.7000000000000002 V, and a gate voltage of 0 V read with the
+    # sign turned is -0.0 V.
+    raw = write_sweep(
+        tmp_path / "sweep.raw",
+        lengths=SMALL_LENGTHS,
+        vsb_values=SMALL_VSB,
+        VGS=(-0.0, 0.1 + 0.2, 0.6),
+        VDS=(0.1, 1.7000000000000002),
+        device_type=device,
+    )
+
+    built = _build(
+        tmp_path, raw, device_type=device, VSB_values=SMALL_VSB, **SMALL
+    )
+
+    VGS, VDS = built["axes"]["VGS"], built["axes"]["VDS"]
+
+    assert list(VGS) == [0.0, 0.3, 0.6] and not np.signbit(VGS[0])
+    assert list(VDS) == [0.1, 1.7]
+
+    with np.load(built["output_file"]) as data:
+        assert list(data["VGS"]) == [0.0, 0.3, 0.6]
+        assert not np.signbit(data["VGS"][0])
+
+
+def test_source_of_a_moslut_deck_leaves_out_the_title_of_a_plot(tmp_path):
+    # Each plot of a moslut deck is titled with its length and body
+    # bias, which says nothing about the RAW file as a whole.
+    raw = write_sweep(
+        tmp_path / "part1.raw",
+        lengths=SMALL_LENGTHS,
+        vsb_values=SMALL_VSB,
+        titled=True,
+    )
+
+    built = _build(tmp_path, raw, L=None, VSB_values=None)
+
+    assert MOSLUT(built["output_file"]).provenance["source"] == "part1.raw"
+
+
 def test_output_name_without_npz_is_given_it(tmp_path):
     raw = write_sweep(
         tmp_path / "sweep.raw",
