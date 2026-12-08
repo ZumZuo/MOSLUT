@@ -652,10 +652,13 @@ def _holds_other_results(files, folder):
     if not manifest.is_file() and not (results.is_dir() and any(results.iterdir())):
         return False
 
-    ran = _manifest(folder).get("deck_sha256")
+    # A manifest without the hash is from before we wrote it, and run.sh
+    # refuses it as it can't tell which netlists it was run from.
+    if manifest.is_file():
+        ran = _manifest(folder).get("deck_sha256")
 
-    if ran and ran[0] != _deck_sha256(files):
-        return True
+        if not ran or ran[0] != _deck_sha256(files):
+            return True
 
     netlist = re.compile(r"(device|L\d{3,})\.scs")
     old = {
@@ -682,9 +685,9 @@ def save_deck(files, folder):
 
     if folder.is_dir() and _holds_other_results(files, folder):
         raise ValueError(
-            f"{folder} holds the results of another deck, as its netlists "
-            f"differ from these. Delete its {RESULTS}/ and {MANIFEST}, or "
-            f"write the deck into a new folder."
+            f"{folder} holds the results of another deck (its manifest or "
+            f"its netlists differ from these). Delete its {RESULTS}/ and "
+            f"{MANIFEST}, or write the deck into a new folder."
         )
 
     folder.mkdir(parents=True, exist_ok=True)

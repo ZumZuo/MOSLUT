@@ -6,6 +6,7 @@ uses, and the run script runs a fake "spectre" that copies them.
 """
 
 import gzip
+import json
 import os
 import pathlib
 import re
@@ -157,8 +158,12 @@ def _fabricate(folder, values, device_type, *, suffix=".raw.gz", byte_order=">",
             byte_order=byte_order,
         )
 
+    # The deck's hash, as run.sh writes it, when there is a deck.
+    info = folder / spectre.DECK_INFO
+    deck = f"deck_sha256={json.loads(info.read_text())['deck_sha256']}\n" if info.is_file() else ""
+
     (folder / spectre.MANIFEST).write_text(
-        "moslut_deck=1\nspectre=@(#)$CDS: spectre version 23.1.0 64bit\n"
+        f"moslut_deck=1\n{deck}spectre=@(#)$CDS: spectre version 23.1.0 64bit\n"
     )
 
 
@@ -1017,6 +1022,21 @@ def test_a_deck_is_not_written_over_results_of_other_netlists(profile, tmp_path,
 
     with pytest.raises(ValueError, match="holds the results of another deck"):
         _deck(shorter, folder)
+
+    # A manifest without the hash of the netlists can't be told apart,
+    # and run.sh refuses it as well.
+    (folder / spectre.MANIFEST).write_text("moslut_deck=1\nprofile=demo\n")
+
+    with pytest.raises(ValueError, match="holds the results of another deck"):
+        _deck(profile, folder)
+
+    run = subprocess.run(
+        ["sh", "run.sh"], cwd=folder, capture_output=True, text=True,
+        env=dict(os.environ, SPECTRE="true"),
+    )
+
+    assert run.returncode == 1
+    assert "are from another deck" in run.stderr
 
 
 @pytest.mark.parametrize("shell", SHELLS, ids=[" ".join(s) for s in SHELLS])
