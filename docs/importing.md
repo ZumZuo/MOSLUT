@@ -252,7 +252,7 @@ my_pfet.npz
 
 What it offers
   yes  sizing by gm/ID, gain, output resistance, current density
-  yes  body effect (gmb), for followers, cascodes and pairs above the rail
+  yes  body effect (gmb), for the source follower, the cascode and the telescopic OTA
   ...
   yes  transit frequency fT: gm over the total gate capacitance
   ...

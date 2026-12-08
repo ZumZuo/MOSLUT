@@ -6,6 +6,7 @@ These read the source and the Markdown files, so they need no tables.
 """
 
 import ast
+import re
 from pathlib import Path
 
 import pytest
@@ -38,3 +39,33 @@ def test_no_double_hyphen_is_used_as_a_dash(path):
     dashed = [text for text in _strings(ROOT / path) if " -- " in text]
 
     assert dashed == []
+
+
+# A line of "What it offers", as moslut check prints it.
+_OFFER = re.compile(r"^  (yes|no)\s+(.+?)(?::\s(.*))?$")
+
+DOCS = ["README.md", "docs/table-format.md", "docs/importing.md"]
+
+
+@pytest.mark.parametrize("doc", DOCS)
+def test_the_check_output_the_docs_quote_names_what_check_prints(
+    doc, extended_nfet_path, minimal_nfet_path,
+):
+    from moslut import database
+
+    # The features are the same whatever a table carries, and only
+    # whether each is there and the detail change.
+    features = {
+        feature
+        for path in (extended_nfet_path, minimal_nfet_path)
+        for feature, _, _ in database.check(path).offers
+    }
+
+    quoted = [
+        match.group(2)
+        for line in (ROOT / doc).read_text(encoding="utf-8").splitlines()
+        if (match := _OFFER.match(line))
+    ]
+
+    assert quoted
+    assert [feature for feature in quoted if feature not in features] == []
