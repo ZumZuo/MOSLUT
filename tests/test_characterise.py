@@ -1269,6 +1269,41 @@ def test_guard_exit_status_names_the_length(tmp_path):
         _check_run(3, log, raw)
 
 
+def test_a_wrong_device_path_is_not_taken_for_a_length_outside_the_bins(
+    tmp_path,
+):
+    from moslut.characterise import _check_run
+
+    # What ngspice 46 prints for the GF180MCU profile with the device
+    # path m.xm1.m1, where the guard can't read a length from it.
+    log, raw = _run_files(
+        tmp_path,
+        "Error: no such device or model name m.xm1.m1\n"
+        "Warning from checkvalid: vector @m.xm1.m1[l] is not available or "
+        "has zero length.\n"
+        'Error: RHS "@m.xm1.m1[l]" invalid\n'
+        "No. of Data Rows : 12\n"
+        "MOSLUT-FAIL requested l=2.8e-07 simulated l=0\n",
+    )
+
+    with pytest.raises(RuntimeError, match="no device m.xm1.m1, so the device path"):
+        _check_run(3, log, raw)
+
+    # And for a length of 60 um, which no bin takes, where the device
+    # is gone as well once the circuit didn't parse.
+    log, raw = _run_files(
+        tmp_path,
+        "Error on line 1576 or its substitute:\n"
+        "could not find a valid modelname\n"
+        "Error: circuit not parsed.\n"
+        "Error: no such device or model name m.xm1.m0\n"
+        "MOSLUT-FAIL requested l=6e-05 simulated l=0\n",
+    )
+
+    with pytest.raises(RuntimeError, match="outside every bin"):
+        _check_run(3, log, raw)
+
+
 @pytest.mark.parametrize(
     "line",
     [

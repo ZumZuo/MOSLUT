@@ -12,6 +12,9 @@ ngspice 46 on GF180MCU and SKY130, and turn each into an error:
   - a length outside every bin of the model doesn't stop the loop, and
     ngspice writes the previous plot again under the new title, which
     the deck's guard catches by quitting with exit status 3,
+  - a wrong device path in the profile makes the guard quit in the
+    same way, as it can't read the length, and we tell the two apart
+    from what ngspice prints before it,
   - a vector the device doesn't have is written as a column of zeros
     flagged with dims=, which the builder doesn't take as data,
   - a write that failed, a skipped alterparam or a circuit that didn't
@@ -1037,6 +1040,27 @@ def _check_run(status, log_file, raw_file):
     if status == FAIL_STATUS:
         found = [line for line in text.splitlines() if FAIL_MARK in line]
         detail = found[0].split(FAIL_MARK, 1)[1].strip() if found else ""
+
+        # The guard reads the length from the device, so it finds none
+        # when the profile's device path is wrong too. A length outside
+        # the bins stops the circuit from being parsed first, which is
+        # how we tell the two apart.
+        unparsed = re.search(
+            r"could not find a valid modelname|circuit not parsed",
+            text,
+            re.IGNORECASE,
+        )
+        nowhere = re.search(
+            r"no such device or model name (\S+)", text, re.IGNORECASE
+        )
+
+        if nowhere and not unparsed:
+            raise RuntimeError(
+                f"ngspice has no device {nowhere.group(1)}, so the device "
+                f"path in the profile's [ngspice] table is wrong ({detail}), "
+                f"and moslut pdk probe says which path to use. See "
+                f"{log_file}."
+            )
 
         raise RuntimeError(
             f"ngspice did not simulate the length it was asked for "

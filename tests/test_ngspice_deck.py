@@ -637,3 +637,14 @@ def test_a_model_parameter_ngspice_ignores_does_not_stop_the_run(tmp_path):
     )
 
     assert not database.check(table).errors
+
+
+@needs_only_ngspice
+def test_a_wrong_device_path_is_named_as_such(tmp_path):
+    profile = _toy(tmp_path, device='device = "m9"')
+
+    with pytest.raises(RuntimeError, match="no device m9, so the device path"):
+        characterise(
+            profile, "nch", "tt", pdk_root=tmp_path / "pdk",
+            out_dir=tmp_path / "out", verbose=False,
+        )
