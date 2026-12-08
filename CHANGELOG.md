@@ -224,21 +224,26 @@ missing, as the page has no other way to take them.
 On the Operating point and Matching tabs, VDS and VSB now have fields
 of their own under Bias, apart from the rows of What is known, which no
 longer offer them, and the rows open with gm/ID, L and ID and a spare
-row. A line under the rows says, as they are typed, what each fact sets
-(the gate, the length or the width), which facts compete when there is
-one too many (such as gm/ID and VGS, which both set the gate), what is
-missing when there is one too few, when the width is the characterised
-one and when the table can't give a quantity, and Calculate refuses a
-fact too many or too few in the same words. The line comes from the
-calculator itself, through `calculator.plan()`, which reads the facts as
-`calculate()` does without solving anything, and the calculator now
-also refuses two facts that each fix g<sub>m</sub>/I<sub>D</sub>, such
-as gm/ID and V*, as they can't fix the length between them. Also report
-only reports at the result, so an entry that sets a value, such as
-`2*ID/gm = 5`, is refused with the row that would set it (V* for
-2*ID/gm). The tables set aside for newer ones fold into one line of the
-header, which opens to a note for each that names the table used in
-its place.
+row. A row whose quantity is changed, or which is made spare, starts
+empty, and the rows of Matching don't offer L, as it chooses the length
+itself. A line under the rows says, as they are typed, what each fact
+sets (the gate, the length or the width), which facts compete when
+there are too many (such as gm/ID and VGS, which both set the gate) and
+how many of them should be left empty, what is missing when there is
+one too few, when the width is the characterised one and when the table
+can't give a quantity, and Calculate refuses a fact too many or too few
+in the same words. The line comes from the calculator itself, through
+`calculator.plan()`, which reads the facts as `calculate()` does without
+solving anything. In addition, the calculator now refuses two facts
+that each fix g<sub>m</sub>/I<sub>D</sub> (gm/ID with V*, for example,
+or either with a gm and an ID) as one too many, where it used to return
+the shortest of the many lengths that seemed to meet both, which was
+arbitrary, as the two say the same thing twice and so can't fix the
+length between them. Also report only reports at the result, so an
+entry that sets a value, such as `2*ID/gm = 5`, is refused with the row
+that would set it (V* for 2*ID/gm). The tables set aside for newer ones
+fold into one line of the header, which opens to a note for each that
+names the table used in its place.
 
 ### The corrected circuit blocks
 
