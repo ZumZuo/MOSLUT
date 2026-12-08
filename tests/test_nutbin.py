@@ -132,6 +132,24 @@ def test_values_that_are_garbage_in_both_orders_are_refused(tmp_path):
         nutbin.read(path)
 
 
+@pytest.mark.parametrize("order", [">", "<"])
+def test_a_nan_in_the_first_plot_is_read_as_it_is(tmp_path, order):
+    # A simulator may write NaN at a point that didn't converge, which
+    # must not make the byte order look wrong.
+    plots = _plots()
+    name, variables, units, data = plots[0]
+    data = data.copy()
+    data[3, 1] = np.nan
+    data[4, 3] = np.inf
+    plots[0] = (name, variables, units, data)
+    path = nutbin.write(tmp_path / "x.raw", plots, byte_order=order)
+
+    read = nutbin.read(path)
+
+    assert read[0].byte_order == order
+    np.testing.assert_array_equal(read[0].data, data)
+
+
 def test_a_sweep_that_does_not_start_where_the_name_says_is_refused(tmp_path):
     name, variables, units, data = _plots(1)[0]
     name = name.replace("(0 ->", "(0.5 ->")

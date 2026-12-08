@@ -15,9 +15,9 @@ accept both.
 The research for this path found that every real Spectre file is
 big-endian, while ngspice writes the byte order of the machine it runs
 on. We therefore don't assume the order and instead decode the first
-plot both ways and keep the order in which the values are finite and of
-a plausible size, as values decoded in the wrong order have almost
-random exponents. When both orders pass, which can happen with very few
+plot both ways and keep the order in which the values are of a
+plausible size, as values decoded in the wrong order have almost random
+exponents. When both orders pass, which can happen with very few
 values, we keep the one whose sweep runs one way, and we check that the
 plot name's range "(a -> b)" starts at the sweep's first value when it
 gives one (where a may carry a scale factor, as in "200m" or "200 mV").
@@ -243,15 +243,21 @@ def _decode(buffer, order, count):
 
 def _score(values):
     """
-    The share of the non-zero values whose size is plausible, which is
-    close to 1 for real data and far below it for data decoded in the
-    wrong byte order, whose exponents are then almost random.
+    The share of the finite, non-zero values whose size is plausible,
+    which is close to 1 for real data and far below it for data decoded
+    in the wrong byte order, whose exponents are then almost random. We
+    leave NaN and infinity out, as a simulator may write them at a point
+    that didn't converge (and in the wrong order they are tiny numbers
+    that fail anyway), unless they are most of the values, which only
+    a damaged file gives.
     """
 
-    if not np.all(np.isfinite(values)):
+    finite = np.isfinite(values)
+
+    if values.size and np.mean(finite) < 0.5:
         return 0.0
 
-    size = np.abs(values[values != 0])
+    size = np.abs(values[finite & (values != 0)])
 
     if size.size == 0:
         return 1.0

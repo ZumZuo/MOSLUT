@@ -242,6 +242,39 @@ def test_a_result_cut_short_by_the_copy_is_reported_plainly(profile, tmp_path, c
     assert "L001.raw.gz: the gzip file is truncated" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(
+    "quantity, where",
+    [("vdsat", (1, 1, 2, 0)), ("ids", (0, 0, 0, 5)), ("cgd", (2, 1, 1, 7))],
+)
+def test_a_nan_in_the_results_is_reported_as_such(profile, tmp_path, quantity, where):
+    folder = _deck(profile, tmp_path / "deck")
+    values, expected = _spectre_values("nfet")
+    values[quantity] = values[quantity].copy()
+    values[quantity][where] = np.nan
+    _fabricate(folder, values, "nfet")
+    seen = []
+
+    path = spectre.read(folder, profile, "nfet_03v3", dtype="float64", warn=seen.append)
+
+    i, j, k, m = where
+    assert any(
+        text.startswith(f"{quantity} is NaN or infinite at 1 of the 216 points")
+        and f"L = {L[i]:g} m, VSB = {VSB[j]:g} V, VDS = {VDS[k]:g} V and VGS = {VGS[m]:g} V" in text
+        for text in seen
+    ), seen
+
+    # Apart from that point, nothing has moved, and nothing else is
+    # warned about.
+    assert not [text for text in seen if not text.startswith(quantity) and "check:" not in text]
+
+    with np.load(path) as table:
+        for name, wanted in expected.items():
+            got = table[name]
+            stored = np.isfinite(got)
+            np.testing.assert_allclose(got[stored], wanted[stored], rtol=1e-12, atol=1e-30, err_msg=name)
+            assert np.count_nonzero(~stored) <= 1, name
+
+
 def test_a_missing_length_says_to_run_again(profile, tmp_path):
     folder = _deck(profile, tmp_path / "deck")
     values, _ = _spectre_values("nfet")

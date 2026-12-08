@@ -211,7 +211,10 @@ size.
 
 The reader takes nutbin in either byte order, as it works out the order
 from the data rather than assuming it, and nutascii as well, with or
-without gzip.
+without gzip. Where Spectre gives a quantity as NaN or infinity, which
+it may do at a point that didn't converge, the table keeps the value as
+it is, and the reader warns with the number of such points and the bias
+of the first one.
 
 ## 6. The one-command path
 

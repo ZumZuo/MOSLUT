@@ -669,7 +669,12 @@ def _polarity(ids, device, warn):
     """The sign s with ID = s * ids, taken from the data."""
 
     size = np.abs(ids)
-    strong = size >= 0.1 * np.max(size)
+    finite = np.isfinite(size)
+
+    if not np.any(finite):
+        raise ValueError("ids is NaN or infinite at every point.")
+
+    strong = finite & (size >= 0.1 * np.max(size[finite]))
     positive = _fraction(ids[strong] > 0)
 
     if positive >= 0.99:
@@ -716,15 +721,17 @@ def _capacitances(raw, warn):
         return {}
 
     cgg, cgd, cgs, cgb = (raw[name] for name in gate)
-    usable = cgg > 1e-3 * np.max(np.abs(cgg))
+    finite = np.isfinite(cgg)
+    usable = finite & (cgg > 1e-3 * np.max(np.abs(cgg[finite]), initial=0.0))
 
     if not np.any(usable):
         warn("cgg is zero everywhere, so the table has no capacitances.")
         return {}
 
+    # A point where Spectre wrote NaN is left out of the medians.
     scale = cgg[usable]
-    signed = np.median(np.abs((cgg + cgd + cgs + cgb)[usable]) / scale)
-    positive = np.median(np.abs((cgg - cgd - cgs - cgb)[usable]) / scale)
+    signed = np.nanmedian(np.abs((cgg + cgd + cgs + cgb)[usable]) / scale)
+    positive = np.nanmedian(np.abs((cgg - cgd - cgs - cgb)[usable]) / scale)
 
     if signed < 1e-3 and signed <= positive:
         off = -1.0
@@ -802,7 +809,7 @@ def _check_overlap(raw, totals, usable, warn):
                 f"where we expect it and the totals may be wrong."
             )
 
-    if np.median(overlap_gd[usable]) <= 1e-3 * np.median(totals["CGD_TOT"][usable]):
+    if np.nanmedian(overlap_gd[usable]) <= 1e-3 * np.nanmedian(totals["CGD_TOT"][usable]):
         warn(
             "cgd is about equal to its intrinsic part cgdbo, so the "
             "overlap capacitance does not seem to be included in it, "
@@ -819,6 +826,25 @@ def _check_overlap(raw, totals, usable, warn):
             f"overlaps added together by more than 2 % of cgg at "
             f"{100 * share:.1f} % of the points, so the overlap-inclusive "
             f"and intrinsic values don't agree."
+        )
+
+
+def _report_nan(raw, device, warn):
+    """Warn about each quantity that Spectre gave as NaN or infinity."""
+
+    for quantity, values in raw.items():
+        bad = ~np.isfinite(values)
+
+        if not np.any(bad):
+            continue
+
+        i, j, k, m = np.argwhere(bad)[0]
+        warn(
+            f"{quantity} is NaN or infinite at {np.count_nonzero(bad)} of "
+            f"the {bad.size} points, the first at L = {device.L[i]:g} m, "
+            f"VSB = {device.VSB[j]:g} V, VDS = {device.VDS[k]:g} V and "
+            f"VGS = {device.VGS[m]:g} V, which may be where Spectre didn't "
+            f"converge. The table keeps these points as they are."
         )
 
 
@@ -914,20 +940,24 @@ def read(folder, profile, device, corner=None, out=None, *, dtype="float32",
 
     shape = device.shape
     raw = {}
+    lengths = {}
 
     for index, path in enumerate(paths):
         found = _read_length(path, device, device_path, index)
 
         for quantity, values in found.items():
-            raw.setdefault(quantity, np.full(shape, np.nan))[index] = values
+            raw.setdefault(quantity, np.zeros(shape))[index] = values
+            lengths.setdefault(quantity, set()).add(index)
 
-    lost = [q for q, v in raw.items() if np.isnan(v).any()]
+    lost = [q for q in raw if len(lengths[q]) != len(paths)]
 
     if lost:
         raise ValueError(
             f"Some lengths have {', '.join(lost)} and others don't, so the "
             f"results come from different decks."
         )
+
+    _report_nan(raw, device, warn)
 
     sign = _polarity(raw["ids"], device, warn)
 
@@ -945,8 +975,9 @@ def read(folder, profile, device, corner=None, out=None, *, dtype="float32",
 
     if "vdsat" in raw:
         vdsat = raw["vdsat"]
+        finite = vdsat[np.isfinite(vdsat)]
 
-        if np.all(vdsat >= 0) or np.all(vdsat <= 0):
+        if np.all(finite >= 0) or np.all(finite <= 0):
             arrays["VDSAT"] = np.abs(vdsat)
 
         else:
