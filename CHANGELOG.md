@@ -245,6 +245,32 @@ that would set it (V* for 2*ID/gm). The tables set aside for newer ones
 fold into one line of the header, which opens to a note for each that
 names the table used in its place.
 
+A value that can't be what was meant is now refused under its own row
+or field, apart from the line under the rows, with the same digits at
+the scale that would make sense, so W = 2 (which is 2 m, as values are
+in SI units) gives "Did you mean 2u (2 µm)?", L = 500 gives 500n and
+ID = 100 gives 100u, where before a fixed example was given whatever was
+typed (10u for any width or current, and 2u for any length). The scale
+offered is the one that puts the value inside the lengths of the table,
+a width from half its shortest length up to 1 mm, or the currents that
+its current density gives at such a width (at the gate and the length
+that the other rows pin, when they pin them), and both are offered when
+two scales make sense, while a value just past an end (a VSB of 1.5 V
+on a table that stops at 1.2 V) is given the range instead, written in
+the scale that was typed (0.28u to 9.86u for L = 20u). The same holds
+for V*, for a size quantity such as cgg_tot, for the ranges of the
+Plots tab and for a value that the calculator doesn't reach (ft = 1
+gives 1G), and the V*, the lengths and the biases of the block forms are
+held to the tables in the unit of their field. A range written wrongly
+is shown with its own numbers rather than an example of another
+quantity, a width that the Plots tab fills in for a sweep stays inside
+the widths a row takes, and the examples of an expression read the
+physical cgd_tot, as the intrinsic cgd is about zero in saturation. In
+the library, the table format, the CSV importer and the profiles give
+the example of a unit from the value itself (a width of 2 is 2 um, so
+2e-6), and `calculator.Unreached` carries the fact and the span of a
+value that isn't reached.
+
 ### The corrected circuit blocks
 
 We corrected several things in the blocks, so a number they gave in

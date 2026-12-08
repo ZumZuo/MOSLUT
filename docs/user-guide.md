@@ -72,7 +72,18 @@ SPICE, so `1u` is a length of 1 µm, `100u` a current of 100 µA and
 `1.5Meg` a resistance of 1.5 MΩ, while a field of a block form is a
 plain number in the unit it gives in brackets, apart from an inversion
 field, which takes a suffix as well, so that a V* of 150 mV can be typed
-as `150m` ([Section 3](#3-circuit-blocks)).
+as `150m` ([Section 3](#3-circuit-blocks)). A value that can't be what
+was meant is refused under its own row or field, apart from the line
+under the rows, with the same digits at the scale that would make sense,
+so a width of `2`, which is 2 m, gives "Did you mean 2u (2 µm)?", a
+length of `500` gives 500n and a current of `100` beside gm/ID and L
+gives 100u. A width is taken from half the shortest length of the
+tables up to 1 mm, and a current or a size quantity such as `cgg_tot`
+up to what such a width gives, while a value just past the end of the
+tables (L = `20u`, say) is refused with their range written in the
+scale it was typed in, which is 0.28u to 9.86u on these tables. The
+block forms say the same in the unit of the field, so an input length
+of `20` is refused as outside 0.28 µm to 9.86 µm.
 
 ---
 
