@@ -1022,10 +1022,11 @@ def test_a_missing_array_reaches_the_page_as_a_400(minimal_api):
         with pytest.raises(urllib.error.HTTPError) as caught:
             urllib.request.urlopen(request, timeout=60)
 
-        assert caught.value.code == 400
-        assert json.loads(caught.value.read()) == {
-            "error": _refusal(lut, "gmb")
-        }
+        with caught.value:
+            assert caught.value.code == 400
+            assert json.loads(caught.value.read()) == {
+                "error": _refusal(lut, "gmb")
+            }
 
     finally:
         server.shutdown()
@@ -1437,7 +1438,8 @@ def _post(api, action, payload):
         with pytest.raises(urllib.error.HTTPError) as caught:
             urllib.request.urlopen(request, timeout=60)
 
-        return caught.value.code, json.loads(caught.value.read())["error"]
+        with caught.value:
+            return caught.value.code, json.loads(caught.value.read())["error"]
 
     finally:
         server.shutdown()

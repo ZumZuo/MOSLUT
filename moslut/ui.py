@@ -4139,13 +4139,27 @@ def serve(
 
         from .synthetic import write_demo
 
-        scratch = tempfile.TemporaryDirectory(prefix="moslut-demo-")
-        data_dir = Path(scratch.name)
-        write_demo(data_dir)
-        technology = None
+        # The folder is removed once the server stops, however it stops,
+        # rather than left to the garbage collector.
+        with tempfile.TemporaryDirectory(prefix="moslut-demo-") as scratch:
+            write_demo(scratch)
 
-    elif data_dir is None:
+            return _serve(
+                Path(scratch), port, VDD, open_browser,
+                technology=None, demo=True,
+            )
+
+    if data_dir is None:
         data_dir = default_data_dir()
+
+    return _serve(
+        data_dir, port, VDD, open_browser,
+        technology=technology, demo=False,
+    )
+
+
+def _serve(data_dir, port, VDD, open_browser, *, technology, demo):
+    """serve() once the folder of tables is known."""
 
     session = Session(data_dir, VDD=VDD, technology=technology, demo=demo)
 

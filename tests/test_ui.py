@@ -102,7 +102,9 @@ def post(base, action, payload=None):
             return response.status, json.loads(response.read())
 
     except urllib.error.HTTPError as error:
-        return error.code, json.loads(error.read())
+        # The error holds the response open until it is closed.
+        with error:
+            return error.code, json.loads(error.read())
 
 
 # ----------------------------------------------------------------------
@@ -667,7 +669,8 @@ def test_unknown_path_is_404(server):
         urllib.request.urlopen(server + "/secrets", timeout=30)
         assert False, "should have raised"
     except urllib.error.HTTPError as error:
-        assert error.code == 404
+        with error:
+            assert error.code == 404
 
 
 def raw_request(base, method, path, headers, body=None):
@@ -917,6 +920,7 @@ def test_address_is_printed_at_once_when_the_output_is_piped(tmp_path):
     finally:
         process.terminate()
         process.wait(timeout=10.0)
+        process.stdout.close()
 
     printed = "".join(printed)
 
@@ -1802,6 +1806,41 @@ def test_demo_serves_the_synthetic_pair(monkeypatch, capsys):
     assert "synthetic demonstration devices, not a real process" in printed
     assert "technology: synthetic, VDD 3.3 V" in printed
     assert "Synthetic demonstration device, not a real process" in PAGE
+
+
+def test_the_demo_folder_is_removed_when_the_server_stops(monkeypatch):
+    import gc
+    import warnings
+    from pathlib import Path
+
+    from moslut import ui
+
+    seen = {}
+
+    class Server(ThreadingHTTPServer):
+        def serve_forever(self, *args, **kwargs):
+            seen["data_dir"] = Path(self.api.state({})["data_dir"])
+            seen["there"] = seen["data_dir"].is_dir()
+
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(ui, "ThreadingHTTPServer", Server)
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", ResourceWarning)
+
+        assert main(["--demo", "--no-browser", "--port", "0"]) == 0
+
+        gc.collect()
+
+    assert seen["there"]
+    assert not seen["data_dir"].exists()
+
+    # It used to be left to the garbage collector, which warns.
+    assert [
+        str(warning.message) for warning in caught
+        if issubclass(warning.category, ResourceWarning)
+    ] == []
 
 
 def test_the_cli_passes_demo_and_technology_to_the_interface(monkeypatch):
