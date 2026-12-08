@@ -1743,3 +1743,15 @@ def test_the_matching_tab_gives_the_missing_pelgrom_message(
     assert status == 400, error
     assert "The threshold mismatch needs avt" in error
     assert "DesignKit(avt_n=...)" in error
+
+
+def test_the_pages_default_length_comes_from_the_tables():
+    # A table whose lengths stop short of 1 um used to fail the first
+    # Calculate and draw an empty first chart, as both rows said 1u.
+    from moslut.ui_page import PAGE
+
+    assert '{var: "L", value: "1u"}' not in PAGE
+    assert '{var: "L", value: d.L}' in PAGE
+    assert '{var: "L", value: DEFAULT_L}' in PAGE
+    assert "DEFAULT_L = d.L;" in PAGE
+    assert "Math.max(n.L.min, p.L.min)" in PAGE

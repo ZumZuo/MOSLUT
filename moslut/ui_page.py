@@ -931,8 +931,27 @@ function cornerField() {
 
 function deviceDefaults() {
   const n = STATE.devices.nfet.axes;
+  const p = STATE.devices.pfet.axes;
+
+  // The length is 1 um where both devices' tables hold it, and the
+  // nearer end of the lengths they share where they don't, written
+  // with as few figures as still read back inside them, as the server
+  // checks it in metres.
+  let low = Math.max(n.L.min, p.L.min);
+  let high = Math.min(n.L.max, p.L.max);
+  if (low > high) [low, high] = [n.L.min, n.L.max];
+
+  const L = Math.min(Math.max(1e-6, low), high);
+  let length = "1u";
+
+  for (let digits = 3; digits <= 17; digits++) {
+    length = String(Number((L * 1e6).toPrecision(digits))) + "u";
+    const back = parseEng(length);
+    if (back >= low && back <= high) break;
+  }
+
   return {
-    L: Math.min(1.0, n.L.max * 1e6).toFixed(3),
+    L: length,
     VDS: (n.VDS.min + (n.VDS.max - n.VDS.min) * 0.35).toFixed(2),
   };
 }
@@ -946,7 +965,7 @@ function buildForms() {
     `<h3 class="charts">What is known</h3>
      <div id="op-rows">` + factRows([
       {var: "gm/ID", value: "15"},
-      {var: "L", value: "1u"},
+      {var: "L", value: d.L},
       {var: "VDS", value: String(d.VDS)},
       {var: "VSB", value: "0"},
       {var: "ID", value: "100u"},
@@ -1167,6 +1186,7 @@ let RANGES = {};            // device -> quantity -> [min, max], in SI
 let CHARTS = [];
 let CURRENT = 0;
 let DEFAULT_VDS = "1.5";
+let DEFAULT_L = "1u";
 
 // A number the way a SPICE deck writes it: 3.43u, 817m, 1.5Meg.
 function eng(value) {
@@ -1248,7 +1268,7 @@ function defaultChart() {
     device: "nfet",
     rows: [
       {var: "gm/ID", value: "5:25"},
-      {var: "L", value: "1u"},
+      {var: "L", value: DEFAULT_L},
       {var: "VDS", value: DEFAULT_VDS},
       {var: "VSB", value: "0"},
       {var: "ID", value: ""},
@@ -1262,6 +1282,7 @@ function initPlotTab(slotVariables, d, ranges) {
     : ["gm/ID", "V*", "VGS", "ID", "W", "L", "VDS", "VSB"];
   RANGES = ranges || {};
   DEFAULT_VDS = String(d.VDS);
+  DEFAULT_L = d.L;
   CHARTS = [defaultChart()];
   CURRENT = 0;
 
