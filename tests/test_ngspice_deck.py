@@ -969,10 +969,9 @@ def test_a_grid_of_points_is_swept_in_full_by_ngspice(tmp_path):
         out_dir=tmp_path / "out", verbose=False,
     )
 
-    lut = MOSLUT(table)
-
-    assert len(lut.VGS) == 28
-    assert lut.VGS[-1] == pytest.approx(1.8, abs=1e-9)
+    # The table stores the profile's grid rather than the node voltages
+    # with the rounding of ngspice's steps.
+    assert np.array_equal(MOSLUT(table).VGS, profile.device("nch").VGS)
 
 
 @needs_only_ngspice

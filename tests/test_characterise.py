@@ -738,6 +738,48 @@ def test_source_of_a_moslut_deck_leaves_out_the_title_of_a_plot(tmp_path):
     assert MOSLUT(built["output_file"]).provenance["source"] == "part1.raw"
 
 
+def test_the_grid_of_the_profile_is_checked_and_stored(tmp_path):
+    # A grid given by its number of points has steps such as 1/3 V,
+    # which ngspice adds up with a rounding error of its own, so the
+    # table stores the profile's grid once the RAW file's matches it.
+    VGS = np.linspace(0.0, 1.0, 4)
+    noisy = VGS + np.array([0.0, 1e-12, -2e-12, 3e-12])
+
+    raw = write_sweep(
+        tmp_path / "sweep.raw",
+        lengths=SMALL_LENGTHS,
+        vsb_values=SMALL_VSB,
+        VGS=noisy,
+    )
+
+    built = _build(
+        tmp_path, raw, VSB_values=SMALL_VSB, VGS=VGS, VDS=(0.1, 0.2), **SMALL
+    )
+
+    assert np.array_equal(built["axes"]["VGS"], VGS)
+
+    with np.load(built["output_file"]) as data:
+        assert np.array_equal(data["VGS"], VGS)
+
+    # A RAW file that lost the last gate voltage is refused before any
+    # table is written.
+    raw = write_sweep(
+        tmp_path / "short.raw",
+        lengths=SMALL_LENGTHS,
+        vsb_values=SMALL_VSB,
+        VGS=noisy[:-1],
+    )
+    out = tmp_path / "short.npz"
+
+    with pytest.raises(ValueError, match=r"VGS grid in the RAW file \(3 values\)"):
+        build_lut(
+            raw_file=raw, output_file=out, device_type="nfet",
+            VSB_values=SMALL_VSB, VGS=VGS, verbose=False, **SMALL,
+        )
+
+    assert not out.exists()
+
+
 def test_output_name_without_npz_is_given_it(tmp_path):
     raw = write_sweep(
         tmp_path / "sweep.raw",
@@ -1075,9 +1117,8 @@ def test_from_raw_with_a_profile(tmp_path, capsys):
 
     out = tmp_path / "t.npz"
 
-    # The plots are placed on the profile's grid, which is not the one
-    # in this file, so they are refused, with a message rather than a
-    # traceback.
+    # The profile's grid is not the one in this file, so the file is
+    # refused, with a message rather than a traceback.
     assert main([
         "--from-raw", str(raw), "--profile", "gf180mcu",
         "--device", "pfet_03v3", "--corner", "typical", "--out", str(out),
@@ -1087,7 +1128,10 @@ def test_from_raw_with_a_profile(tmp_path, capsys):
     err = capsys.readouterr().err
 
     assert err.startswith("moslut characterise")
-    assert ": Plot 0 of sweep.raw is for L = 1e-06 m" in err
+    assert (
+        ": The VGS grid in the RAW file (3 values) is not the one the "
+        "profile gives (331 values)." in err
+    )
     assert "Traceback" not in err and not out.exists()
 
 

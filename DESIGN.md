@@ -285,7 +285,10 @@ All subsequent processing is identical, and both databases store
 positive magnitudes. ngspice steps a DC sweep by adding the step, so
 the node voltages carry its rounding (1.7000000000000002 V for 1.7 V),
 which the rounding to 12 decimals takes out, and adding 0.0 turns the
-PFET's first gate voltage of −0.0 V into 0.0 V.
+PFET's first gate voltage of −0.0 V into 0.0 V. For a table built from
+a profile, these grids are then checked against the profile's own, and
+the table stores the profile's, as a grid given by its number of
+points has steps such as 1/3 V, whose rounding is larger than that.
 
 ### 3.2 Validation
 

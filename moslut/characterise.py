@@ -438,6 +438,8 @@ def build_lut(
     L_max=10e-6,
     L_multiplier=1.05,
     VSB_values=None,
+    VGS=None,
+    VDS=None,
     technology="gf180mcu",
     corner=None,
     meta=None,
@@ -492,6 +494,12 @@ def build_lut(
 
     VSB_values : array-like, optional
         Body-bias points in increasing order.
+
+    VGS, VDS : array-like, optional
+        The gate and drain grids the deck swept, as the profile gives
+        them. The RAW file's grids are checked against them before
+        anything is written, and the table stores them in place of the
+        node voltages, which carry the rounding of ngspice's steps.
 
     meta : dict, optional
         The description of the table, as PDK profiles give it through
@@ -622,6 +630,8 @@ def build_lut(
 
     vectors = first_plot["vectors"]
 
+    grids = {"VGS": VGS, "VDS": VDS}
+
     # ngspice steps a DC sweep by adding the step, so the node voltages
     # carry rounding noise (1.7000000000000002 V for 1.7 V), and with
     # the sign of a PFET turned its first gate voltage is -0.0 V. We
@@ -642,6 +652,26 @@ def build_lut(
             f"{VGS[-1]:.3f} V and the drain {VDS[0]:.3f} to "
             f"{VDS[-1]:.3f} V. It looks like {other} sweep."
         )
+
+    # The grids the deck was written from, when we have them, which the
+    # RAW file's have to match and which we store in their place.
+    for name, found in (("VGS", VGS), ("VDS", VDS)):
+        if grids[name] is None:
+            continue
+
+        given = np.asarray(grids[name], dtype=float)
+
+        if given.shape != found.shape or not np.allclose(found, given, atol=1e-9):
+            raise ValueError(
+                f"The {name} grid in the RAW file ({len(found)} values) is "
+                f"not the one the profile gives ({len(given)} values)."
+            )
+
+    if grids["VGS"] is not None:
+        VGS = np.asarray(grids["VGS"], dtype=float)
+
+    if grids["VDS"] is not None:
+        VDS = np.asarray(grids["VDS"], dtype=float)
 
     n_l = len(L)
     n_vsb = len(VSB)
@@ -1326,13 +1356,15 @@ def characterise(
 
         simulated = True
 
-        built = build_lut(
+        build_lut(
             raw_file=raws,
             output_file=built_table,
             device_type=device.type,
             device_path=setup.device_path(device),
             L=device.L,
             VSB_values=device.VSB,
+            VGS=device.VGS,
+            VDS=device.VDS,
             meta=meta,
             source=(
                 f"ngspice deck written by moslut from the profile "
@@ -1341,18 +1373,6 @@ def characterise(
             dtype=dtype,
             verbose=verbose,
         )
-
-        # The gate and drain grids come from the RAW file, so we check
-        # that they are the ones the profile asked for.
-        for axis in ("VGS", "VDS"):
-            got = built["axes"][axis]
-            asked = np.asarray(getattr(device, axis))
-
-            if got.shape != asked.shape or not np.allclose(got, asked, atol=1e-9):
-                raise RuntimeError(
-                    f"The {axis} grid in the RAW file ({len(got)} values) is "
-                    f"not the one the profile gives ({len(asked)} values)."
-                )
 
         report = database.check(built_table)
 
@@ -1709,6 +1729,8 @@ def _from_raw_main(argv, prog):
                 device_type=device.type,
                 device_path=profile.simulator("ngspice").device_path(device),
                 L=device.L,
+                VGS=device.VGS,
+                VDS=device.VDS,
                 meta=profile.table_meta(device, args.corner, "ngspice"),
                 **{
                     **options,
