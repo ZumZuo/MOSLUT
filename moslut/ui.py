@@ -353,6 +353,8 @@ class Session:
         self._lock = threading.Lock()
         self._corner_set = None
         self._found = None
+        self._set_aside = []
+        self._set_aside_older = True
         self._vdd_from = None
 
     # ------------------------------------------------------------------
@@ -400,6 +402,8 @@ class Session:
             VDD = self._supply(pairs, notes)
 
             self._found = (technology, pairs, notes, VDD)
+            self._set_aside = list(found.set_aside_notes)
+            self._set_aside_older = found.set_aside_are_older
 
         return self._found
 
@@ -565,6 +569,7 @@ class Session:
             }
 
         technology, _, notes, VDD = self.tables()
+        set_aside = self._set_aside
 
         # Both devices' lengths, so a default suits either.
         lengths = [
@@ -593,11 +598,40 @@ class Session:
                     "mismatch_dl", "mismatch_dw",
                 )
             },
-            "notes": notes,
+            # The tables set aside for newer ones are folded into one
+            # line on the page, as there may be several and they need
+            # nothing done, while the other notes stay in view.
+            "notes": [note for note in notes if note not in set_aside],
+            "set_aside": {
+                "summary": _set_aside_summary(
+                    len(set_aside), self.data_dir,
+                    older=self._set_aside_older,
+                ),
+                "notes": set_aside,
+                "advice": (
+                    f"Only the tables they were set aside for are used, "
+                    f"and moving them out of "
+                    f"{self.data_dir.name or self.data_dir} removes this "
+                    f"line."
+                ),
+            } if set_aside else None,
             "demo": self.demo,
         }
 
         return state
+
+
+def _set_aside_summary(count, data_dir, *, older):
+    """The one line the page shows for the tables set aside."""
+
+    older = "older " if older else ""
+    tables = "table" if count == 1 else "tables"
+    was = "was" if count == 1 else "were"
+
+    return (
+        f"{count} {older}{tables} in {Path(data_dir).name or data_dir} "
+        f"{was} set aside"
+    )
 
 
 # ----------------------------------------------------------------------

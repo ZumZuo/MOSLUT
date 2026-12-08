@@ -124,8 +124,16 @@ class Discovery:
     unpaired: list = field(default_factory=list)
     skipped: list = field(default_factory=list)
 
-    # Why each table of set_aside was set aside, one sentence each.
+    # Why each table of set_aside was set aside, one sentence each, and
+    # the ones set aside for a table that is only as new.
     _why: dict = field(default_factory=dict, repr=False)
+    _tied: set = field(default_factory=set, repr=False)
+
+    @property
+    def set_aside_are_older(self):
+        """Whether every table set aside is older than the one kept."""
+
+        return not self._tied
 
     @property
     def technologies(self):
@@ -240,19 +248,22 @@ class Discovery:
         return technology, pairs
 
     @property
+    def set_aside_notes(self):
+        """Why each table of set_aside was set aside, one sentence each."""
+
+        return [
+            self._why.get(
+                path,
+                f"{Path(path).name} was set aside for {Path(kept).name}.",
+            )
+            for path, kept in self.set_aside
+        ]
+
+    @property
     def notes(self):
         """What was left out and why, one sentence each."""
 
-        notes = []
-
-        for path, kept in self.set_aside:
-            notes.append(
-                self._why.get(
-                    path,
-                    f"{Path(path).name} was set aside for "
-                    f"{Path(kept).name}.",
-                )
-            )
+        notes = self.set_aside_notes
 
         for technology, corner, device in self.unpaired:
             notes.append(
@@ -278,29 +289,61 @@ def _shown(name):
 
 
 def _why_set_aside(other, kept):
-    """The note for a table that `kept` replaced in discover()."""
+    """
+    The note for a table that `kept` replaced in discover(), which says
+    which table was used in its place and why, so that the one set aside
+    can be moved out of the folder or kept knowingly.
+    """
 
     other_name = Path(other["path"]).name
     kept_name = Path(kept["path"]).name
 
+    device = _device_name(kept)
+    corner = kept.get("corner")
+
+    same = "the same device"
+    if device:
+        same += f" ({device})"
+
+    same += " at the same corner"
+    if corner and corner != UNSPECIFIED:
+        same += f" ({corner})"
+
     # A table of the same device that was characterised at another
-    # width, or with another model, is not the same table.
-    if (other["model"], other["W"]) == (kept["model"], kept["W"]):
-        one, both = "the same table", "the same table"
-    else:
-        name = _device_name(kept)
-        device = f"the same device, {name}," if name else "the same device"
-        one = f"a table of {device} at the same corner,"
-        both = f"tables of {device} at the same corner,"
+    # width, or with another model, is not the same table, so we say
+    # how it differs.
+    differs = []
+
+    if other["model"] != kept["model"]:
+        differs.append(
+            f"made with the model {kept['model']} rather than "
+            f"{other['model']}"
+            if other["model"] and kept["model"] else "made with another model"
+        )
+
+    if other["W"] != kept["W"]:
+        differs.append(
+            f"characterised at W = {_microns(kept['W'])} rather than "
+            f"{_microns(other['W'])}"
+            if other["W"] and kept["W"] else "characterised at another width"
+        )
+
+    how = f", {' and '.join(differs)}" if differs else ""
 
     if _newness(other) == _newness(kept):
         return (
-            f"{other_name} and {kept_name} are {both} and neither is "
-            f"newer, so {kept_name} was taken, as its name comes first, "
-            f"and {other_name} was set aside."
+            f"{other_name} was set aside for {kept_name}, a table of "
+            f"{same} that is as new{how}, as its name comes first."
         )
 
-    return f"{other_name} was set aside, as {kept_name} is {one} and newer."
+    return (
+        f"{other_name} was set aside for {kept_name}, a newer table of "
+        f"{same}{how}."
+    )
+
+
+def _microns(width):
+    return f"{width * 1e6:.4g} µm"
 
 
 def _newness(info):
@@ -390,6 +433,9 @@ def discover(directory):
         for other in infos[1:]:
             found.set_aside.append((other["path"], infos[0]["path"]))
             found._why[other["path"]] = _why_set_aside(other, infos[0])
+
+            if _newness(other) == _newness(infos[0]):
+                found._tied.add(other["path"])
 
     grouped = {}
 

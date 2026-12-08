@@ -309,8 +309,9 @@ def test_of_two_tables_created_the_same_day_the_later_written_is_kept(
 
     assert pairs["typical"]["nfet"]["path"].name == "z_nfet_rebuilt.npz"
     assert (
-        "a_nfet.npz was set aside, as z_nfet_rebuilt.npz is the same table "
-        "and newer." in found.notes
+        "a_nfet.npz was set aside for z_nfet_rebuilt.npz, a newer table of "
+        "the same device (synthetic_nfet) at the same corner (typical)."
+        in found.notes
     )
 
     # The time of day in "created" comes before the file's time, and a
@@ -334,12 +335,13 @@ def test_two_tables_that_are_as_new_are_not_called_newer(tmp_path):
     _, pairs = found.choose()
 
     assert pairs["typical"]["nfet"]["path"].name == "a_nfet.npz"
-    assert not any("newer." in note for note in found.notes)
+    assert not any("newer" in note for note in found.notes)
     assert (
-        "b_nfet.npz and a_nfet.npz are the same table and neither is "
-        "newer, so a_nfet.npz was taken, as its name comes first, and "
-        "b_nfet.npz was set aside." in found.notes
+        "b_nfet.npz was set aside for a_nfet.npz, a table of the same "
+        "device (synthetic_nfet) at the same corner (typical) that is as "
+        "new, as its name comes first." in found.notes
     )
+    assert not found.set_aside_are_older
 
 
 def _device(directory, name, device, corner="typical", **meta):
@@ -427,10 +429,11 @@ def test_a_table_of_the_same_device_at_another_width_is_not_the_same(
     found = discover(tmp_path)
 
     assert (
-        "narrow_nfet.npz was set aside, as wide_nfet.npz is a table of the "
-        "same device, synthetic_nfet, at the same corner, and newer."
-        in found.notes
+        "narrow_nfet.npz was set aside for wide_nfet.npz, a newer table of "
+        "the same device (synthetic_nfet) at the same corner (typical), "
+        "characterised at W = 10 µm rather than 1 µm." in found.notes
     )
+    assert found.set_aside_are_older
 
 
 def test_a_table_that_names_no_device_is_not_given_an_empty_name(tmp_path):
@@ -448,8 +451,31 @@ def test_a_table_that_names_no_device_is_not_given_an_empty_name(tmp_path):
     assert _why_set_aside(
         info("a.npz", 1e-6, "2026-12-01"), info("b.npz", 2e-6, "2026-12-07")
     ) == (
-        "a.npz was set aside, as b.npz is a table of the same device at "
-        "the same corner, and newer."
+        "a.npz was set aside for b.npz, a newer table of the same device "
+        "at the same corner, characterised at W = 2 µm rather than 1 µm."
+    )
+
+
+def test_a_table_made_with_another_model_says_which(tmp_path):
+    from moslut.corners import _why_set_aside
+
+    def info(name, model, created):
+        path = tmp_path / name
+        path.write_bytes(b"")
+
+        return {
+            "path": path, "schema": 2, "device": "nfet_03v3",
+            "model": model, "W": 2e-6, "corner": "tt",
+            "provenance": {"created": created},
+        }
+
+    assert _why_set_aside(
+        info("old.npz", "nfet_03v3", "2026-12-01"),
+        info("new.npz", "nfet_03v3_mc", "2026-12-07"),
+    ) == (
+        "old.npz was set aside for new.npz, a newer table of the same "
+        "device (nfet_03v3) at the same corner (tt), made with the model "
+        "nfet_03v3_mc rather than nfet_03v3."
     )
 
 
@@ -587,8 +613,9 @@ def test_load_takes_the_rebuilt_tables_over_the_first_generation(tmp_path):
         corner_set = CornerSet.load(tmp_path, VDD=3.3)
 
     assert [str(warning.message) for warning in caught] == [
-        f"gf180_{device}_3v3_typical.npz was set aside, as "
-        f"gf180mcu_{device}_03v3_typical.npz is the same table and newer."
+        f"gf180_{device}_3v3_typical.npz was set aside for "
+        f"gf180mcu_{device}_03v3_typical.npz, a newer table of the same "
+        f"device ({device}_03v3) at the same corner (typical)."
         for device in ("nfet", "pfet")
     ]
 

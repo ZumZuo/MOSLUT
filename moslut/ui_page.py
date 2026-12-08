@@ -69,6 +69,18 @@ PAGE = r"""<!doctype html>
 
   .status b { color: var(--green); font-weight: normal; }
 
+  /* The tables set aside for newer ones, one line until it is opened. */
+  .status details.aside summary {
+    cursor: pointer;
+    list-style: none;
+    font-style: italic;
+  }
+
+  .status details.aside summary::-webkit-details-marker { display: none; }
+  .status details.aside summary::before { content: "\25B8  "; color: var(--mint-mid); }
+  .status details.aside[open] summary::before { content: "\25BE  "; }
+  .status details.aside div { margin-left: 14px; font-size: 13px; }
+
   nav {
     display: flex;
     gap: 2px;
@@ -2387,7 +2399,11 @@ async function boot() {
     (overlaps !== null
       ? ` &middot; <b>overlap and junction capacitance included${overlaps}</b>` : "") +
     (STATE.notes.length
-      ? `<br>${STATE.notes.map(escapeHtml).join("<br>")}` : "");
+      ? `<br>${STATE.notes.map(escapeHtml).join("<br>")}` : "") +
+    (STATE.set_aside
+      ? `<details class="aside"><summary>${escapeHtml(STATE.set_aside.summary)}</summary>` +
+        STATE.set_aside.notes.map(n => `<div>${escapeHtml(n)}</div>`).join("") +
+        `<div>${escapeHtml(STATE.set_aside.advice)}</div></details>` : "");
 
   const um = value => `${(value * 1e6).toFixed(3)} um`;
 

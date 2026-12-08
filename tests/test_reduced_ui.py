@@ -16,6 +16,7 @@ interpolated parts only by rounding, so those are compared to 1e-12.
 
 import base64
 import json
+import os
 import threading
 import urllib.error
 import urllib.request
@@ -1752,6 +1753,104 @@ def test_a_damaged_file_is_a_note_not_a_failure(tmp_path):
 
     assert state["corners"] == ["typical"]
     assert any("half.npz" in note for note in state["notes"])
+
+
+def _old_and_new(directory):
+    """
+    The first-generation pair that GF180MCU tables were once saved as,
+    and the pair moslut characterise writes now, of the same devices.
+    """
+
+    directory.mkdir(parents=True, exist_ok=True)
+
+    for device in ("nfet", "pfet"):
+        write_lut(
+            directory / f"gf180_{device}_3v3_typical.npz",
+            device_type=device,
+            model=f"{device}_03v3",
+            technology="gf180mcu",
+            corner="unspecified",
+        )
+        write_reduced_lut(
+            directory / f"gf180mcu_{device}_03v3_typical.npz",
+            keep=MINIMAL_ARRAYS,
+            device_type=device,
+            corner="typical",
+            meta={
+                "device": f"{device}_03v3", "model": f"{device}_03v3",
+                "technology": "gf180mcu", "W": 2e-6,
+            },
+        )
+
+
+def test_the_tables_set_aside_fold_into_one_line(tmp_path):
+    folder = tmp_path / "data"
+    _old_and_new(folder)
+    (folder / "half.npz").write_bytes(b"PK\x03\x04 cut short")
+
+    state = ui.Session(folder).describe()
+
+    assert state["set_aside"]["summary"] == (
+        "2 older tables in data were set aside"
+    )
+    assert state["set_aside"]["notes"] == [
+        f"gf180_{device}_3v3_typical.npz was set aside for "
+        f"gf180mcu_{device}_03v3_typical.npz, a newer table of the same "
+        f"device ({device}_03v3) at the same corner (typical)."
+        for device in ("nfet", "pfet")
+    ]
+    assert state["set_aside"]["advice"] == (
+        "Only the tables they were set aside for are used, and moving them "
+        "out of data removes this line."
+    )
+
+    # The other notes stay where they were, such as a file that is not
+    # a table.
+    assert not any("set aside" in note for note in state["notes"])
+    assert any("half.npz" in note for note in state["notes"])
+
+
+def test_tables_set_aside_for_ones_as_new_are_not_called_older(tmp_path):
+    folder = tmp_path / "tables"
+    folder.mkdir()
+
+    for name in ("a_{device}.npz", "b_{device}.npz"):
+        for device in ("nfet", "pfet"):
+            path = folder / name.format(device=device)
+            write_reduced_lut(
+                path, keep=MINIMAL_ARRAYS, device_type=device,
+                meta={"created": "2026-12-07T09:30:00Z", "vdd": 3.3},
+            )
+            os.utime(path, (1_796_000_000, 1_796_000_000))
+
+    state = ui.Session(folder).describe()
+
+    assert state["set_aside"]["summary"] == (
+        "2 tables in tables were set aside"
+    )
+    assert state["notes"] == []
+
+
+def test_nothing_set_aside_gives_no_line(tmp_path):
+    _pair(tmp_path)
+
+    assert ui.Session(tmp_path).describe()["set_aside"] is None
+
+
+def test_the_page_folds_the_tables_set_aside_and_escapes_them():
+    from moslut.ui_page import PAGE
+
+    start = PAGE.index("async function boot(")
+    boot = PAGE[start:PAGE.index("\n}\n", start)]
+
+    assert '<details class="aside"><summary>' in boot
+    assert "${escapeHtml(STATE.set_aside.summary)}" in boot
+    assert (
+        "STATE.set_aside.notes.map(n => `<div>${escapeHtml(n)}</div>`)"
+        in boot
+    )
+    assert "${escapeHtml(STATE.set_aside.advice)}" in boot
+    assert "STATE.notes.map(escapeHtml)" in boot
 
 
 def test_missing_mismatch_data_is_null_in_the_state_and_said_on_the_page(
