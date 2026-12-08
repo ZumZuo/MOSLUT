@@ -1368,14 +1368,14 @@ function optionText(quantity) {
 
 // One line under a row, on what its quantity is and what it sets, where
 // a chart's row says instead how it holds or sweeps it.
-function describeRow(quantity, tab) {
+function describeRow(quantity, tab, paired) {
   const found = quantity && HELP && HELP.quantities[quantity];
   if (!found) return "";
 
   const unit = found.unit ? `, in ${found.unit}` : ", without a unit";
-  let role = roleLabel(found.role);
+  let role = paired || roleLabel(found.role);
 
-  if (tab === "match" && found.role === "gate or length") {
+  if (tab === "match" && found.role === "gate or length" && !paired) {
     role = "sets the gate, as the length is swept";
   }
 
@@ -1467,6 +1467,7 @@ async function showPlan(tab) {
 
   if (asked !== PLAN[tab].asked) return;
 
+  showPairedRoles(tab, box, (r.devices || [])[0]);
   showRowProblems(form, box, r.problems || []);
 
   const line = el(tab + "-plan");
@@ -1479,6 +1480,39 @@ async function showPlan(tab) {
     hint.textContent = r.expressions || EXPRESSIONS_HINT;
     hint.className = "hint" + (r.expressions ? " wrong" : "");
   }
+}
+
+// A second row that scales with the width counts as its ratio to the
+// first (ID with W is a current density), so it sets the gate or the
+// length rather than the width, and its line says so as the plan reads
+// it, where every other row says what its quantity sets alone.
+function showPairedRoles(tab, box, planned) {
+  const paired = {};
+
+  Object.entries((planned && planned.pairs) || {}).forEach(([label, pair]) => {
+    const [first, second] = pair;
+    const together = planned.together || [];
+    const sets = (planned.gate || []).includes(label) ? "the gate"
+      : (planned.length || []).includes(label) ? "the length"
+      : together.includes(label)
+        ? `the gate and the length with ${escapeHtml(together.find(other => other !== label))}`
+      : tab === "match" ? "the gate" : "the gate or the length";
+    paired[second] = {first, text: `with ${escapeHtml(first)}, sets ${sets}`};
+  });
+
+  // Two rows of the same quantity pair the second with the first.
+  const anchored = new Set();
+
+  el(box).querySelectorAll("[data-var]").forEach(select => {
+    if (!select.value) return;
+    let pair = paired[select.value];
+    if (pair && pair.first === select.value && !anchored.has(select.value)) {
+      anchored.add(select.value);
+      pair = null;
+    }
+    el(select.getAttribute("aria-describedby")).innerHTML =
+      describeRow(select.value, tab, pair ? pair.text : undefined);
+  });
 }
 
 // What is wrong with a row or a bias field is shown under it, apart
