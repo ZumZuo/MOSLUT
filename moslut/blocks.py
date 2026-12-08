@@ -533,12 +533,15 @@ def _note_capacitance_source(result, kit, groups, metrics, either=()):
     junction terms, the Miller multiplication and the junction loading
     are modelled. When a table gives only the intrinsic charge-model
     terms, whose gate-drain part falls to about zero in saturation, the
-    group's capacitances come out low and its bandwidths high, unless
-    the kit's cgdo stands in for the overlap, and we call those metrics
-    optimistic. A metric in `either`, such as a phase margin, which
-    depends on the ratio of two of them, can move either way, and we
-    say that instead. When a table gives neither, the block has left the
-    group out, and we say which arrays were missing from which table.
+    group's capacitances come out low and its bandwidths high, and we
+    call those metrics optimistic, unless the gate-drain overlap is all
+    the table lacks and the kit's cgdo stands in for it, as the kit has
+    nothing to stand in for the other overlaps or the junctions, which
+    are most of a drain whose gate is held. A metric in `either`, such
+    as a phase margin, which depends on the ratio of two of them, can
+    move either way, and we say that instead. When a table gives
+    neither, the block has left the group out, and we say which arrays
+    were missing from which table.
     """
 
     def ordered(names):
@@ -600,16 +603,29 @@ def _note_capacitance_source(result, kit, groups, metrics, either=()):
     def overlap_given(source):
         return source["lut"].gives_physical_capacitance("cgd")
 
+    def stood_in(source):
+        # The kit's cgdo stands in for a table's gate-drain overlap only
+        # where _overlap() adds it, which is for a table that can't give
+        # cgd_tot.
+        return (
+            source["standin"]
+            and kit.constants(source["which"])["cgdo"] != 0.0
+            and not overlap_given(source)
+        )
+
     def unsupplied(source):
-        # A table whose overlap the kit's cgdo stands in for still lacks
-        # its junction terms, which the assumption below says, but only
-        # the ones with nothing standing in get the warning, as before.
-        # The stand-in applies only where _overlap() adds it, which is
-        # for a table that can't give cgd_tot.
+        # The kit's cgdo stands in for the gate-drain overlap and for
+        # nothing else, so a table that lacks any other overlap or
+        # junction term is still optimistic with it set, as the drain
+        # junction alone is most of a drain whose gate is held, where
+        # C_dd is about zero in saturation.
         return not physical(source) and (
-            not source["standin"]
-            or kit.constants(source["which"])["cgdo"] == 0.0
-            or overlap_given(source)
+            not stood_in(source)
+            or any(
+                pair != "cgd"
+                and source["lut"].capacitance_form(pair) == "intrinsic"
+                for pair in source["pairs"]
+            )
         )
 
     intrinsic = [
@@ -651,11 +667,15 @@ def _note_capacitance_source(result, kit, groups, metrics, either=()):
                     # any of the groups, which may not be the first.
                     entry["standin"] |= source["standin"]
 
+                    # A gate-drain overlap that the kit's cgdo stands in
+                    # for is not missing, so only the other terms are
+                    # named then.
                     entry["pairs"].extend(
                         pair
                         for pair in source["pairs"]
                         if source["lut"].capacitance_form(pair)
                         == "intrinsic"
+                        and not (pair == "cgd" and stood_in(source))
                         and pair not in entry["pairs"]
                     )
 
@@ -691,6 +711,7 @@ def _note_capacitance_source(result, kit, groups, metrics, either=()):
                 for entry in tables.values()
                 if entry["standin"]
                 and not overlap_given(entry["source"])
+                and kit.constants(entry["source"]["which"])["cgdo"] == 0.0
             ]
 
             if zero:
@@ -716,7 +737,7 @@ def _note_capacitance_source(result, kit, groups, metrics, either=()):
             warn(result, text)
 
         if any(source["standin"] for source in intrinsic):
-            supplied = "kit.cgdo_* or C_*_extra"
+            supplied = "C_*_extra, or kit.cgdo_* for the gate-drain overlap"
         else:
             supplied = "C_*_extra"
 
@@ -2051,11 +2072,10 @@ def cascode_stage(
     # gives in their place. The output node is there only with a load.
     # The kit's cgdo stands in for the input device's overlap at the
     # middle node, but not for the cascode's cgso or the two junctions,
-    # which are most of that node, so the node's group doesn't carry the
-    # stand-in flag, and an intrinsic table still calls C_x and f_p2
-    # optimistic with the kit's cgdo set.
+    # which are most of that node, so an intrinsic table still calls C_x
+    # and f_p2 optimistic with the kit's cgdo set.
     groups = {
-        "node": (("C_x", "f_p2"), [(device, ("cgs", "cdb", "csb"), False)]),
+        "node": (("C_x", "f_p2"), [(device, ("cgs", "cdb", "csb"), True)]),
     }
 
     if CL > 0:

@@ -109,8 +109,11 @@ class DesignKit:
     On a table with only the intrinsic matrix, the gate-drain term
     falls to about zero in saturation (about -1.6e-19 F on the GF180
     3.3 V data), so without them the Miller multiplication vanishes and
-    every bandwidth is optimistic. On a table that gives cgd_tot, the
-    kit value is ignored so that the overlap is not counted twice.
+    every bandwidth is optimistic. They stand in for nothing else, so a
+    block on such a table still calls its bandwidths optimistic while
+    the table lacks the junctions, which are most of a drain whose gate
+    is held. On a table that gives cgd_tot, the kit value is ignored so
+    that the overlap is not counted twice.
     """
 
     def __init__(

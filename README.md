@@ -573,16 +573,19 @@ term falls to about 10⁻¹⁹ F in saturation, so a table holding only the
 intrinsic matrix cannot represent Miller multiplication at all. Both
 parts are stored and combined, and an older database without the overlap
 terms still loads, with the blocks built on it reporting their bandwidth
-figures as optimistic. Each node of a block takes its capacitance from
-its own entries of the matrix, with the overlap and junction terms to
-the other nodes, which agrees with ngspice to within 2 % at every node
-of the blocks. A table may instead hold the total capacitances, which is
-how the Spectre path stores them, and there the blocks add up the
-terminal totals at each node, which overstates a drain in saturation,
-and say so, while on a table with no capacitance at all the blocks leave
-their bandwidth figures out and say so. The transit frequency of the
-blocks, `ft_in`, and the gate capacitance of `design.cap()` are taken
-from the total gate capacitance on every table that can give it.
+figures as optimistic, even with the kit's `cgdo_n` or `cgdo_p` set, as
+that stands in for the gate-drain overlap only and not for the
+junctions, which are most of a drain in saturation. Each node of a block
+takes its capacitance from its own entries of the matrix, with the
+overlap and junction terms to the other nodes, which agrees with ngspice
+to within 2 % at every node of the blocks. A table may instead hold the
+total capacitances, which is how the Spectre path stores them, and there
+the blocks add up the terminal totals at each node, which overstates a
+drain in saturation, and say so, while on a table with no capacitance at
+all the blocks leave their bandwidth figures out and say so. The transit
+frequency of the blocks, `ft_in`, and the gate capacitance of
+`design.cap()` are taken from the total gate capacitance on every table
+that can give it.
 
 ### Effective width
 

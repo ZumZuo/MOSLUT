@@ -989,8 +989,64 @@ def test_an_intrinsic_table_takes_the_matrix_and_the_kit_overlap(
     assert not any("upper estimate" in w for w in result["warnings"])
     assert (
         "intrinsic LUT capacitance only: no junction or overlap capacitance "
-        "unless supplied via kit.cgdo_* or C_*_extra"
+        "unless supplied via C_*_extra, or kit.cgdo_* for the gate-drain "
+        "overlap"
     ) in result["assumptions"]
+
+    # The kit's cgdo stands in for the gate-drain overlap alone, and the
+    # drain junction, which is most of a drain whose gate is held, is
+    # still missing, so the result is still optimistic, as it was when
+    # the node added up the terminal totals.
+    (warning,) = [
+        w for w in result["warnings"]
+        if "optimistic" in w and not w.startswith("ft_in")
+    ]
+
+    assert warning == (
+        "the overlap term of cgs and the junction term of cdb are missing "
+        "from the synthetic_nfet (typical) table and the junction term of "
+        "cdb from the synthetic_pfet (typical) table, so C_out, C_in, f_3db "
+        "and GBW are optimistic"
+    )
+
+
+@pytest.mark.parametrize(
+    "name", [
+        "common_source_current_source", "common_source_diode", "ota_5t",
+        "telescopic_ota", "cascode_stage", "source_follower_mos_tail",
+    ],
+)
+def test_the_kit_overlap_does_not_hide_the_missing_junctions(
+    name, synthetic_nfet_path, synthetic_pfet_path,
+):
+    # On a table with only the intrinsic matrix, every node that carries
+    # a drain lacks its junction, so the kit's cgdo, which stands in for
+    # the gate-drain overlap alone, leaves each bandwidth optimistic, and
+    # the warning names the junctions without the overlap it supplies.
+    kit = DesignKit(
+        nmos=MOSLUT.load(synthetic_nfet_path),
+        pmos=MOSLUT.load(synthetic_pfet_path),
+        VDD=3.3,
+        cgdo_n=1.9e-10,
+        cgdo_p=1.9e-10,
+    )
+
+    run, capacitance, *_ = CASES[name]
+
+    result = run(kit, "n")
+
+    (warning,) = [
+        w for w in result["warnings"]
+        if "optimistic" in w and not w.startswith("ft_in")
+    ]
+
+    assert "junction term" in warning
+    assert "of cgd" not in warning and "and cgd" not in warning
+    assert "kit.cgdo" not in warning
+
+    for metric in capacitance:
+        if metric != "PM_est":
+            assert metric in warning, metric
 
 
 @pytest.mark.parametrize("cgdo", [1.9e-10, 0.0])
@@ -1012,7 +1068,8 @@ def test_cascode_middle_node_stays_optimistic_with_the_kit_overlap(
 
     # The kit's cgdo stands in for the input device's overlap, while the
     # cascode's cgso and the two junctions, which are most of the middle
-    # node, have nothing in their place.
+    # node, have nothing in their place, nor has the junction of the
+    # cascode's drain on the output.
     assert result["C_x"] == pytest.approx(
         _scaled(m_in, "cdd") + cgdo * m_in["W"] + _scaled(m_cas, "css"),
         rel=1e-12, abs=0,
@@ -1021,8 +1078,8 @@ def test_cascode_middle_node_stays_optimistic_with_the_kit_overlap(
     if cgdo:
         expected = (
             "the overlap term of cgs and the junction terms of cdb and csb "
-            "are missing from the synthetic_nfet (typical) table, so C_x "
-            "and f_p2 are optimistic"
+            "are missing from the synthetic_nfet (typical) table, so C_x, "
+            "f_p2, C_out and f_3db are optimistic"
         )
     else:
         expected = (

@@ -578,9 +578,12 @@ are modelled, which the assumptions of the result say, and a table that
 stores the totals with no matrix gives each node as the sum of its
 terminal totals, which is an upper estimate, with a warning. A table
 with only the intrinsic matrix still loads, and the blocks built on it
-warn that their capacitance-dependent results are optimistic, unless
-`kit.cgdo_n` or `kit.cgdo_p` stands in for the gate-drain overlap in a
-block that uses it. The kit value is added only for a table that cannot
+warn that their capacitance-dependent results are optimistic. The kit's
+`cgdo_n` or `cgdo_p` stands in for the gate-drain overlap of such a
+table, however it stands in for nothing else, so the warning stays while
+the table lacks the junctions, which are most of a drain whose gate is
+held in saturation, and it goes only where the gate-drain overlap was
+all a node lacked. The kit value is added only for a table that cannot
 give C<sub>gd,total</sub>, and on a table that can, it is ignored with a
 warning rather than counted twice. A table with no capacitance at all
 also loads, and then the blocks leave out C<sub>in</sub>,
@@ -1145,7 +1148,9 @@ before, which is an upper estimate in saturation, and the block says so
 in a warning. A table with the matrix but without the overlap and
 junction terms gives the entries alone, with `kit.cgdo_*` in place of a
 missing gate-drain overlap, and the blocks call the result optimistic
-(§6.2).
+whether the kit's value is set or not, as it stands in for that overlap
+alone and not for the junctions, which are most of a drain whose gate
+is held (§6.2).
 
 ---
 
@@ -1397,11 +1402,12 @@ Each block records the assumptions that applied in `result["assumptions"]`.
     rail needs no g<sub>mb</sub>, as its source and bulk are at the same
     AC ground (§12.2).
 16. On a table with only the intrinsic capacitance matrix, the
-    capacitance-dependent metrics are optimistic unless `kit.cgdo_*` or
-    `C_*_extra` supply what is missing, on a table of totals with no
-    matrix each node adds up its terminal totals, which is an upper
-    estimate, with a warning, and on a table with no capacitance they
-    are left out (§6.2, §12.6).
+    capacitance-dependent metrics are optimistic unless `C_*_extra`
+    supplies what is missing, as `kit.cgdo_*` stands in for the
+    gate-drain overlap alone and not for the junctions, on a table of
+    totals with no matrix each node adds up its terminal totals, which
+    is an upper estimate, with a warning, and on a table with no
+    capacitance they are left out (§6.2, §12.6).
 17. On a table without V<sub>TH</sub>, `ota_5t` gives only the
     common-mode limit set by its tail, and leaves out the other limit and
     the ICMR.
