@@ -3140,8 +3140,8 @@ function mismatchText(c) {
     return "Mismatch: no mismatch data in these tables. ";
   }
 
-  return `Mismatch A_VT ${nText === null ? "no mismatch data" : nText + " mV&middot;um"} (N) / ` +
-    `${pText === null ? "no mismatch data" : pText + " mV&middot;um"} (P). `;
+  return `Mismatch A<sub>VT</sub> ${nText === null ? "no mismatch data" : nText + " mV&middot;&micro;m"} (N) / ` +
+    `${pText === null ? "no mismatch data" : pText + " mV&middot;&micro;m"} (P). `;
 }
 
 // One figure when both devices' tables share it, and one for each
@@ -3200,7 +3200,7 @@ async function boot() {
   }[STATE.VDD_from] || "";
 
   const lengths = d => `${(d.axes.L.min * 1e6).toFixed(3)}&ndash;` +
-    `${(d.axes.L.max * 1e6).toFixed(3)} um (${d.axes.L.count})`;
+    `${(d.axes.L.max * 1e6).toFixed(3)} &micro;m (${d.axes.L.count})`;
   const drains = d => `${d.axes.VDS.min.toFixed(2)}&ndash;${d.axes.VDS.max.toFixed(2)} V`;
   const celsius = d => d.temperature !== undefined ? `${d.temperature} &deg;C` : "";
   const temperature = perDevice(celsius(n), celsius(p));
@@ -3227,7 +3227,7 @@ async function boot() {
         STATE.set_aside.notes.map(n => `<div>${escapeHtml(n)}</div>`).join("") +
         `<div>${escapeHtml(STATE.set_aside.advice)}</div></details>` : "");
 
-  const um = value => `${(value * 1e6).toFixed(3)} um`;
+  const um = value => `${(value * 1e6).toFixed(3)} &micro;m`;
 
   el("footer").innerHTML =
     (n.W === p.W

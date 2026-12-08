@@ -646,7 +646,7 @@ def _solve_gate(lut, target, *, L, VDS, VSB):
     if at_low * at_high > 0:
         raise ValueError(
             f"a current density of {target:.4g} A/m is not reached at "
-            f"L = {L * 1e6:.3f} um over the characterised gate range"
+            f"L = {L * 1e6:.3f} µm over the characterised gate range"
         )
 
     return float(brentq(residual, low, high, xtol=1e-6))
@@ -894,7 +894,7 @@ def _sweep_curves(
             parts.append(name)
 
         if L is not None:
-            parts.append(f"L = {L * 1e6:.3f} um")
+            parts.append(f"L = {L * 1e6:.3f} µm")
 
         return ", ".join(parts)
 
@@ -2350,7 +2350,7 @@ def plot_design_table(
             order = np.argsort(x_values[selected])
 
             label = (
-                f"L = {level * 1e6:.3f} um"
+                f"L = {level * 1e6:.3f} µm"
                 if curves.startswith("L")
                 else f"{curves} = {level:.3g}"
             )
