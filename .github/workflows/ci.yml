@@ -40,6 +40,39 @@ jobs:
       - name: Run the tests
         run: pytest
 
+  # One job on each of the other two systems, as a user of Spectre may
+  # read their tables on a Windows or a macOS machine. The shell tests of
+  # the Spectre run script skip a shell the runner doesn't have.
+  other-systems:
+    name: Python 3.13 on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Install moslut
+        run: python -m pip install ".[dev]"
+      - name: Run the tests
+        run: pytest
+
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: Install ruff
+        run: python -m pip install ruff==0.17.6
+      - name: Run ruff
+        run: ruff check moslut tests examples
+
   oldest:
     name: Oldest supported dependencies
     runs-on: ubuntu-latest

@@ -630,7 +630,8 @@ def test_the_deck_has_unix_line_endings_when_written_on_windows(profile, tmp_pat
     for path in folder.iterdir():
         assert b"\r" not in path.read_bytes(), path.name
 
-    subprocess.run(["sh", "-n", str(folder / "run.sh")], check=True)
+    if shutil.which("sh"):
+        subprocess.run(["sh", "-n", str(folder / "run.sh")], check=True)
 
 
 @pytest.mark.parametrize("root", ["~/pdks", "$HOME/pdks", "/srv/my pdks", "pdks"])
@@ -733,6 +734,12 @@ echo "spectre completes with 0 errors, 0 warnings, and 0 notices." > "$log"
 @pytest.fixture
 def fake_spectre(tmp_path):
     """A fake spectre on PATH that copies results made from the fixture."""
+
+    # The fake is a shell script that run.sh runs, and Spectre and its run
+    # script live on Linux, so on another system these tests are skipped,
+    # while writing the deck and reading results are tested everywhere.
+    if os.name != "posix":
+        pytest.skip("run.sh and the fake Spectre need a POSIX system")
 
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -995,6 +1002,7 @@ def _edited(tmp_path, old="nf={nf}", new="nf={nf} ad=1p as=1p pd=4u ps=4u"):
     return pdk.load(path)
 
 
+@pytest.mark.skipif(os.name != "posix", reason="runs run.sh, which needs a POSIX system")
 def test_a_deck_is_not_written_over_results_of_other_netlists(profile, tmp_path, capsys):
     folder = _deck(profile, tmp_path / "deck")
     values, _ = _spectre_values("nfet")
