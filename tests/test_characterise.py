@@ -12,7 +12,6 @@ runner turns what ngspice does silently into errors.
 
 import inspect
 import re
-from pathlib import Path
 
 import numpy as np
 import pytest

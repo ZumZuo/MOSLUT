@@ -1313,7 +1313,7 @@ def read(folder, profile, device, corner=None, out=None, *, dtype="float32",
                 if failures else ""
             )
             + ". Run sh run.sh again on the server, which does only what "
-            f"is missing, and copy results/ back."
+            "is missing, and copy results/ back."
         )
 
     shape = device.shape
@@ -1458,10 +1458,10 @@ def characterise(profile, device, corner=None, *, pdk_root=None, out_dir=".",
                 if named else f"'{spectre}' is not on PATH"
             )
             + ", so moslut can't run Spectre here. "
-            f"If Spectre is on another machine, write the deck here with "
-            f"'moslut spectre deck', run its run.sh where Spectre is, copy "
-            f"the results back and read them with 'moslut spectre read' "
-            f"(see docs/spectre.md)."
+            "If Spectre is on another machine, write the deck here with "
+            "'moslut spectre deck', run its run.sh where Spectre is, copy "
+            "the results back and read them with 'moslut spectre read' "
+            "(see docs/spectre.md)."
         )
 
     profile, device, _ = _device_and_setup(profile, device)

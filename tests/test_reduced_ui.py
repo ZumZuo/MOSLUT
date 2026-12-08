@@ -1552,7 +1552,7 @@ def test_tables_that_disagree_on_vdd_need_it_given(tmp_path):
         )
 
     with pytest.raises(ValueError, match="different supplies.*--vdd"):
-        ui.Session(tmp_path).VDD
+        _ = ui.Session(tmp_path).VDD
 
     assert ui.Session(tmp_path, VDD=1.8).VDD == 1.8
 

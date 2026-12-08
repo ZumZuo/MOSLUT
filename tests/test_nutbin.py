@@ -42,7 +42,7 @@ def test_several_plots_read_back_in_either_byte_order(tmp_path, order):
     assert read[0].title == "// a title"
     assert read[2].byte_order == order
 
-    for plot, (name, variables, units, data) in zip(read, plots):
+    for plot, (name, variables, _units, data) in zip(read, plots):
         assert plot.name == name
         assert plot.variables == variables
         np.testing.assert_array_equal(plot.data, data)

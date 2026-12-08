@@ -33,7 +33,6 @@ canned output.
 
 from __future__ import annotations
 
-import argparse
 import math
 import re
 import subprocess
@@ -968,7 +967,8 @@ def probe(profile, device=None, *, pdk_root=None, corner=None,
     """
 
     profile = profile if isinstance(profile, pdk.Profile) else pdk.load(profile)
-    setup = profile.simulator("ngspice")
+    # This refuses a profile without an ngspice setup before anything runs.
+    profile.simulator("ngspice")
     root = profile.local_root(pdk_root)
     check_root(root)
 

@@ -3,12 +3,11 @@ Extended databases: overlap and junction capacitance, binary RAW,
 float32 storage, and process corners.
 """
 
-import struct
 
 import numpy as np
 import pytest
 
-from conftest import CGDO_PER_W, CJ_PER_W, W_CHAR, write_lut
+from conftest import write_lut
 
 from moslut import MOSLUT
 from moslut.blocks import common_source
@@ -913,8 +912,9 @@ def test_follower_overrides_a_contradictory_body_bias(extended_kit):
 def test_validity_uses_the_model_saturation_voltage_when_present(
     extended_lut, lut,
 ):
-    extended_lut.valid
-    lut.valid
+    # The criteria are recorded when the mask is first computed.
+    assert extended_lut.valid is not None
+    assert lut.valid is not None
 
     assert extended_lut.valid_criteria["saturation_from"] == "vdsat"
     assert lut.valid_criteria["saturation_from"] == "vov"

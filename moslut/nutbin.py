@@ -149,7 +149,9 @@ def _count(line, what, where):
         value = int(_value(line))
 
     except (IndexError, ValueError):
-        raise ValueError(f"{where}: could not read {what} from {line.strip()!r}.")
+        raise ValueError(
+            f"{where}: could not read {what} from {line.strip()!r}."
+        ) from None
 
     if value < 0:
         raise ValueError(f"{where}: {what} is negative.")

@@ -70,3 +70,13 @@ testpaths = ["tests"]
 markers = [
     "slow: requires the real data/*.npz LUTs, which are not in the repository",
 ]
+
+# The linter looks only for errors rather than style, which are syntax
+# errors, names that are undefined or never used, and the likely bugs
+# that flake8-bugbear finds. The CI's lint job runs it with the version
+# it pins.
+[tool.ruff]
+target-version = "py39"
+
+[tool.ruff.lint]
+select = ["E9", "F", "B", "PLE"]

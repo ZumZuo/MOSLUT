@@ -667,7 +667,7 @@ def test_non_callable_attributes_are_not_reachable(server):
 def test_unknown_path_is_404(server):
     try:
         urllib.request.urlopen(server + "/secrets", timeout=30)
-        assert False, "should have raised"
+        raise AssertionError("should have raised")
     except urllib.error.HTTPError as error:
         with error:
             assert error.code == 404

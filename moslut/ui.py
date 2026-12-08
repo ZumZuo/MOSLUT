@@ -43,8 +43,6 @@ from . import plotting
 from .corners import CornerSet, discover, worst_case
 from .design import (
     _CAPACITANCE_PARTNER,
-    DesignKit,
-    diode_bias,
     sigma_id_rel,
 )
 from .lut import MOSLUT, MissingQuantity
@@ -852,7 +850,6 @@ def _build_labels():
         "ft_ratio": f"{_sub('f', 'T')} ratio",
         "cgg_ratio": f"{_sub('C', 'gg')} ratio",
         "cgg_tot": _sub("C", "gg,total"),
-        "qinv": _sub("Q", "inv"),
         "gm_mismatch_rel": "Solver residual",
     }
 

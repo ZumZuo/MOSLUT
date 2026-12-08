@@ -280,7 +280,7 @@ def simulate_devices(lut, sized, workdir, pdk_root=None):
     simulated = []
 
     for k, op in enumerate(sized, start=1):
-        def value(q):
+        def value(q, op=op, k=k):
             return sum(
                 values[spice.op_path(name, q).lower()]
                 for name, _ in parts(lut, op, k)
