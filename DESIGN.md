@@ -1260,9 +1260,10 @@ Each block records the assumptions that applied in `result["assumptions"]`.
 19. A total capacitance assembled from its parts leaves out the
     gate-bulk overlap, and C<sub>gb,total</sub> is used only when it is
     stored (§6.1).
-20. The Pelgrom constants and the supply that a table records are not
-    used by `DesignKit`, which takes them as arguments of its own, with
-    the GF180MCU coefficients as the defaults (§10).
+20. `DesignKit` takes the Pelgrom constants and the supply from what
+    its tables record, unless they are given as arguments, which then
+    win, and a kit that has no Pelgrom constants from either place
+    leaves its mismatch figures out with a warning (§10).
 
 ---
 

@@ -431,8 +431,8 @@ and `NF` are taken to be `W` and 1 when they are absent (Section 3.3).
 The temperature sets the q/kT limit that `check()` holds
 g<sub>m</sub>/I<sub>D</sub> to, and when it is not recorded we take
 −40 °C, where that limit is at its highest. The supply is reported by
-`moslut check`, while `DesignKit` and `moslut ui` still take
-V<sub>DD</sub> as an argument of their own.
+`moslut check`, and `DesignKit` and `moslut ui` take it as
+V<sub>DD</sub> unless one is given (`VDD=` and `--vdd`).
 
 ### 6.2 The Pelgrom constants
 
@@ -755,8 +755,8 @@ Table 6. What each feature needs, and what it does when the table lacks it.
 | saturation mask, `use_valid=True` | `VDSAT`, else `VOV`, else neither | The mask falls back from `VDSAT` to `VOV` to V* = 2 I<sub>D</sub>/g<sub>m</sub>, and once the mask has been built (by `lut.valid` or a call with `use_valid=True`), `lut.valid_criteria["saturation_from"]` says which one it used ([DESIGN.md §9](../DESIGN.md#9-validity-masks)). |
 | terminal capacitances in the blocks, for the Miller effect, poles, bandwidth, slew rate and phase margin | `CGS_TOT`, `CGD_TOT`, `CDB_TOT` and `CSB_TOT` (and `CGB_TOT` or `CGB` in the common-source stage), stored or assembled from their parts | With only the intrinsic matrix, the blocks give these metrics and warn that they are optimistic, unless `kit.cgdo_n` or `kit.cgdo_p` stands in for the gate-drain overlap in the blocks that use it. With neither, the blocks leave out `C_in`, `C_out`, `f_3db`, `GBW`, `SR`, `PM_est` and the other metrics that need a capacitance, with one warning naming the arrays and the tables, and their DC, gain, noise and swing results are unchanged. |
 | transit frequency `ft` | `GM`, and `CGG_TOT` or `CGG`, `CGSO` and `CGDO` | `ft` is not offered. `ft_est` is, when the table carries `CGG`, and the blocks' `ft_in` takes `ft` whenever the table can give it, else `ft_est` with a warning that it is optimistic, else is left out with a warning. |
-| mismatch | `avt`, `abeta` (Section 6.2) | Nothing changes at present, as `DesignKit` takes these as its own arguments either way. |
-| supply voltage | `vdd` | Nothing changes at present, as `DesignKit` and `moslut ui` take V<sub>DD</sub> as their own argument. |
+| mismatch | `avt`, `abeta` (Section 6.2) | `DesignKit` takes them from the table unless they are given as arguments, and with neither the mismatch figures raise `MissingQuantity` and the blocks leave them out with a warning. The Matching panel of `moslut ui` takes them only from the tables, so it says they are missing. |
+| supply voltage | `vdd` | `DesignKit` and `moslut ui` take V<sub>DD</sub> from the tables unless it is given (`VDD=` and `--vdd`). Without it `DesignKit` needs `VDD`, and the interface takes the largest V<sub>DS</sub> of the tables, with a note saying so. |
 | a calculator fact, a plotted quantity or an expression | the arrays it names | `calculate()` refuses the fact, and the plots refuse to draw the quantity, before anything is solved or drawn, with the arrays and the table named. |
 | NFET against PFET in `moslut.compare` | the arrays of each quantity, in both tables | The defaults of `compare_at()` and `compare_table()` take the total gate capacitance per width (`cgg_tot_w`) and `ft` when both tables can give them, else `cgg_w` and `ft_est` with a warning that they leave out the overlaps, else leave them out with a warning, and the other default quantities that either table lacks are left out with a warning too (which `compare_at()` gives in a `"warnings"` entry and `compare_table()` in each row), while one that is asked for by name is refused. `matched_current()` gives `cgg_ratio` and `ft_ratio` in the same order. |
 | noise densities | `STH`, `SFL` | They are not shown, and the noise figures of the blocks are the same either way, as those use the kit's γ. |

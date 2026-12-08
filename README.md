@@ -21,8 +21,7 @@ The method follows Silveira, Flandre and Jespers [1] and the systematic
 treatment in Jespers and Murmann [2]. A Process Design Kit (PDK) is
 described to moslut by a small profile, where the profiles for GF180MCU
 and SKY130 ship with it, and a table can also be written from any other
-simulator's output, while the default mismatch constants of `DesignKit`
-are still those of GF180MCU.
+simulator's output.
 
 ```python
 from moslut import MOSLUT, DesignKit
@@ -585,11 +584,16 @@ both widths.
 
 For GF180MCU, the threshold and current-factor coefficients are read
 from the PDK's statistical model rather than estimated, together with
-its effective mismatch area (L − 150 nm)(W + 100 nm), and these are the
-defaults of `DesignKit`, while the SKY130 profile gives none, so for
-SKY130 they have to be given to `DesignKit`. The mismatch describes
-random device-to-device variation only, while systematic process
-variation is handled by the corners.
+its effective mismatch area (L − 150 nm)(W + 100 nm), and they are
+given in the `gf180mcu` profile, so `moslut characterise` records them
+in each table and `DesignKit` takes them from there. The SKY130
+profile gives none, and neither do the tables built before the
+profiles, so for those the constants have to be given to `DesignKit`
+(as `avt_n`, `avt_p`, `abeta_n` and `abeta_p`, which also win over
+what a table records), and without them the mismatch figures are left
+out with a warning. The mismatch describes random device-to-device
+variation only, while systematic process variation is handled by the
+corners.
 
 ### Body effect
 
