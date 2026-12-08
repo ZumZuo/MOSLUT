@@ -20,6 +20,7 @@ confused.
 """
 
 import re
+import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -389,6 +390,106 @@ def discover(directory):
     return found
 
 
+def _canonical(corner):
+    """A corner's name in lower case, with typical's aliases as typical."""
+
+    lowered = str(corner).lower()
+
+    return _CORNER_ALIASES.get(lowered, lowered)
+
+
+def _tables_in(directory, technology, devices, corners):
+    """
+    The {corner: {"nfet": path, "pfet": path}} that discover() finds in
+    a folder, and {corner: [what is absent]} for each corner asked for
+    that it doesn't find. A corner asked for is found under its own name
+    or under any name of the same corner, as in "tt" for "typical".
+    """
+
+    found = discover(directory)
+    technology, pairs = found.choose(technology, devices=devices)
+
+    for note in found.notes:
+        warnings.warn(note, stacklevel=3)
+
+    paths = {
+        corner: {kind: info["path"] for kind, info in pair.items()}
+        for corner, pair in pairs.items()
+    }
+
+    if corners is None:
+        return paths, {}
+
+    chosen = {
+        kind: _device_name(next(iter(pairs.values()))[kind])
+        for kind in ("nfet", "pfet")
+    }
+
+    kept = {}
+    missing = {}
+
+    for corner in corners:
+        match = corner if corner in paths else next(
+            (
+                name for name in paths
+                if _canonical(name) == _canonical(corner)
+            ),
+            None,
+        )
+
+        if match is not None:
+            kept[match] = paths[match]
+            continue
+
+        # Either the corner has tables of other devices only, or it has
+        # one kind of device, or nothing at all.
+        at = found.tables[technology].get(corner)
+
+        if at is not None:
+            have = [kind for kind in at if chosen[kind] in at[kind]]
+        else:
+            have = [
+                kind for name, place, kind in found.unpaired
+                if (name, place) == (technology, corner)
+            ]
+
+        missing[corner] = [
+            f"{_shown(chosen[kind])} table"
+            for kind in ("nfet", "pfet")
+            if kind not in have
+        ]
+
+    return kept, missing
+
+
+def _tables_named(directory, pattern, corners):
+    """
+    The {corner: {"nfet": path, "pfet": path}} named by `pattern`, and
+    {corner: [absent paths]} for the corners whose files are not there.
+    """
+
+    if corners is None:
+        corners = GF180_CORNERS
+
+    paths = {}
+    missing = {}
+
+    for corner in corners:
+        named = {
+            device: directory / pattern.format(device=device, corner=corner)
+            for device in ("nfet", "pfet")
+        }
+
+        absent = [str(path) for path in named.values() if not path.exists()]
+
+        if absent:
+            missing[corner] = absent
+        else:
+            paths[corner] = named
+
+    return paths, missing
+
+
 class CornerSet:
     """
     One DesignKit per process corner, sharing a supply and constants.
@@ -424,72 +525,71 @@ class CornerSet:
         directory,
         *,
         VDD,
+        technology=None,
+        devices=None,
         corners=None,
-        pattern=DEFAULT_PATTERN,
+        pattern=None,
         nominal=None,
         require_all=False,
         **kit_options,
     ):
         """
-        Build a CornerSet from files named by `pattern`.
+        Build a CornerSet from the tables in a folder.
 
-        The pattern is formatted with `device` ("nfet"/"pfet") and
-        `corner`. Corners whose files are absent are skipped unless
-        require_all is set, so a partially characterised project still
-        works.
+        We find the tables by the technology, device and corner each one
+        records, with discover(), so they keep the names that moslut
+        characterise gives them, and `technology` and `devices` choose
+        between several as Discovery.choose() does. Whatever discover()
+        set aside or left out is given as a warning.
+
+        Given a `pattern`, we find the tables by their file names
+        instead, where the pattern is formatted with `device` ("nfet" or
+        "pfet") and `corner`, and DEFAULT_PATTERN is the naming of the
+        first-generation tables.
+
+        `corners` names the corners to load, and every corner found is
+        loaded when it is not given (with a pattern, the corners of
+        GF180_CORNERS). A corner whose tables are absent is listed in
+        `missing` and left out, unless require_all is set, so a
+        partially characterised project still works.
         """
 
         directory = Path(directory)
 
-        if corners is None:
-            corners = GF180_CORNERS
-
-        kits = {}
-        missing = {}
-
-        for corner in corners:
-            paths = {
-                device: directory
-                / pattern.format(device=device, corner=corner)
-                for device in ("nfet", "pfet")
-            }
-
-            absent = [
-                str(path)
-                for path in paths.values()
-                if not path.exists()
-            ]
-
-            if absent:
-                missing[corner] = absent
-                continue
-
-            kits[corner] = DesignKit(
-                nmos=MOSLUT.load(paths["nfet"]),
-                pmos=MOSLUT.load(paths["pfet"]),
-                VDD=VDD,
-                corner=corner,
-                **kit_options,
+        if pattern is None:
+            paths, missing = _tables_in(
+                directory, technology, devices, corners
             )
+        else:
+            if technology is not None or devices is not None:
+                raise ValueError(
+                    "technology and devices choose between the tables "
+                    "that are found by what they record, so they can't "
+                    "be given with a pattern."
+                )
+
+            paths, missing = _tables_named(directory, pattern, corners)
 
         if require_all and missing:
-            detail = "; ".join(
-                f"{corner}: {', '.join(paths)}"
-                for corner, paths in missing.items()
+            detail = ", ".join(
+                f"{corner} ({_spoken(absent)})"
+                for corner, absent in missing.items()
             )
 
+            raise ValueError(f"Missing corner databases: {detail}.")
+
+        if not paths:
             raise ValueError(
-                f"Missing corner databases -- {detail}"
+                f"No corner databases matched '{pattern}' under "
+                f"{directory}. Looked for corners {list(missing)}."
+                if pattern is not None
+                else f"None of the corners {list(missing)} is among the "
+                f"tables in {directory}."
             )
 
-        if not kits:
-            raise ValueError(
-                f"No corner databases matched "
-                f"'{pattern}' under {directory}. Looked for corners "
-                f"{list(corners)}."
-            )
-
-        self = cls(kits, nominal=nominal)
+        self = cls.from_tables(
+            paths, VDD=VDD, nominal=nominal, **kit_options
+        )
         self.missing = missing
 
         return self

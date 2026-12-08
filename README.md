@@ -515,6 +515,15 @@ corners = CornerSet.load("data", VDD=3.3)
 print_worst_case(worst_case(lambda kit: ota_5t(kit, ...), corners))
 ```
 
+`CornerSet.load` finds the tables in the folder by the technology,
+device and corner each one records, in the same way as the interface,
+so they keep the names that `moslut characterise` gives them. When the
+folder holds tables of several technologies, or of several NFET or
+PFET devices, we choose with `technology=` and `devices=` (for example
+`devices=["nfet_03v3", "pfet_03v3"]`), and `corners=` loads only the
+corners it names. The tables can also be found by their file names
+with `pattern=`, which is formatted with `{device}` and `{corner}`.
+
 ### Examples
 
 ```

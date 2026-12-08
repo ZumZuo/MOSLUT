@@ -483,7 +483,12 @@ def test_corner_set_skips_absent_corners(corner_dir):
     assert set(corners.missing) == {"fs", "sf"}
 
     with pytest.raises(ValueError, match="Missing corner databases"):
-        CornerSet.load(corner_dir, VDD=3.3, require_all=True)
+        CornerSet.load(
+            corner_dir,
+            VDD=3.3,
+            corners=("typical", "ff", "ss", "fs", "sf"),
+            require_all=True,
+        )
 
 
 def test_worst_case_reports_the_envelope(corner_dir):

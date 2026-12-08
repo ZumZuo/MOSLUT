@@ -1096,6 +1096,32 @@ g<sub>m</sub>/I<sub>D</sub> = 10 V⁻¹ and L = 1 µm spans 0.73 V to
 2/(g<sub>m</sub>/I<sub>D</sub>) and therefore a design input, so this
 invariant is a useful check on any corner run.
 
+### 14.3 Finding the tables
+
+`discover()` reads the small members of every `.npz` in a folder with
+`database.describe()`, which takes milliseconds per file, and groups
+the tables by the technology, corner and device each one records,
+where the device is the profile's device name, or the model when there
+is none. The interface and `CornerSet.load` both find their tables this
+way, so a table can have any name, and the tables that
+`moslut characterise` writes are found under the names it gives them.
+A table that doesn't record its corner, as the first-generation ones
+don't, takes it from its file name, but only when the name ends in a
+corner we know (`typical`, `tt`, `nom`, `typ`, `ff`, `ss`, `fs` or
+`sf`, in any case), as the last field of a name such as
+`my_nfet_lvt.npz` is just as often the flavour of the device.
+
+Two tables of the same technology, corner and device are taken as two
+copies of one table, so we keep the newer, which is the one with the
+newer schema, then the later `created`, then the later time its file
+was written, and note the other as set aside. Two different devices of
+one kind, such as the 3.3 V and the 6 V NFET of GF180MCU, are both
+kept, and as we can't tell which NFET goes with which PFET,
+`Discovery.choose()` and `CornerSet.load` need to be told with
+`devices=`, in the same way as `technology=` chooses between
+technologies. A corner that has only one kind of device is left out
+with a note.
+
 ---
 
 ## 15. Verification

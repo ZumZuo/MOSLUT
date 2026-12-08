@@ -493,3 +493,118 @@ def test_the_named_pattern_still_loads(tmp_path):
     corner_set = CornerSet.load(tmp_path, VDD=3.3, pattern=DEFAULT_PATTERN)
 
     assert list(corner_set) == ["typical"]
+
+
+# ----------------------------------------------------------------------
+# CornerSet.load finds the tables by what they record
+# ----------------------------------------------------------------------
+
+def _characterised(directory, profile, devices, corners, **meta):
+    """Tables under the names `moslut characterise <profile>` gives."""
+
+    for corner in corners:
+        for device in devices:
+            _device(
+                directory, f"{profile}_{device}_{corner}.npz", device, corner,
+                technology=profile, **meta,
+            )
+
+
+def test_load_finds_the_tables_that_characterise_writes(tmp_path):
+    _characterised(
+        tmp_path, "gf180mcu", ("nfet_03v3", "pfet_03v3"), ("typical", "ss"),
+    )
+
+    corner_set = CornerSet.load(tmp_path, VDD=3.3)
+
+    assert sorted(corner_set) == ["ss", "typical"]
+    assert corner_set.nominal == "typical"
+    assert corner_set["ss"].nmos.device == "nfet_03v3"
+    assert corner_set["ss"].pmos.device == "pfet_03v3"
+    assert corner_set.missing == {}
+
+
+def test_load_chooses_the_technology_and_the_devices(tmp_path):
+    _characterised(
+        tmp_path, "sky130", ("nfet_01v8", "nfet_01v8_lvt", "pfet_01v8"),
+        ("tt", "ff"),
+    )
+    _characterised(tmp_path, "gf180mcu", ("nfet_03v3", "pfet_03v3"), ("ss",))
+
+    with pytest.raises(ValueError, match="gf180mcu, sky130"):
+        CornerSet.load(tmp_path, VDD=1.8)
+
+    with pytest.raises(ValueError, match="2 nfet devices"):
+        CornerSet.load(tmp_path, VDD=1.8, technology="sky130")
+
+    corner_set = CornerSet.load(
+        tmp_path, VDD=1.8, technology="sky130", devices=["nfet_01v8_lvt"],
+    )
+
+    assert sorted(corner_set) == ["ff", "tt"]
+    assert corner_set.nominal == "tt"
+    assert corner_set["tt"].nmos.device == "nfet_01v8_lvt"
+
+
+def test_load_takes_the_rebuilt_tables_over_the_first_generation(tmp_path):
+    for device in ("nfet", "pfet"):
+        write_lut(
+            tmp_path / f"gf180_{device}_3v3_typical.npz",
+            device_type=device,
+            model=f"{device}_03v3",
+            technology="gf180mcu",
+            corner="unspecified",
+        )
+
+    _characterised(
+        tmp_path, "gf180mcu", ("nfet_03v3", "pfet_03v3"), ("typical",),
+    )
+
+    with pytest.warns(UserWarning) as caught:
+        corner_set = CornerSet.load(tmp_path, VDD=3.3)
+
+    assert [str(warning.message) for warning in caught] == [
+        f"gf180_{device}_3v3_typical.npz was set aside, as "
+        f"gf180mcu_{device}_03v3_typical.npz is the same table and newer."
+        for device in ("nfet", "pfet")
+    ]
+
+    assert corner_set["typical"].nmos.path.name == (
+        "gf180mcu_nfet_03v3_typical.npz"
+    )
+
+
+def test_load_finds_a_corner_asked_for_under_another_of_its_names(tmp_path):
+    _characterised(
+        tmp_path, "gf180mcu", ("nfet_03v3", "pfet_03v3"), ("typical", "ff"),
+    )
+
+    corner_set = CornerSet.load(tmp_path, VDD=3.3, corners=["TT", "ss"])
+
+    assert list(corner_set) == ["typical"]
+    assert corner_set.missing == {
+        "ss": ["nfet_03v3 table", "pfet_03v3 table"],
+    }
+
+    with pytest.raises(
+        ValueError,
+        match=r"Missing corner databases: ss \(nfet_03v3 table and "
+        r"pfet_03v3 table\)\.",
+    ):
+        CornerSet.load(
+            tmp_path, VDD=3.3, corners=["typical", "ss"], require_all=True,
+        )
+
+    with pytest.raises(ValueError, match=r"None of the corners \['ss'\]"):
+        CornerSet.load(tmp_path, VDD=3.3, corners=["ss"])
+
+
+def test_a_pattern_is_not_given_with_a_technology(tmp_path):
+    from moslut.corners import DEFAULT_PATTERN
+
+    _pair(tmp_path, "gf180_{device}_3v3_typical.npz")
+
+    with pytest.raises(ValueError, match="can't be given with a pattern"):
+        CornerSet.load(
+            tmp_path, VDD=3.3, pattern=DEFAULT_PATTERN, technology="synthetic"
+        )
