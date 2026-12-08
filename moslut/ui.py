@@ -324,6 +324,19 @@ BLOCK_ORDER = [
     "telescopic_ota",
 ]
 
+# What the page calls each block, where BLOCK_ORDER holds the names that
+# moslut.blocks and the requests use.
+BLOCK_NAMES = {
+    "current_mirror": "Current mirror",
+    "diode_load": "Diode load",
+    "common_source": "Common-source stage",
+    "source_follower": "Source follower",
+    "differential_pair": "Differential pair",
+    "cascode_stage": "Cascode stage",
+    "ota_5t": "Five-transistor OTA",
+    "telescopic_ota": "Telescopic OTA",
+}
+
 PLOT_KINDS = {
     "vs_gmid": "Quantity vs gm/ID",
     "vs_length": "Quantity vs length",
@@ -591,6 +604,7 @@ class Session:
             "nominal": corners.nominal,
             "devices": panels,
             "blocks": BLOCK_ORDER,
+            "block_names": BLOCK_NAMES,
             "block_forms": block_forms(VDD, lengths),
             "plot_kinds": PLOT_KINDS,
             "slot_variables": list(SLOT_VARIABLES),
@@ -4878,6 +4892,7 @@ class Api:
 
         return {
             "topology": result.get("topology", name),
+            "title": BLOCK_NAMES.get(name, name),
             "sections": sections,
             "devices": devices,
             "device_labels": device_labels,
@@ -5140,6 +5155,7 @@ class Api:
 
         return {
             "topology": summary["topology"],
+            "title": BLOCK_NAMES.get(name, name),
             "corners": list(summary["corners"]),
             "nominal": summary["nominal_corner"],
             "sections": sections,

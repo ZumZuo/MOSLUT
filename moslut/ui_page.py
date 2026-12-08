@@ -1234,8 +1234,9 @@ function buildForms() {
   });
 
   const blockPick = el("block-pick");
+  const blockName = b => escapeHtml((STATE.block_names || {})[b] || b);
   blockPick.innerHTML = STATE.blocks.map(b =>
-    `<option value="${b}"${b === "ota_5t" ? " selected" : ""}>${b}</option>`).join("");
+    `<option value="${b}"${b === "ota_5t" ? " selected" : ""}>${blockName(b)}</option>`).join("");
 
   const cornerPick = el("corner-pick");
   cornerPick.innerHTML = blockPick.innerHTML;
@@ -1630,7 +1631,7 @@ async function runBlock() {
 
     const r = await api("block", {block: name, values, corner});
 
-    let html = `<p class="muted">${escapeHtml(r.topology)}</p>` + sections(r.sections);
+    let html = `<p class="muted">${escapeHtml(r.title || r.topology)}</p>` + sections(r.sections);
 
     const devices = Object.entries(r.devices);
 
@@ -2779,7 +2780,7 @@ async function runCorners() {
     const name = el("corner-pick").value;
     const r = await api("corners", {block: name, values: readForm("corner-form")});
 
-    let html = `<p class="muted">${escapeHtml(r.topology)} across
+    let html = `<p class="muted">${escapeHtml(r.title || r.topology)} across
       ${r.corners.map(escapeHtml).join(", ")} (nominal ${escapeHtml(r.nominal)})</p>`;
 
     if (r.corners.length < 2) {

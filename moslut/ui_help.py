@@ -171,7 +171,7 @@ PAGE_FIELDS = {
         "Topology",
         "The building block to analyse, which has a form of its own "
         "beneath.",
-        "choice", "ota_5t", "block-fill",
+        "choice", "Five-transistor OTA", "block-fill",
     ),
     "plot.device": _field(
         "Device",
@@ -243,7 +243,7 @@ PAGE_FIELDS = {
         "Topology",
         "The building block to run at every corner, with the form of "
         "Circuit blocks beneath.",
-        "choice", "ota_5t", "corner-fill",
+        "choice", "Five-transistor OTA", "corner-fill",
     ),
     "corner": _CORNER,
 }
