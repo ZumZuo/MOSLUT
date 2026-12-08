@@ -126,6 +126,38 @@ def test_the_pdk_root_comes_from_the_option_the_profile_or_the_environment(
     assert str(profile.root("/given")) == "/given"
 
 
+def test_the_local_pdk_root_is_absolute_wherever_ngspice_runs(
+    tmp_path, monkeypatch
+):
+    # ngspice runs in a folder of its own, so a relative path in a deck
+    # points nowhere. A relative --pdk-root or PDK_ROOT is taken from
+    # the current folder, and a relative pdk_root in the profile from
+    # the profile's own folder, while root() keeps the path as it is
+    # written, for a Spectre deck that may run on another machine.
+    (tmp_path / "work").mkdir()
+    (tmp_path / "profiles").mkdir()
+
+    monkeypatch.chdir(tmp_path / "work")
+    monkeypatch.setenv("PDK_ROOT", "env_pdks")
+
+    profile = pdk.load(_write(tmp_path / "profiles"))
+
+    assert profile.local_root() == tmp_path / "work" / "env_pdks"
+    assert profile.local_root("../pdks") == tmp_path / "pdks"
+    assert str(profile.local_root("/abs/pdks")) == "/abs/pdks"
+    assert str(profile.root()) == "env_pdks"
+
+    text = PROFILE.replace(
+        'description = "a profile for the tests"',
+        'description = "a profile for the tests"\npdk_root = "../pdks"',
+    )
+    profile = pdk.load(_write(tmp_path / "profiles", text))
+
+    assert profile.local_root() == tmp_path / "pdks"
+    assert profile.local_root("given") == tmp_path / "work" / "given"
+    assert str(profile.root()) == "../pdks"
+
+
 @pytest.mark.parametrize(
     "change, message",
     [

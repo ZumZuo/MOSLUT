@@ -1242,7 +1242,7 @@ def characterise(
     meta = profile.table_meta(device, corner, "ngspice")
     setup.section(corner)
 
-    root = profile.root(pdk_root)
+    root = profile.local_root(pdk_root)
 
     if not root.is_dir():
         raise ValueError(f"The PDK folder {root} doesn't exist.")

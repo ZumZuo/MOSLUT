@@ -8,6 +8,8 @@ simulator, so the same profile can drive ngspice on an open PDK and
 Spectre on the same or another kit. A profile has these tables:
 
     [pdk]                 name, description and, optionally, pdk_root
+                          (which ngspice takes from the folder of the
+                          profile file when it is relative)
     [defaults]            values every device takes unless it sets its
                           own, which are temperature and corners
     [devices.<name>]      one per device, with its type ("nfet" or
@@ -272,6 +274,25 @@ class Profile:
             f"installed. Set PDK_ROOT, pass --pdk-root, or set pdk_root in "
             f"the profile's [pdk] table."
         )
+
+    def local_root(self, override=None):
+        """
+        The folder the PDK is installed in on this machine, as root()
+        finds it, but as an absolute path, which the ngspice decks need,
+        as ngspice runs in a folder of its own. A relative pdk_root in
+        the profile is taken from the folder of the profile file, and a
+        relative `override` or PDK_ROOT from the current folder.
+
+        root() itself gives the path as it is written, as the Spectre
+        deck may name a folder on another machine.
+        """
+
+        root = self.root(override)
+
+        if not root.is_absolute() and not override and self.pdk_root:
+            root = self.path.parent / root
+
+        return Path(os.path.abspath(root))
 
 
 # ----------------------------------------------------------------------

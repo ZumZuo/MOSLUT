@@ -864,3 +864,23 @@ def test_a_run_stopped_by_a_signal_leaves_no_ngspice_behind(
 
             except ProcessLookupError:
                 pass
+
+
+@needs_only_ngspice
+def test_a_relative_pdk_folder_is_found_from_where_it_was_given(
+    tmp_path, monkeypatch
+):
+    from moslut import pdk_tools
+
+    profile = _toy(tmp_path)
+    monkeypatch.chdir(tmp_path)
+
+    probed, = pdk_tools.probe(profile, "nch", pdk_root="pdk")
+
+    assert probed.ok, probed.lines()
+
+    table = characterise(
+        profile, "nch", "tt", pdk_root="pdk", out_dir="out", verbose=False,
+    )
+
+    assert MOSLUT(table).device == "nch"

@@ -286,7 +286,8 @@ _TEMPLATE_HEAD = '''\
 name = "<short name, which goes into the table file names>"
 description = "<one line about the PDK>"
 # The folder the PDK is installed in. Leave it out to use PDK_ROOT or
-# the --pdk-root option.
+# the --pdk-root option. For ngspice, a relative path is taken from the
+# folder of this file.
 # pdk_root = "/path/to/pdks"
 
 [defaults]
@@ -928,7 +929,7 @@ def probe(profile, device=None, *, pdk_root=None, corner=None,
 
     profile = profile if isinstance(profile, pdk.Profile) else pdk.load(profile)
     setup = profile.simulator("ngspice")
-    root = profile.root(pdk_root)
+    root = profile.local_root(pdk_root)
 
     executable = find_ngspice(ngspice)
 
