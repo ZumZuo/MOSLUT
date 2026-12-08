@@ -2017,6 +2017,9 @@ def _quantity_ranges(lut):
         "L": [float(lut.L[0]), float(lut.L[-1])],
         "gm/ID": [5.0, 25.0],
         "V*": [0.08, 0.4],
+        # The widths a row may give (see _limits()), which the page
+        # keeps a width it fills in inside.
+        "W": [_narrowest(lut)[0], WIDEST],
     })
 
     return ranges

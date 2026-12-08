@@ -1443,11 +1443,14 @@ function fullRange(variable) {
 
   // A current or a width has no range of its own in the table, as it
   // is the current density that does. Held together with the other
-  // one, the density's span says what this one can reach.
+  // one, the density's span says what this one can reach, and a width
+  // is kept inside the widths the server takes.
   if (variable === "ID" || variable === "W") {
     const density = ranges.id_w;
     const width = pinned("W");
     const current = pinned("ID");
+    const widths = ranges.W || [0, Infinity];
+    const within = w => Math.min(Math.max(w, widths[0]), widths[1]);
 
     if (variable === "ID" && density) {
       // With no width held, it is the characterised device's own.
@@ -1456,7 +1459,8 @@ function fullRange(variable) {
     }
 
     if (variable === "W" && density && current !== null) {
-      return eng(current / density[1] + offset) + ":" + eng(current / density[0] + offset);
+      return eng(within(current / density[1] + offset)) + ":" +
+        eng(within(current / density[0] + offset));
     }
 
     return "1u:100u";

@@ -954,3 +954,16 @@ def test_the_page_suggests_expressions_that_read_the_physical_cgd():
     )
     assert 'id="yexpr" placeholder="gm/cgd_tot"' in PAGE
     assert "<b>gm/cgd</b>" not in PAGE
+
+
+def test_a_width_the_page_fills_in_stays_inside_what_a_row_takes(api):
+    lut = api.session.lut("nfet")
+    ranges = api.state({})["devices"]["nfet"]["ranges"]
+
+    assert ranges["W"] == [lut.L[0] / 2, ui.WIDEST]
+
+    filled = _function("fullRange")
+
+    assert "const widths = ranges.W || [0, Infinity];" in filled
+    assert "eng(within(current / density[1] + offset))" in filled
+    assert "eng(within(current / density[0] + offset))" in filled
