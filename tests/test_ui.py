@@ -7,7 +7,9 @@ data and no network.
 
 import http.client
 import json
+import os
 import queue
+import signal
 import socket
 import subprocess
 import sys
@@ -1919,6 +1921,54 @@ def test_the_demo_folder_is_removed_when_the_server_stops(monkeypatch):
         str(warning.message) for warning in caught
         if issubclass(warning.category, ResourceWarning)
     ] == []
+
+
+@pytest.mark.skipif(os.name != "posix", reason="SIGTERM and SIGHUP stop a POSIX process")
+@pytest.mark.parametrize("name", ["SIGTERM", "SIGHUP"])
+def test_the_demo_folder_is_removed_when_the_server_is_killed(tmp_path, name):
+    # kill and a closed terminal end the server without a
+    # KeyboardInterrupt, and they used to leave the folder in the
+    # temporary directory.
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+
+    process = subprocess.Popen(
+        [
+            sys.executable, "-m", "moslut.ui",
+            "--demo", "--no-browser", "--port", str(port),
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        env=dict(os.environ, TMPDIR=str(tmp_path)),
+    )
+
+    try:
+        printed = []
+
+        for line in process.stdout:
+            printed.append(line)
+
+            if "Ctrl+C" in line:
+                break
+
+        assert [path.name[:12] for path in tmp_path.iterdir()] == [
+            "moslut-demo-"
+        ], printed
+
+        process.send_signal(getattr(signal, name))
+        process.wait(timeout=30.0)
+
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+
+        process.stdout.close()
+
+    assert process.returncode == 128 + getattr(signal, name)
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_the_cli_passes_demo_and_technology_to_the_interface(monkeypatch):

@@ -27,6 +27,7 @@ import io
 import json
 import math
 import re
+import signal
 import sys
 import threading
 import traceback
@@ -4144,28 +4145,41 @@ def serve(
     before any table is built.
     """
 
-    if demo:
-        import tempfile
+    from .characterise import _catch_stop_signals
 
-        from .synthetic import write_demo
+    # SIGTERM and SIGHUP (kill, or the terminal being closed) become
+    # SystemExit while the server runs, as characterise does, so that
+    # they close the server and remove the demo's folder as Ctrl+C does,
+    # where they used to end Python with neither.
+    handlers = _catch_stop_signals()
 
-        # The folder is removed once the server stops, however it stops,
-        # rather than left to the garbage collector.
-        with tempfile.TemporaryDirectory(prefix="moslut-demo-") as scratch:
-            write_demo(scratch)
+    try:
+        if demo:
+            import tempfile
 
-            return _serve(
-                Path(scratch), port, VDD, open_browser,
-                technology=None, demo=True,
-            )
+            from .synthetic import write_demo
 
-    if data_dir is None:
-        data_dir = default_data_dir()
+            # The folder is removed once the server stops, however it
+            # stops, rather than left to the garbage collector.
+            with tempfile.TemporaryDirectory(prefix="moslut-demo-") as scratch:
+                write_demo(scratch)
 
-    return _serve(
-        data_dir, port, VDD, open_browser,
-        technology=technology, demo=False,
-    )
+                return _serve(
+                    Path(scratch), port, VDD, open_browser,
+                    technology=None, demo=True,
+                )
+
+        if data_dir is None:
+            data_dir = default_data_dir()
+
+        return _serve(
+            data_dir, port, VDD, open_browser,
+            technology=technology, demo=False,
+        )
+
+    finally:
+        for number, handler in handlers.items():
+            signal.signal(number, handler)
 
 
 def _serve(data_dir, port, VDD, open_browser, *, technology, demo):

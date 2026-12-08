@@ -428,7 +428,8 @@ when the folder holds tables of several, and tables of more than one
 NFET or PFET device of a technology need a folder each, as the interface
 can't tell which goes with which), `--vdd` overrides the supply
 the tables record, `--demo` serves a synthetic pair of devices instead,
-`--port` sets the port and `--no-browser` keeps it from opening a
+from a temporary folder that is removed when the server stops, whether
+by Ctrl+C, `kill` or a terminal that was closed, `--port` sets the port and `--no-browser` keeps it from opening a
 window. The first request loads the databases, which takes about ten
 seconds and 1.5 GB of memory for one corner.
 
