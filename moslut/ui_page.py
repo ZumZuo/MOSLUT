@@ -2316,7 +2316,14 @@ function mismatchText(c) {
   }
 
   return `Mismatch A_VT ${nText === null ? "no mismatch data" : nText + " mV&middot;um"} (N) / ` +
-    `${pText === null ? "no mismatch data" : pText} (P). `;
+    `${pText === null ? "no mismatch data" : pText + " mV&middot;um"} (P). `;
+}
+
+// One figure when both devices' tables share it, and one for each
+// otherwise, as a profile may give each device its own grid and width.
+function perDevice(nText, pText) {
+  if (nText === pText) return nText;
+  return `${nText || "not recorded"} (N), ${pText || "not recorded"} (P)`;
 }
 
 async function boot() {
@@ -2336,36 +2343,57 @@ async function boot() {
   const p = STATE.devices.pfet;
 
   // The header says what the tables say about themselves, and a field
-  // a table doesn't give is left out.
+  // a table doesn't give is left out, as is the "unspecified" that a
+  // table recording no technology is read as.
+  const technology = STATE.technology === "unspecified" ? "" : STATE.technology;
   const names = [n, p].map(d => d.device || d.model).filter(Boolean);
-  const where = [STATE.technology, n.corner].filter(Boolean);
+  const where = [technology, n.corner].filter(Boolean);
 
   document.title = ["MOS LUT", ...where].join(" \u00b7 ");
 
   el("subtitle").innerHTML = STATE.demo
     ? "Synthetic demonstration device, not a real process. " +
       "Build tables of your own with <b>moslut characterise</b>."
-    : `gm/ID design for ${escapeHtml(STATE.technology)}, without writing any code`;
+    : technology
+      ? `gm/ID design for ${escapeHtml(technology)}, without writing any code`
+      : "gm/ID design without writing any code";
 
   const vddFrom = {
     given: "", tables: "", VDS: " (the largest VDS, as the tables don't give it)",
   }[STATE.VDD_from] || "";
 
+  const lengths = d => `${(d.axes.L.min * 1e6).toFixed(3)}&ndash;` +
+    `${(d.axes.L.max * 1e6).toFixed(3)} um (${d.axes.L.count})`;
+  const drains = d => `${d.axes.VDS.min.toFixed(2)}&ndash;${d.axes.VDS.max.toFixed(2)} V`;
+  const celsius = d => d.temperature !== undefined ? `${d.temperature} &deg;C` : "";
+  const temperature = perDevice(celsius(n), celsius(p));
+
+  // The parts are only physical when both tables carry them.
+  const overlaps = n.extended && p.extended ? ""
+    : n.extended ? " (N)" : p.extended ? " (P)" : null;
+
   el("status").innerHTML =
-    `<b>${escapeHtml(STATE.technology)}</b> at ${STATE.VDD} V${vddFrom} &middot; ` +
+    (technology ? `<b>${escapeHtml(technology)}</b> at ` : "VDD ") +
+    `${STATE.VDD} V${vddFrom} &middot; ` +
     (names.length ? `${names.map(escapeHtml).join(" / ")} &middot; ` : "") +
-    (n.temperature !== undefined ? `${n.temperature} &deg;C &middot; ` : "") +
-    `L ${(n.axes.L.min * 1e6).toFixed(3)}&ndash;${(n.axes.L.max * 1e6).toFixed(3)} um ` +
-    `(${n.axes.L.count}) &middot; VDS ${n.axes.VDS.min.toFixed(2)}&ndash;${n.axes.VDS.max.toFixed(2)} V &middot; ` +
-    `corners: <b>${STATE.corners.map(escapeHtml).join(", ")}</b> &middot; ${n.dtype}` +
-    (n.extended ? " &middot; <b>overlap and junction capacitance included</b>" : "") +
+    (temperature ? `${temperature} &middot; ` : "") +
+    `L ${perDevice(lengths(n), lengths(p))} &middot; ` +
+    `VDS ${perDevice(drains(n), drains(p))} &middot; ` +
+    `corners: <b>${STATE.corners.map(escapeHtml).join(", ")}</b> &middot; ` +
+    perDevice(n.dtype, p.dtype) +
+    (overlaps !== null
+      ? ` &middot; <b>overlap and junction capacitance included${overlaps}</b>` : "") +
     (STATE.notes.length
       ? `<br>${STATE.notes.map(escapeHtml).join("<br>")}` : "");
 
+  const um = value => `${(value * 1e6).toFixed(3)} um`;
+
   el("footer").innerHTML =
-    `W drawn ${(n.W * 1e6).toFixed(3)} um, effective ` +
-    `${(n.W_eff * 1e6).toFixed(3)} um (NFET) and ` +
-    `${(p.W_eff * 1e6).toFixed(3)} um (PFET). ` +
+    (n.W === p.W
+      ? `W drawn ${um(n.W)}, effective ${um(n.W_eff)} (NFET) and ` +
+        `${um(p.W_eff)} (PFET). `
+      : `W drawn ${um(n.W)} (NFET) and ${um(p.W)} (PFET), effective ` +
+        `${um(n.W_eff)} and ${um(p.W_eff)}. `) +
     mismatchText(STATE.constants) +
     `Databases in ${escapeHtml(STATE.data_dir)}.`;
 

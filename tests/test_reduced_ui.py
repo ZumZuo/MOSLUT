@@ -1408,7 +1408,8 @@ def test_the_page_escapes_what_comes_from_a_file():
     # The corners, the models and the failures name files and tables.
     assert "${r.corners.map(escapeHtml)" in PAGE
     assert "names.map(escapeHtml)" in PAGE
-    assert "${escapeHtml(STATE.technology)}" in PAGE
+    assert "${escapeHtml(technology)}" in PAGE
+    assert "${STATE.technology}" not in PAGE
     assert "STATE.notes.map(escapeHtml)" in PAGE
     assert "${escapeHtml(c)}</b>: ${escapeHtml(m)}" in PAGE
     assert 'value="${escapeHtml(o)}"' in PAGE
@@ -1755,3 +1756,22 @@ def test_the_pages_default_length_comes_from_the_tables():
     assert '{var: "L", value: DEFAULT_L}' in PAGE
     assert "DEFAULT_L = d.L;" in PAGE
     assert "Math.max(n.L.min, p.L.min)" in PAGE
+
+
+def test_the_header_and_footer_give_each_devices_own_figures():
+    # A profile may give each device its own width and grid, and the
+    # header and footer used to give the NFET's for both.
+    from moslut.ui_page import PAGE
+
+    assert "perDevice(lengths(n), lengths(p))" in PAGE
+    assert "perDevice(drains(n), drains(p))" in PAGE
+    assert "perDevice(celsius(n), celsius(p))" in PAGE
+    assert "W drawn ${um(n.W)} (NFET) and ${um(p.W)} (PFET)" in PAGE
+
+    # Both A_VT values carry their unit.
+    assert 'pText + " mV&middot;um"' in PAGE
+
+    # A table that records no technology is read as "unspecified",
+    # which the header leaves out rather than name.
+    assert 'STATE.technology === "unspecified" ? ""' in PAGE
+
