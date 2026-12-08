@@ -1725,6 +1725,12 @@ def test_calculator_without_a_size_says_so(api):
 
     assert any("characterised W" in note for note in result["notes"])
 
+    # It names the physical gate capacitance as one that would size the
+    # device, as sizing by the intrinsic cgg gives a device whose gate
+    # capacitance is larger than asked for.
+    (unsized,) = [note for note in result["notes"] if "No size" in note]
+    assert "(ID, W, gm, cgg_tot, ...)" in unsized
+
     by_section = {sec["title"]: sec for sec in result["sections"]}
 
     assert "characterised W" in by_section["Operating point"]["note"]

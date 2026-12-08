@@ -719,7 +719,7 @@ def _count_message(bias, facts, standing):
         return (
             "L is not set: give it, or a second width-independent "
             "quantity (gm/gds, fT, ...) or a second size quantity (ID "
-            "with W, gm with Cgg, ...) and the length is solved from it."
+            "with W, gm with cgg_tot, ...) and the length is solved from it."
         )
 
     return (

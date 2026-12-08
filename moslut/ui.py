@@ -4204,7 +4204,7 @@ def _calculation_report(cases, expressions=()):
 
     if not width_given:
         notes.append(
-            f"No size was given (ID, W, gm, Cgg, ...), so currents, "
+            f"No size was given (ID, W, gm, cgg_tot, ...), so currents, "
             f"conductances, capacitances and charges are for the "
             f"characterised W = {width}, where each scales with W and "
             f"r<sub>o</sub> with 1/W. Ratios, densities, voltages and "
