@@ -672,12 +672,26 @@ def test_a_bsim3_device_gives_a_table_without_what_it_lacks(tmp_path, device):
         out_dir=tmp_path / "out", verbose=False,
     )
 
-    assert not database.check(table).errors
+    report = database.check(table)
+
+    assert not report.errors
 
     lut = MOSLUT(table)
 
     assert {"id", "gm", "gds", "vth", "cgg"} <= set(lut.primitives)
     assert not {"vov", "cgb", "qs"} & set(lut.primitives)
+
+    # Only part of the matrix, so check() says that the blocks leave out
+    # the bandwidths that need the rest.
+    (capacitance,) = [
+        detail for feature, _, detail in report.offers
+        if feature.startswith("terminal capacitances")
+    ]
+
+    assert capacitance.endswith(
+        "there is no cdb_tot or csb_tot, so the blocks leave out those "
+        "that need them"
+    )
 
     with np.load(table) as data:
         assert np.all(data["ID"][:, 0, -1, -1] > 0)

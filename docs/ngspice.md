@@ -468,4 +468,6 @@ to do about each, are:
   means that the table won't carry that array, and the features that
   need it will say so. This is expected for older models, as BSIM3,
   for example, has no vgsteff, vdseff, isub or qinv and lacks several
-  of the capacitances under these names.
+  of the capacitances under these names, so its table has no cdb or csb
+  and the blocks leave out the bandwidths that need them, which
+  `moslut check` says.

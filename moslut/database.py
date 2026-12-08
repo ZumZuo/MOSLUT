@@ -1306,14 +1306,22 @@ def _offers(lut):
         rows.append((capacitance, True, detail))
 
     elif intrinsic and not physical:
-        rows.append(
-            (
-                capacitance,
-                False,
-                "only the intrinsic matrix without the overlap or "
-                "junction terms, so bandwidths come out optimistic",
-            )
+        detail = (
+            "only the intrinsic matrix without the overlap or junction "
+            "terms, so bandwidths come out optimistic"
         )
+
+        # A table from plain BSIM3 cards has only part of the matrix,
+        # with no cdb or csb, and the blocks then leave out the
+        # bandwidths that need them rather than give an optimistic one.
+        if absent:
+            detail += (
+                f", and there is no {_and_list(absent, 'or')}, so the "
+                f"blocks leave out those that need "
+                f"{'it' if len(absent) == 1 else 'them'}"
+            )
+
+        rows.append((capacitance, False, detail))
 
     elif physical:
         detail = _and_list(physical)

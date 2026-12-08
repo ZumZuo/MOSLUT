@@ -986,6 +986,50 @@ def test_check_offers_mismatch_only_with_both_pelgrom_coefficients(tmp_path):
     assert mismatch({"avt": 5e-9}) == NO_PELGROM
 
 
+# What ngspice gives for a device of plain BSIM3 cards: the rows of the
+# gate, the drain and the bulk against the gate, the drain and the
+# source, and no cgb, cdb, csb, source row, overlaps or junctions.
+BSIM3_ARRAYS = (
+    "ID", "VTH", "VDSAT", "GM", "GDS", "GMB",
+    "CGG", "CGD", "CGS", "CDG", "CDD", "CDS", "CBG", "CBD", "CBS",
+    "QG", "QD", "QB",
+)
+
+
+def test_check_says_that_the_blocks_leave_out_what_a_partial_matrix_lacks(
+    tmp_path,
+):
+    from moslut import blocks
+    from moslut.design import DesignKit
+
+    path = _write(tmp_path / "bsim3.npz", keep=BSIM3_ARRAYS)
+
+    offers = {
+        feature: (available, detail)
+        for feature, available, detail in database.check(path).offers
+    }
+
+    assert offers[FEATURES[4]] == (
+        False,
+        "only the intrinsic matrix without the overlap or junction terms, "
+        "so bandwidths come out optimistic, and there is no cdb_tot or "
+        "csb_tot, so the blocks leave out those that need them",
+    )
+
+    # The blocks do leave them out, where check() used to say only that
+    # they come out optimistic.
+    lut = MOSLUT(path)
+    kit = DesignKit(nmos=lut, pmos=lut, VDD=3.3)
+
+    result = blocks.common_source(
+        kit, load="current_source", ID=50e-6, gm_id=12.0, L=1e-6,
+        CL=1e-12, V_out_dc=1.5, gm_id_load=10.0, L_load=1e-6,
+    )
+
+    assert not {"C_out", "f_3db", "GBW"} & set(result)
+    assert any("lacks cdb_tot" in warning for warning in result["warnings"])
+
+
 # ----------------------------------------------------------------------
 # check(): numbers that look wrong
 # ----------------------------------------------------------------------

@@ -585,7 +585,10 @@ to within 2 % at every node of the blocks. A table may instead hold the
 total capacitances, which is how the Spectre path stores them, and there
 the blocks add up the terminal totals at each node, which overstates a
 drain in saturation, and say so, while on a table with no capacitance at
-all the blocks leave their bandwidth figures out and say so. The transit
+all the blocks leave their bandwidth figures out and say so. A table
+from plain BSIM3 cards lies in between, as ngspice gives only part of
+the matrix for them, with no cdb or csb, so the blocks leave out the
+bandwidths that need those, which `moslut check` names. The transit
 frequency of the blocks, `ft_in`, and the gate capacitance of
 `design.cap()` are taken from the total gate capacitance on every table
 that can give it.
