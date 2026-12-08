@@ -961,8 +961,9 @@ _SI_UNITS = {
     "W": "m", "W_eff": "m", "W_in": "m", "W_out": "m", "W_load": "m",
     "W_tail": "m", "W_cas": "m", "W_unit": "m", "W_in_eff": "m",
     "W_out_eff": "m", "W_char": "m", "W_char_eff": "m",
-    "W_offset": "m",
+    "W_offset": "m", "W_load_cas": "m",
     "L": "m", "L_in": "m", "L_load": "m", "L_tail": "m", "L_cas": "m",
+    "L_load_cas": "m",
     "ID": "A", "ID_in": "A", "ID_out": "A", "ID_tail": "A",
     "ID_branch": "A", "ID_out_ideal": "A", "id": "A", "isub": "A",
     "gm": "S", "gds": "S", "gmb": "S", "Gm": "S", "G_out": "S",
@@ -994,7 +995,7 @@ _VOLT_KEYS = {
     "V_shift", "V_headroom_in", "output_compliance", "swing",
     "output_swing", "V_diff_linear", "V_in_dc",
     "V_out", "V_drain", "VDS_in", "VDS_out", "V_stack_required",
-    "V_headroom_spare", "V_gs",
+    "V_headroom_spare", "V_gs", "VSB_cas",
 }
 
 # These are also in volts, but small ones, and as a fixed four decimals
@@ -1038,6 +1039,7 @@ _DENSITY_UNITS = {
 _WIDE_PRECISION = {
     "W", "W_eff", "W_char", "W_char_eff", "W_in", "W_out", "W_unit",
     "W_load", "W_tail", "W_cas", "W_in_eff", "W_out_eff", "W_offset",
+    "W_load_cas",
 }
 
 
