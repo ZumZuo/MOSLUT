@@ -270,8 +270,8 @@ and received, and it is never returned as a shortened array.
 ### 3.1 Axis recovery
 
 The PFET bench is the mirror of the NFET bench, where the source sits
-at the upper rail and the gate and drain are driven below it, so the
-node voltages are negative. A single sign (−1 for the PFET), applied
+at ground and the gate and drain are driven below it, so the node
+voltages are negative. A single sign (−1 for the PFET), applied
 when recovering the axes, is the entire difference between the two
 devices:
 
