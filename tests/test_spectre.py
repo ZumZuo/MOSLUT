@@ -678,6 +678,15 @@ def test_the_pdk_root_comes_from_the_profile_then_from_pdk_root(tmp_path, monkey
         spectre.write_deck(tmp_path / "plain.toml", "nfet_03v3")
 
 
+def test_a_sweep_of_more_than_999_values_is_refused(tmp_path):
+    many = [round(0.001 * i, 6) for i in range(1000)]
+    path = tmp_path / "many.toml"
+    path.write_text(_profile_text().replace(f"VGS = {VGS!r}", f"VGS = {many!r}"))
+
+    with pytest.raises(ValueError, match="1000 values of VGS, and the Spectre deck takes at most 999"):
+        spectre.write_deck(path, "nfet_03v3", pdk_root="/pdk")
+
+
 def test_a_corner_the_spectre_setup_lacks_is_refused(profile):
     with pytest.raises(ValueError, match="corner"):
         spectre.write_deck(profile, "nfet_03v3", "ss", pdk_root="/pdk")

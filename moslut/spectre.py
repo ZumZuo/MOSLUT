@@ -135,7 +135,9 @@ _GS, _DS, _SB, _L = "moslut_gs", "moslut_ds", "moslut_sb", "moslut_l"
 # plot names it makes from them.
 _SWEEPS = ("swsb", "swds", "swgs")
 
-# Spectre's own limit on a sweep's index is three digits.
+# We keep each list to 999 values as a precaution, as the plot names we
+# have seen give a sweep's index in three digits and we don't know what
+# Spectre writes beyond that.
 _MOST_VALUES = 999
 
 
@@ -243,8 +245,8 @@ def _body(profile, device, setup, corner, root):
     for axis, values in (("VSB", device.VSB), ("VDS", device.VDS), ("VGS", device.VGS)):
         if len(values) > _MOST_VALUES:
             raise ValueError(
-                f"{device.name} has {len(values)} values of {axis}, and a "
-                f"Spectre sweep takes at most {_MOST_VALUES}."
+                f"{device.name} has {len(values)} values of {axis}, and the "
+                f"Spectre deck takes at most {_MOST_VALUES} per sweep."
             )
 
     lines = [
