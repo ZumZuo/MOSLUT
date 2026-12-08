@@ -515,6 +515,29 @@ def test_a_quantity_that_is_not_there_is_named(profile, tmp_path):
         assert "VTH" not in table.files
 
 
+def test_cgb_that_takes_the_other_sign_at_some_points_gives_a_positive_total(profile, tmp_path):
+    # On a real Spectre file cgb was positive at about 6 % of the points,
+    # which we copy here with the gate row still closed.
+    folder = _deck(profile, tmp_path / "deck")
+    values, expected = _spectre_values("nfet")
+    flip = np.zeros(values["cgb"].shape, dtype=bool)
+    flip[..., -1] = True
+    shift = -2.0 * values["cgb"][flip]
+    values["cgb"] = values["cgb"].copy()
+    values["cgb"][flip] += shift
+    values["cgs"] = values["cgs"].copy()
+    values["cgs"][flip] -= shift
+    expected["CGS_TOT"] = -values["cgs"]
+    _fabricate(folder, values, "nfet")
+    seen = []
+
+    path = spectre.read(folder, profile, "nfet_03v3", dtype="float64", warn=seen.append)
+
+    assert np.all(values["cgb"][flip] > 0)
+    assert not [text for text in seen if "cgb_tot" in text], seen
+    _assert_table(path, expected, "nfet")
+
+
 def test_a_gate_row_that_does_not_close_is_refused(profile, tmp_path):
     folder = _deck(profile, tmp_path / "deck")
     values, _ = _spectre_values("nfet")

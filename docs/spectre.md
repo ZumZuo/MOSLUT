@@ -309,10 +309,14 @@ therefore store the six totals of table-format.md section 5.2, which
 are
 
     CGG_TOT = cgg            CGD_TOT = -cgd          CGS_TOT = -cgs
-    CGB_TOT = -cgb           CDB_TOT = cjd - cdb     CSB_TOT = cjs - csb
+    CGB_TOT = |cgb|          CDB_TOT = cjd - cdb     CSB_TOT = cjs - csb
 
-and not the intrinsic matrix with the overlaps and junctions apart
-(CGDO, CGSO, CAPBD and CAPBS), as Spectre doesn't give us the intrinsic
+where we take the magnitude of cgb, as on a real Spectre file it took
+the other sign at about 6 % of the points, which would otherwise make
+`moslut check` warn about a negative capacitance, and moslut uses the
+magnitude of every total in any case. We store these totals and not
+the intrinsic matrix with the overlaps and junctions apart (CGDO,
+CGSO, CAPBD and CAPBS), as Spectre doesn't give us the intrinsic
 matrix. Its cgd and cgs already hold the overlap, so storing them as
 the intrinsic CGD and CGS would count the overlap twice wherever moslut
 adds CGDO to them, and the intrinsic-only values it does report

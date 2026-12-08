@@ -53,9 +53,12 @@ while the junction capacitances cjd and cjs are reported apart from it.
 We therefore store the six totals, which are
 
     CGG_TOT = cgg            CGD_TOT = -cgd          CGS_TOT = -cgs
-    CGB_TOT = -cgb           CDB_TOT = cjd - cdb     CSB_TOT = cjs - csb
+    CGB_TOT = |cgb|          CDB_TOT = cjd - cdb     CSB_TOT = cjs - csb
 
-and not the intrinsic matrix with CGDO, CGSO, CAPBD and CAPBS. The
+and not the intrinsic matrix with CGDO, CGSO, CAPBD and CAPBS. We take
+the magnitude of cgb, as on a real Spectre file it took the other sign
+at about 6 % of the points, and the design features use the magnitude
+of every total in any case. The
 reason is that Spectre doesn't give us the intrinsic matrix: its cgd and
 cgs already hold the overlap, so storing them as the intrinsic CGD and
 CGS would count the overlap twice once a feature adds CGDO to them, and
@@ -1031,7 +1034,9 @@ def _capacitances(raw, warn):
         "CGG_TOT": cgg,
         "CGD_TOT": off * cgd,
         "CGS_TOT": off * cgs,
-        "CGB_TOT": off * cgb,
+        # cgb takes the other sign at some points, and the magnitude is
+        # what the design features use.
+        "CGB_TOT": np.abs(cgb),
     }
 
     for total, intrinsic, junction in (

@@ -305,7 +305,7 @@ the six totals from these, as
 
 ```
 CGG_TOT = cgg            CGD_TOT = -cgd          CGS_TOT = -cgs
-CGB_TOT = -cgb           CDB_TOT = cjd - cdb     CSB_TOT = cjs - csb
+CGB_TOT = |cgb|          CDB_TOT = cjd - cdb     CSB_TOT = cjs - csb
 ```
 
 rather than storing Spectre's gate terms under the intrinsic names.
