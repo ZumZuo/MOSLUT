@@ -5,6 +5,7 @@ These run against the synthetic databases, so they need no simulation
 data and no network.
 """
 
+import errno
 import http.client
 import json
 import os
@@ -15,6 +16,7 @@ import subprocess
 import sys
 import threading
 import time
+import types
 import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
@@ -869,6 +871,56 @@ def test_port_already_in_use_is_explained(server, ui_data, capsys):
     assert f"Port {port} is already in use" in captured.err
     assert f"--port {port + 1}" in captured.err
     assert "Traceback" not in captured.err
+
+
+def test_the_port_is_asked_for_alone_on_windows(monkeypatch):
+    # On Windows SO_REUSEADDR lets a socket bind a port that another one
+    # is listening on, so the interface started on a port in use, and the
+    # test above waited on it for ever. Linux has no SO_EXCLUSIVEADDRUSE,
+    # so we stand another option in for it, which we can read back.
+    from moslut import ui
+
+    monkeypatch.setattr(ui, "os", types.SimpleNamespace(name="nt"))
+    monkeypatch.setattr(
+        ui.socket, "SO_EXCLUSIVEADDRUSE", socket.SO_KEEPALIVE, raising=False
+    )
+
+    server = ui._listen(0)
+
+    try:
+        options = server.socket.getsockopt
+
+        assert not options(socket.SOL_SOCKET, socket.SO_REUSEADDR)
+        assert options(socket.SOL_SOCKET, socket.SO_KEEPALIVE)
+
+    finally:
+        server.server_close()
+
+
+@pytest.mark.parametrize("system, explained", [("nt", True), ("posix", False)])
+def test_a_port_that_windows_refuses_is_explained_there(
+    ui_data, monkeypatch, capsys, system, explained
+):
+    # Windows refuses a port that it keeps for its own use with EACCES,
+    # while elsewhere EACCES means a port that only root may take, which
+    # is not one in use.
+    from moslut import ui
+
+    def refused(port):
+        raise PermissionError(errno.EACCES, "forbidden")
+
+    monkeypatch.setattr(ui, "os", types.SimpleNamespace(name=system))
+    monkeypatch.setattr(ui, "_listen", refused)
+    arguments = ["--port", "8765", "--data", str(ui_data), "--no-browser"]
+
+    if not explained:
+        with pytest.raises(PermissionError):
+            main(arguments)
+
+        return
+
+    assert main(arguments) == 1
+    assert "Port 8765 is already in use" in capsys.readouterr().err
 
 
 def test_address_is_printed_at_once_when_the_output_is_piped(tmp_path):

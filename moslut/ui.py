@@ -26,8 +26,10 @@ import html
 import io
 import json
 import math
+import os
 import re
 import signal
+import socket
 import sys
 import threading
 import traceback
@@ -4641,6 +4643,44 @@ class PortInUse(OSError):
     """The port the interface was asked to listen on is taken."""
 
 
+def _listen(port):
+    """
+    The server, bound to `port` on 127.0.0.1 and listening, which raises
+    OSError when the port is taken.
+
+    http.server sets SO_REUSEADDR, which on Linux and macOS lets a new
+    server take a port that the connections of an old one are still
+    closing on, but on Windows lets a socket bind a port that another
+    one is listening on. A second moslut ui on a port that is in use
+    would then start without saying so, and which of the two answers a
+    request would be left to chance, so on Windows we leave SO_REUSEADDR
+    out and ask for the port to ourselves with SO_EXCLUSIVEADDRUSE, which
+    makes the bind fail there as it does elsewhere.
+    """
+
+    server = ThreadingHTTPServer(
+        ("127.0.0.1", port), Handler, bind_and_activate=False
+    )
+
+    try:
+        if os.name == "nt":
+            server.allow_reuse_address = False
+
+            if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+                server.socket.setsockopt(
+                    socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1
+                )
+
+        server.server_bind()
+        server.server_activate()
+
+    except BaseException:
+        server.server_close()
+        raise
+
+    return server
+
+
 def serve(
     data_dir=None,
     port=8765,
@@ -4701,10 +4741,17 @@ def _serve(data_dir, port, VDD, open_browser, *, technology, demo):
     session = Session(data_dir, VDD=VDD, technology=technology, demo=demo)
 
     try:
-        server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+        server = _listen(port)
 
     except OSError as error:
-        if error.errno != errno.EADDRINUSE:
+        taken = {errno.EADDRINUSE}
+
+        # Windows refuses a port that it keeps for its own use, and may
+        # refuse one that another program has to itself, with EACCES.
+        if os.name == "nt":
+            taken.add(errno.EACCES)
+
+        if error.errno not in taken:
             raise
 
         raise PortInUse(
