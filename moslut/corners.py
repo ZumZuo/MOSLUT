@@ -402,16 +402,30 @@ def _canonical(corner):
 def _same_corner(corner, names):
     """
     `corner` if it is one of `names`, else the one of them that is the
-    same corner under another name, else None.
+    same in another case, else typical for one of its aliases, else the
+    one that is the same corner under another name, else None.
     """
 
     if corner in names:
         return corner
 
-    return next(
-        (name for name in names if _canonical(name) == _canonical(corner)),
-        None,
+    match = next(
+        (name for name in names if name.lower() == str(corner).lower()), None
     )
+
+    if match is None and _canonical(corner) in names:
+        match = _canonical(corner)
+
+    if match is None:
+        match = next(
+            (
+                name for name in names
+                if _canonical(name) == _canonical(corner)
+            ),
+            None,
+        )
+
+    return match
 
 
 def _tables_in(directory, technology, devices, corners):
@@ -762,13 +776,14 @@ class CornerSet:
     def _resolve(self, corner):
         # A corner loaded under the alias itself (files named
         # *_tt.npz) must win over the alias, otherwise it becomes
-        # unreachable by its own name.
+        # unreachable by its own name. Any other name is found in any
+        # case and under typical's aliases, as the nominal corner is, so
+        # "typical" finds a corner loaded as TT.
         key = str(corner)
 
-        if key in self.kits:
-            return key
+        match = _same_corner(key, self.kits)
 
-        return _CORNER_ALIASES.get(key.lower(), key)
+        return key if match is None else match
 
     def __getitem__(self, corner):
         key = self._resolve(corner)

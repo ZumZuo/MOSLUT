@@ -1095,7 +1095,10 @@ and which `worst_case()` measures the spread against, is `typical`,
 else `tt`, else any corner whose name is one of these in another case
 (such as `TT`, as many commercial PDKs name it) or `nom` or `typ`. A
 set with none of these takes its first corner as the nominal one and
-says so with a warning, unless `nominal=` is given.
+says so with a warning, unless `nominal=` is given. A corner is looked
+up by the same names, so `corners["typical"]` gives a corner loaded as
+`TT`, while a corner loaded under an alias, such as `tt`, is still
+found by its own name first.
 
 Across `typical`, `ff` and `ss` the diode drop of a 1:2 NFET mirror at
 g<sub>m</sub>/I<sub>D</sub> = 10 V⁻¹ and L = 1 µm spans 0.73 V to

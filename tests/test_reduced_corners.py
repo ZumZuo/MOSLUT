@@ -771,6 +771,7 @@ class _Kit:
         (("fast", "nom", "slow"), "nom"),
         (("ff", "Typical"), "Typical"),
         (("TYP", "ss"), "TYP"),
+        (("SS", "TT"), "TT"),
         # typical wins over its aliases, as it did.
         (("tt", "typical"), "typical"),
     ],
@@ -783,6 +784,14 @@ def test_the_nominal_corner_is_found_in_any_case_and_alias(names, nominal):
         corner_set = CornerSet({name: _Kit() for name in names})
 
     assert corner_set.nominal == nominal
+
+    # A corner is found by the same names as the nominal one is, unless
+    # another corner has the name itself.
+    others = {name.lower() for name in names if name != nominal}
+
+    for name in ("typical", "TT", "tt", "Nom"):
+        if name.lower() not in others:
+            assert corner_set[name] is corner_set.nominal_kit, name
 
 
 def test_a_nominal_corner_that_is_not_found_is_said_to_be_taken():
