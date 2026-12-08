@@ -285,9 +285,10 @@ _BLOCK_FIELD_WHAT = {
         "devices put there."
     ),
     "V_out_dc": (
-        "DC level of the output, measured from the driver's rail, which "
-        "sets the driver's VDS, and for a resistive load the resistor. A "
-        "diode load sets the output itself and leaves this unused."
+        "DC level of the output above ground (VSS), where the driver's "
+        "VDS is its distance from the driver's own rail, and for a "
+        "resistive load it sets the resistor. A diode load sets the "
+        "output itself and leaves this unused."
     ),
     "gm_id_load": "Inversion level of the load device.",
     "L_load": "Channel length of the load device.",
@@ -343,8 +344,10 @@ _BLOCK_FIELD_OWN = {
     ("source_follower", "L"): "Channel length of the follower M1.",
     ("source_follower", "VDS"): "Drain-source voltage of the follower M1.",
     ("source_follower", "VSB"): (
-        "Source-bulk voltage of the follower, which is where its source "
-        "(the output) sits above the rail while its bulk is on the rail."
+        "Source-bulk voltage of the follower, which is how far its source "
+        "(the output) sits from its rail while its bulk is on the rail. "
+        "With the bulk tied to the source it only sets the output level, "
+        "and the device is sized at VSB = 0."
     ),
     ("differential_pair", "gm_id"): (
         "Inversion level of each device of the pair."
@@ -998,6 +1001,46 @@ _PELGROM = (
     "device's mismatch area A<sub>mis</sub>"
 )
 
+_G1 = "g<sub>m1</sub>"
+
+
+def _ends(first, second):
+    """
+    The help of V_out_min and V_out_max (or of the ends of another
+    range), from the two limits the block takes, as which of them is the
+    lower depends on the device type.
+    """
+
+    return {
+        which: (
+            f"The {word} of {first} and {second}, as which of them is the "
+            f"{word} depends on the device type."
+        )
+        for which, word in (("min", "lower"), ("max", "higher"))
+    }
+
+
+_MIRROR_ENDS = _ends("V* of M1 from the mirror's rail", "the other rail")
+_CS_ENDS = _ends(
+    "V* of M1 from M1's rail",
+    "V* of the load from the load's rail (the load's rail itself, for a "
+    "resistor)",
+)
+_CASCODE_ENDS = _ends("V<sub>stack</sub> from M1's rail", "the other rail")
+_OTA_ENDS = _ends(
+    "V<sub>tail</sub> + V* of the pair, from the pair's rail",
+    "V* of the mirror from the load rail",
+)
+_ICMR_ENDS = _ends(
+    "V* of the tail + VGS of the pair, from the pair's rail",
+    "V<sub>TH</sub> of the pair beyond V<sub>out,DC</sub>, away from the "
+    "pair's rail, which is the square-law edge of saturation",
+)
+_TELESCOPIC_ENDS = _ends(
+    "V<sub>tail</sub> + V* of M1 + V* of M2, from the pair's rail",
+    "V* of M4 + V* of M3 from the load rail",
+)
+
 _METRIC_OWN = {
     "current_mirror": {
         "ID_out": "(I<sub>D</sub>/W) read at M1's VGS and the output VDS, times W<sub>eff</sub> of M2.",
@@ -1022,9 +1065,9 @@ _METRIC_OWN = {
         "V_headroom_in": "VGS of M1.",
         "bias_residual": "VGS - VDS of M1 after the diode solve.",
         "VDS_out": "Given in the form, or the diode drop when left blank.",
-        "V_out_min": "V* of M2 above its rail.",
-        "V_out_max": "The other rail.",
-        "output_compliance": "VDD less V* of M1.",
+        "V_out_min": _MIRROR_ENDS["min"],
+        "V_out_max": _MIRROR_ENDS["max"],
+        "output_compliance": "The supply less V* of M1.",
         "vstar": f"2/({_GMID}) of M1.",
         "vov": "Read from the table at M1's point.",
         "sigma_vth_in": _PELGROM + " of M1.",
@@ -1068,15 +1111,15 @@ _METRIC_OWN = {
             "holds well below f<sub>3dB</sub>."
         ),
         "GBW": f"{_G} of M1/(2π C<sub>out</sub>), for a single dominant pole.",
-        "V_out_dc": "Given in the form, or the diode's drop below the rail for a diode load.",
-        "V_out_min": "V* of M1 above its rail.",
-        "V_out_max": "V* of the load below its rail (or the rail, for a resistor).",
+        "V_out_dc": "Given in the form, or a diode drop from the load's rail for a diode load.",
+        "V_out_min": _CS_ENDS["min"],
+        "V_out_max": _CS_ENDS["max"],
         "swing": "V<sub>out,max</sub> - V<sub>out,min</sub>.",
         "VGS": f"Solved from M1's {_GMID} at its VDS and VSB.",
         "VDS": "V<sub>out,DC</sub> from M1's rail.",
         "vn_in": (
-            f"√(4kTγ/{_G}<sub>1</sub> + the load's noise current over "
-            f"{_G}<sub>1</sub>²), where an active load gives "
+            f"√(4kTγ/{_G1} + the load's noise current over "
+            f"{_G1}²), where an active load gives "
             f"4kTγ{_G},load and a resistor 4kT/R, with γ = 2/3 and "
             f"T = 300 K."
         ),
@@ -1102,9 +1145,9 @@ _METRIC_OWN = {
         ),
         "body_effect_loss": "g<sub>mb</sub>/(g<sub>m</sub> + g<sub>mb</sub>).",
         "V_shift": "VGS of the follower.",
-        "V_out_dc": "VSB above the rail, as the output is the follower's source.",
-        "V_in_dc": "V<sub>out,DC</sub> + VGS.",
-        "V_drain": "V<sub>out,DC</sub> + VDS.",
+        "V_out_dc": "VSB from the rail, as the output is the follower's source.",
+        "V_in_dc": "VSB + VGS, from the rail.",
+        "V_drain": "VSB + VDS, from the rail.",
         "vn_in": f"√(4kTγ/{_G}), with γ = 2/3 and T = 300 K.",
         "power": "VDD I<sub>D</sub>.",
         "area": "W L.",
@@ -1113,7 +1156,11 @@ _METRIC_OWN = {
         "Gm": f"{_G} of one device, which is the pair's differential transconductance.",
         "V_gs": f"Solved from the pair's {_GMID} at its VDS.",
         "V_diff_linear": "√2 V*, the square-law estimate, which is optimistic in weak inversion.",
-        "sigma_offset": "√2 " + _PELGROM + " of one device.",
+        "sigma_offset": (
+            "√2 σ(V<sub>T</sub>), where σ(V<sub>T</sub>) = "
+            "A<sub>VT</sub>/√A<sub>mis</sub> over the mismatch area "
+            "A<sub>mis</sub> of one device."
+        ),
         "vn_in": f"√(2 × 4kTγ/{_G}), the two devices' thermal noise.",
         "power": "VDD I<sub>tail</sub>.",
         "area": "2 W L.",
@@ -1127,8 +1174,8 @@ _METRIC_OWN = {
         "C_x": f"M1's drain and M2's source, each with its gate held, {_NODE}.",
         "f_p2": "(g<sub>m,cas</sub> + g<sub>mb,cas</sub>)/(2π C<sub>x</sub>).",
         "V_stack": "V* of M1 + V* of M2.",
-        "V_out_min": "V<sub>stack</sub> above the rail.",
-        "V_out_max": "The other rail.",
+        "V_out_min": _CASCODE_ENDS["min"],
+        "V_out_max": _CASCODE_ENDS["max"],
         "V_bias_cas": "VDS of M1 + VGS of M2, from the rail.",
         "VSB_cas": "VDS of M1, as M2's source is M1's drain, held to the table's largest VSB with a warning.",
         "gm_in": f"({_GMID}) I<sub>D</sub> of M1.",
@@ -1143,7 +1190,7 @@ _METRIC_OWN = {
         "Av": (
             f"({_GMID} of the pair)/({_GDS}/I<sub>D</sub> of the pair + "
             f"{_GDS}/I<sub>D</sub> of the mirror), which is "
-            f"{_G}<sub>1</sub> R<sub>out</sub>."
+            f"{_G1} R<sub>out</sub>."
         ),
         "Gm": f"{_G} of one input device.",
         "G_out": f"{_GDS} of M2 + {_GDS} of M4.",
@@ -1155,15 +1202,15 @@ _METRIC_OWN = {
         "f_p_mirror": "g<sub>m3</sub>/(2π C<sub>mirror</sub>).",
         "PM_est": "90° - atan(GBW/f<sub>p,mirror</sub>), which counts the mirror pole only.",
         "V_drop_load": f"Solved as the VDS at which the gate found from the mirror's {_GMID} equals VDS.",
-        "V_out_dc": "The mirror's diode drop below the load rail.",
+        "V_out_dc": "The mirror's diode drop from the load rail.",
         "VDS_in": "V<sub>out,DC</sub> - V<sub>tail</sub>, from the rail.",
-        "V_icm": "V<sub>tail</sub> + VGS of the pair.",
-        "V_bias_tail": "VGS of the tail.",
-        "ICMR_min": "V* of the tail + VGS of the pair.",
-        "ICMR_max": "V<sub>out,DC</sub> + V<sub>TH</sub> of the pair, the square-law edge of saturation.",
+        "V_icm": "V<sub>tail</sub> + VGS of the pair, from the pair's rail.",
+        "V_bias_tail": "VGS of the tail, from its rail.",
+        "ICMR_min": _ICMR_ENDS["min"],
+        "ICMR_max": _ICMR_ENDS["max"],
         "ICMR": "ICMR<sub>max</sub> - ICMR<sub>min</sub>.",
-        "V_out_min": "V<sub>tail</sub> + V* of the pair.",
-        "V_out_max": "The load rail less V* of the mirror.",
+        "V_out_min": _OTA_ENDS["min"],
+        "V_out_max": _OTA_ENDS["max"],
         "output_swing": "V<sub>out,max</sub> - V<sub>out,min</sub>.",
         "sigma_offset": (
             "√(2σ(V<sub>T</sub>)<sub>1</sub>² + 2(g<sub>m3</sub>/"
@@ -1171,8 +1218,8 @@ _METRIC_OWN = {
             "with " + _PELGROM + "."
         ),
         "vn_in": (
-            f"√(2 × 4kTγ/{_G}<sub>1</sub> × (1 + "
-            f"γ<sub>load</sub>g<sub>m3</sub>/(γ g<sub>m1</sub>))), with "
+            f"√(2 × 4kTγ/{_G1} × (1 + "
+            f"γ<sub>load</sub>g<sub>m3</sub>/(γ {_G1}))), with "
             f"γ = 2/3 and T = 300 K."
         ),
         "power": "VDD I<sub>tail</sub>.",
@@ -1192,14 +1239,14 @@ _METRIC_OWN = {
             "that is more."
         ),
         "V_headroom_spare": "VDD - V<sub>stack,req</sub>.",
-        "V_out_min": "V<sub>tail</sub> + V* of M1 + V* of M2.",
-        "V_out_max": "VDD - V* of M4 - V* of M3.",
+        "V_out_min": _TELESCOPIC_ENDS["min"],
+        "V_out_max": _TELESCOPIC_ENDS["max"],
         "output_swing": "V<sub>out,max</sub> - V<sub>out,min</sub>.",
-        "V_bias_cas": "V<sub>tail</sub> + VDS of M1 + VGS of M2.",
-        "V_icm": "V<sub>tail</sub> + VGS of M1.",
+        "V_bias_cas": "V<sub>tail</sub> + VDS of M1 + VGS of M2, from the pair's rail.",
+        "V_icm": "V<sub>tail</sub> + VGS of M1, from the pair's rail.",
         "vn_in": (
-            f"√(2 × 4kTγ/{_G}<sub>1</sub> × (1 + "
-            f"γ<sub>load</sub>g<sub>m4</sub>/(γ g<sub>m1</sub>))), with "
+            f"√(2 × 4kTγ/{_G1} × (1 + "
+            f"γ<sub>load</sub>g<sub>m4</sub>/(γ {_G1}))), with "
             f"γ = 2/3 and T = 300 K."
         ),
         "power": "VDD I<sub>tail</sub>.",
