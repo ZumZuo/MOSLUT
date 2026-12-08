@@ -8,8 +8,11 @@ two directly. We size single devices from the GF180MCU tables in
 `data/` and simulate each one in ngspice at the drawn width and length
 and the gate voltage that the table found, and then we design the
 five-transistor Operational Transconductance Amplifier (OTA) of the
-README with `moslut.blocks.ota_5t` and simulate the same circuit. All
-of the numbers below come from one run of
+README with `moslut.blocks.ota_5t` and simulate the same circuit. In
+addition, we take every block that reports a capacitance and compare
+the capacitance of each of its nodes, and the bandwidths that follow
+from them, with the same circuit in ngspice. All of the numbers below
+come from one run of
 `examples/validate_against_spice.py`, with ngspice 46, the gf180mcuD
 PDK at the typical corner and 27 °C,
 
@@ -65,6 +68,38 @@ body is at ground, as the block assumes. We run an operating point,
 then an AC analysis from 1 Hz to 10 GHz with the inputs driven
 differentially, and take the DC gain at 1 Hz, the −3 dB frequency, the
 unity-gain frequency and the phase there.
+
+### 2.3 The nodes of the blocks
+
+In the third part we take every block that reports a capacitance, at
+the defaults of the forms of the interface's Circuit blocks panel on
+GF180MCU (the 5T OTA's are those of Section 2.2), once with an nfet and
+once with a pfet as its input device. We take the common-source stage
+with each of its three loads, the source follower with its bulk at the
+rail or tied to its source and with an ideal tail or a MOS tail (at
+g<sub>m</sub>/I<sub>D</sub> = 10 1/V and 2 µm, with the output 0.4 V
+from the rail), the cascode with 0.2 pF on its output, which the panel
+leaves out, and the 5T and telescopic OTAs. Each circuit is simulated
+at the widths, lengths and DC voltages that the block gives, in two
+ways.
+
+For the capacitance of a node, we hold every other node at its DC
+voltage with a source, hold the node itself at its DC voltage through a
+10¹² H inductor, drive an AC current of 1 A into it at 1 MHz and take
+C = Im(Y)/ω from its admittance Y. This is the definition that the
+blocks use, which is the derivative of the node's charge with every
+other node at AC ground ([DESIGN.md §12.6](../DESIGN.md#126-node-capacitance)).
+The follower's gate is made to follow its output exactly with a
+voltage-controlled source, as the block takes it to. For the
+bandwidths we run an AC analysis of the whole circuit from its input,
+with an output whose DC would otherwise drift (behind a current-source
+load, for example) held through a large inductor, and take the −3 dB
+frequency, the unity-gain frequency and the phase there, as in Section
+2.2. The second pole of the cascode and the mirror pole of the 5T OTA
+are the simulated g<sub>m</sub> (with g<sub>mb</sub> for the cascode)
+over 2π times the simulated node capacitance, which is how the blocks
+compute them, and the slew rate is I<sub>tail</sub> over the simulated
+C<sub>out</sub>, as an AC analysis can't give it.
 
 ## 3. Results
 
@@ -151,10 +186,93 @@ Table 3: the 5T OTA of the README.
 | gds of M2 | nS | 367.2 | 372.4 | −1.4 |
 | gds of M4 | nS | 237.6 | 238.0 | −0.1 |
 | Av | V/V | 248.0 | 250.4 | −1.0 |
-| f_3dB | kHz | 47.15 | 48.60 | −3.0 |
-| GBW (Av f_3dB) | MHz | 11.69 | 12.17 | −3.9 |
-| GBW (unity-gain frequency) | MHz | 11.69 | 12.12 | −3.5 |
-| Phase margin | deg | 83.9 | 86.5 | −3.0 |
+| f_3dB | kHz | 47.45 | 48.60 | −2.4 |
+| GBW (Av f_3dB) | MHz | 11.77 | 12.17 | −3.3 |
+| GBW (unity-gain frequency) | MHz | 11.77 | 12.12 | −2.9 |
+| Phase margin | deg | 84.1 | 86.5 | −2.8 |
+
+### 3.4 The nodes of the blocks
+
+Tables 4 and 5 give what the blocks predict for each node and each
+bandwidth, before and after each node was taken from its own entries of
+the charge matrix ([DESIGN.md §12.6](../DESIGN.md#126-node-capacitance)),
+against ngspice, where the error is that of the prediction after. Before
+this, the blocks added up terminal capacitances at each node, and the
+cascode took C<sub>L</sub> alone for its f<sub>3dB</sub>.
+
+Table 4: the blocks with an nfet input device, error in %.
+
+| Block | Metric | Unit | Before | After | Simulated | Error (%) |
+|---|---|---|---:|---:|---:|---:|
+| common source, current-source load | C<sub>out</sub> | fF | 1427 | 1200 | 1197 | +0.3 |
+| common source, current-source load | f<sub>3dB</sub> | kHz | 222.6 | 264.5 | 264.2 | +0.1 |
+| common source, current-source load | GBW | MHz | 66.94 | 79.55 | 82.36 | −3.4 |
+| common source, diode load | C<sub>out</sub> | fF | 2784 | 2125 | 2126 | −0.1 |
+| common source, diode load | f<sub>3dB</sub> | MHz | 28.71 | 37.61 | 38.63 | −2.6 |
+| common source, diode load | GBW | MHz | 34.30 | 44.95 | 46.36 | −3.0 |
+| common source, resistive load | C<sub>out</sub> | fF | 1042 | 1031 | 1030 | +0.1 |
+| common source, resistive load | f<sub>3dB</sub> | MHz | 4.870 | 4.923 | 4.926 | −0.1 |
+| common source, resistive load | GBW | MHz | 91.61 | 92.62 | 95.69 | −3.2 |
+| follower, bulk at the rail, ideal tail | C<sub>out</sub> | fF | 1045 | 1045 | 1044 | +0.1 |
+| follower, bulk at the rail, ideal tail | f<sub>3dB</sub> | MHz | 120.8 | 120.8 | 119.2 | +1.3 |
+| follower, bulk at the rail, MOS tail | C<sub>out</sub> | fF | 1125 | 1099 | 1096 | +0.2 |
+| follower, bulk at the rail, MOS tail | f<sub>3dB</sub> | MHz | 112.4 | 115.1 | 114.0 | +1.0 |
+| follower, bulk tied to source, ideal tail | C<sub>out</sub> | fF | 1053 | 1026 | 1025 | +0.1 |
+| follower, bulk tied to source, ideal tail | f<sub>3dB</sub> | MHz | 90.97 | 93.31 | 90.65 | +2.9 |
+| follower, bulk tied to source, MOS tail | C<sub>out</sub> | fF | 1132 | 1080 | 1078 | +0.2 |
+| follower, bulk tied to source, MOS tail | f<sub>3dB</sub> | MHz | 84.80 | 88.95 | 86.74 | +2.5 |
+| cascode | C<sub>x</sub> | fF | 66.64 | 54.15 | 53.19 | +1.8 |
+| cascode | f<sub>p2</sub> | MHz | 756.1 | 930.3 | 976.1 | −4.7 |
+| cascode | C<sub>out</sub> | fF | – | 213.2 | 212.9 | +0.1 |
+| cascode | f<sub>3dB</sub> | kHz | 2.072 | 1.943 | 1.698 | +14.4 |
+| 5T OTA | C<sub>out</sub> | fF | 2042 | 2028 | 2028 | +0.0 |
+| 5T OTA | C<sub>mirror</sub> | fF | 144.9 | 140.4 | 140.5 | −0.0 |
+| 5T OTA | f<sub>p,mirror</sub> | MHz | 109.9 | 113.3 | 116.2 | −2.4 |
+| 5T OTA | GBW | MHz | 11.69 | 11.77 | 12.12 | −2.9 |
+| 5T OTA | f<sub>3dB</sub> | kHz | 47.15 | 47.45 | 48.60 | −2.4 |
+| 5T OTA | SR | V/µs | 9.796 | 9.860 | 9.862 | −0.0 |
+| 5T OTA | phase margin | deg | 83.92 | 84.07 | 86.53 | −2.8 |
+| telescopic OTA | C<sub>out</sub> | fF | 2043 | 2032 | 2023 | +0.4 |
+| telescopic OTA | GBW | MHz | 11.68 | 11.75 | 12.25 | −4.1 |
+| telescopic OTA | SR | V/µs | 9.788 | 9.844 | 9.886 | −0.4 |
+| telescopic OTA | f<sub>3dB</sub> | kHz | 8.307 | 8.355 | 0.4350 | +1820.5 |
+
+Table 5: the blocks with a pfet input device, error in %.
+
+| Block | Metric | Unit | Before | After | Simulated | Error (%) |
+|---|---|---|---:|---:|---:|---:|
+| common source, current-source load | C<sub>out</sub> | fF | 1280 | 1166 | 1163 | +0.3 |
+| common source, current-source load | f<sub>3dB</sub> | kHz | 214.2 | 235.2 | 235.4 | −0.1 |
+| common source, current-source load | GBW | MHz | 74.61 | 81.90 | 83.80 | −2.3 |
+| common source, diode load | C<sub>out</sub> | fF | 1553 | 1350 | 1346 | +0.3 |
+| common source, diode load | f<sub>3dB</sub> | MHz | 51.41 | 59.14 | 62.70 | −5.7 |
+| common source, diode load | GBW | MHz | 61.47 | 70.72 | 73.35 | −3.6 |
+| common source, resistive load | C<sub>out</sub> | fF | 1202 | 1124 | 1122 | +0.2 |
+| common source, resistive load | f<sub>3dB</sub> | MHz | 4.124 | 4.409 | 4.413 | −0.1 |
+| common source, resistive load | GBW | MHz | 79.44 | 84.93 | 86.82 | −2.2 |
+| follower, bulk at the rail, ideal tail | C<sub>out</sub> | fF | 1211 | 1211 | 1209 | +0.1 |
+| follower, bulk at the rail, ideal tail | f<sub>3dB</sub> | MHz | 109.8 | 109.8 | 98.49 | +11.5 |
+| follower, bulk at the rail, MOS tail | C<sub>out</sub> | fF | 1597 | 1417 | 1413 | +0.3 |
+| follower, bulk at the rail, MOS tail | f<sub>3dB</sub> | MHz | 83.40 | 93.97 | 85.34 | +10.1 |
+| follower, bulk tied to source, ideal tail | C<sub>out</sub> | fF | 1248 | 1103 | 1101 | +0.2 |
+| follower, bulk tied to source, ideal tail | f<sub>3dB</sub> | MHz | 76.66 | 86.67 | 71.12 | +21.9 |
+| follower, bulk tied to source, MOS tail | C<sub>out</sub> | fF | 1633 | 1310 | 1305 | +0.4 |
+| follower, bulk tied to source, MOS tail | f<sub>3dB</sub> | MHz | 58.70 | 73.21 | 61.63 | +18.8 |
+| cascode | C<sub>x</sub> | fF | 335.6 | 251.9 | 251.1 | +0.3 |
+| cascode | f<sub>p2</sub> | MHz | 158.3 | 210.9 | 216.3 | −2.5 |
+| cascode | C<sub>out</sub> | fF | – | 251.6 | 250.9 | +0.3 |
+| cascode | f<sub>3dB</sub> | kHz | 1.077 | 0.8564 | 0.8060 | +6.2 |
+| 5T OTA | C<sub>out</sub> | fF | 2080 | 2053 | 2052 | +0.0 |
+| 5T OTA | C<sub>mirror</sub> | fF | 92.03 | 75.02 | 74.00 | +1.4 |
+| 5T OTA | f<sub>p,mirror</sub> | MHz | 172.9 | 212.1 | 219.5 | −3.4 |
+| 5T OTA | GBW | MHz | 11.48 | 11.63 | 12.00 | −3.1 |
+| 5T OTA | f<sub>3dB</sub> | kHz | 38.55 | 39.07 | 38.26 | +2.1 |
+| 5T OTA | SR | V/µs | 9.615 | 9.744 | 9.748 | −0.0 |
+| 5T OTA | phase margin | deg | 86.20 | 86.86 | 86.53 | +0.4 |
+| telescopic OTA | C<sub>out</sub> | fF | 2058 | 2042 | 2030 | +0.6 |
+| telescopic OTA | GBW | MHz | 11.60 | 11.69 | 12.11 | −3.5 |
+| telescopic OTA | SR | V/µs | 9.719 | 9.792 | 9.851 | −0.6 |
+| telescopic OTA | f<sub>3dB</sub> | kHz | 8.674 | 8.739 | 0.4263 | +1949.9 |
 
 ## 4. Discussion
 
@@ -218,9 +336,9 @@ are set by the gate voltage of the pfet load, which depends on the
 current only weakly at this gm/ID.
 
 The GBW comes from the single-pole formula Gm / (2π C_out), and the
-mirror pole is at about 110 MHz, well above the GBW, so the unity-gain
+mirror pole is at about 113 MHz, well above the GBW, so the unity-gain
 frequency and the product of the gain and the −3 dB frequency agree
-with each other to within 0.5 %. The block's phase margin is 2.6°
+with each other to within 0.5 %. The block's phase margin is 2.5°
 lower than the simulated one, which we believe is mainly because its
 estimate includes the mirror pole only and leaves out the left
 half-plane zero at twice its frequency that the mirror also gives,
@@ -229,10 +347,56 @@ square-law approximation, which `ota_5t` uses only for the upper end of
 the input common-mode range (ICMR_max), and this check does not test
 that, nor the output swing.
 
-### 4.4 Scope
+### 4.4 The nodes of the blocks
+
+Every node capacitance in Tables 4 and 5 is within 2 % of the
+simulation, the largest error being +1.8 % at the middle node of the
+nfet cascode, while adding up terminal capacitances had put them up to
+34 % high (the middle node of the pfet cascode), and 31 % high for the
+diode-loaded common-source stage. The terminal totals hold the
+transcapacitance between the drain and the bulk, |C<sub>db</sub>|, which
+carries no current into a drain whose bulk is held, and in saturation
+the drain's own C<sub>dd</sub> is about zero, which is why the drains
+moved most. The bandwidths that follow from a node through a single
+pole, such as the f<sub>3dB</sub> of the common-source stage with a
+current-source or a resistive load, now agree to within 0.1 %, and the
+GBW and the second poles are low by about 2 to 6 %, which can be
+attributed to g<sub>m</sub> rather than to the capacitance, as the
+input devices are biased by a gate voltage from the table and so carry
+a few percent more current in the simulation (Section 4.3), while the
+capacitances agree.
+
+Three metrics are further off, for reasons other than the capacitance.
+The f<sub>3dB</sub> of the source follower is up to 22 % high, for the
+pfet with its bulk tied to its source, as the block takes its gate to
+follow the output and leaves the gate-source capacitance out of the
+pole, while the follower also has a zero at g<sub>m</sub>/C<sub>gs</sub>,
+so its response is not single-pole. Its C<sub>gs</sub> is about 420 fF
+for the 158 µm pfet, a large part of the node, and with the pole and
+the zero of the gate-source capacitance the f<sub>3dB</sub> comes out at
+96.3 MHz for the pfet with its bulk at the rail, which is within 2.2 %
+of the simulated one, so the node itself is right. The
+f<sub>3dB</sub> of the cascode is 14 % high for the nfet, as its output
+resistance is about 13 % lower than the simulated one, while its node
+agrees. Finally, the
+f<sub>3dB</sub> of the telescopic OTA is about 20 times the simulated
+one, as its gain is about 20 times lower. The block takes each cascode
+at the V* plus 50 mV it allocates it, while the stack leaves 2.1 V of
+the supply spare, and in the circuit the output sits in the middle of
+that, so the cascodes have about 1.3 V each and a far higher output
+resistance. This comes from the allocation of the headroom
+([DESIGN.md §16.1](../DESIGN.md#161-approximations-in-the-analysis),
+item 6) rather than from the capacitance, as the GBW, which is
+A<sub>v</sub> f<sub>3dB</sub>, is within 4 % of the simulation. The
+phase margin of the nfet 5T OTA is 2.5° low, as in Section 4.3, while
+for the pfet input, whose mirror pole is at about 212 MHz, it is within
+0.4°.
+
+### 4.5 Scope
 
 This is one corner (typical), one temperature (27 °C), one VDS and no
-body bias for the single devices, and one OTA, so it gives an idea of
-the accuracy at the points we chose rather than a bound for every use.
-We have not compared noise, mismatch, the large-signal behaviour
-(slew rate) or the other blocks.
+body bias for the single devices, and the defaults of the interface for
+the blocks, so it gives an idea of the accuracy at the points we chose
+rather than a bound for every use. We have not compared noise,
+mismatch or the large-signal behaviour (the slew rate is compared only
+through the capacitance it divides the current by).

@@ -1,14 +1,18 @@
 """
 Compare what the GF180MCU tables predict with what ngspice simulates.
 
-We do this in two parts. In the first we size single devices from the
+We do this in three parts. In the first we size single devices from the
 tables with MOSLUT.size() over a few values of gm/ID and L, simulate
 each one in ngspice at the drawn width and length and the gate voltage
 the table found, and compare ID, gm, gds, cgg and gm/ID. In the second
 we design the 5T OTA of the README with moslut.blocks.ota_5t, simulate
 the same circuit (an operating point, then an AC analysis with the load
 capacitance), and compare the gain, the bandwidth and the node voltages
-with what the block predicts.
+with what the block predicts. In the third we take every block that
+reports a capacitance, at the defaults of the interface's forms with an
+nfet and a pfet, and compare the capacitance of each of its nodes, with
+every other node held, and its bandwidths with the same circuit in
+ngspice.
 
 It needs the tables gf180mcu_nfet_03v3_typical.npz and
 gf180mcu_pfet_03v3_typical.npz in data/, ngspice on the PATH and the
@@ -29,6 +33,7 @@ from pathlib import Path
 import numpy as np
 
 from moslut import MOSLUT, DesignKit
+from moslut import blocks
 from moslut import pdk as _pdk
 from moslut.blocks import ota_5t
 from moslut.design import cap
@@ -534,6 +539,546 @@ def print_ota(ota, rows):
 
 
 # ----------------------------------------------------------------------
+# 3. The nodes of the blocks
+# ----------------------------------------------------------------------
+
+# The forms of the interface's Circuit blocks panel at their defaults on
+# GF180MCU, with 0.2 pF on the cascode's output, which the panel leaves
+# out, and a MOS tail in place of the follower's ideal one in half of
+# its cases. The output of the follower sits 0.4 V from its rail, which
+# is the tail's VDS, also when its bulk is tied to its source, where the
+# block sizes it at VSB = 0.
+COMMON_SOURCE = dict(
+    ID=50e-6, gm_id=12.0, L=1e-6, CL=1e-12, gm_id_load=10.0, L_load=2e-6,
+)
+FOLLOWER = dict(ID=50e-6, gm_id=12.0, L=1e-6, VDS=1.5, CL=1e-12)
+FOLLOWER_OUT = 0.4
+FOLLOWER_TAIL = dict(gm_id_tail=10.0, L_tail=2e-6, VDS_tail=FOLLOWER_OUT)
+CASCODE = dict(
+    ID=20e-6, gm_id_in=12.0, L_in=1e-6, gm_id_cas=12.0, L_cas=1e-6,
+    VDS_in=0.4, VDS_cas=1.0, CL=0.2e-12,
+)
+TELESCOPIC = dict(
+    ID_tail=20e-6, CL=2e-12, gm_id_in=15.0, L_in=1e-6, gm_id_cas=12.0,
+    L_cas=1e-6, gm_id_load=10.0, L_load=1e-6, gm_id_load_cas=10.0,
+    L_load_cas=1e-6, gm_id_tail=10.0, L_tail=2e-6, V_tail=0.30,
+)
+
+
+class Bench:
+    """
+    A block's devices in an ngspice deck, with the DC voltage of each of
+    their nodes, from which we measure the capacitance of one node with
+    every other node held at its DC voltage, or a transfer function.
+    """
+
+    def __init__(self, kit, workdir, pdk_root=None):
+        self.kit = kit
+        self.workdir = workdir
+        self.luts = {"n": kit.nmos, "p": kit.pmos}
+        self.spice = {
+            "n": Spice(kit.nmos, pdk_root),
+            "p": Spice(kit.pmos, pdk_root),
+        }
+        self.lines = []
+        self.dc = {}
+        self.printed = {}
+
+    def node(self, which, magnitude):
+        """A node `magnitude` volts from the rail of the device `which`."""
+
+        return magnitude if which == "n" else self.kit.VDD - magnitude
+
+    def device(self, which, op, tag, nodes):
+        """Add the sized device `op` with `nodes` (d, g, s, b)."""
+
+        for name, W in parts(self.luts[which], op, tag):
+            self.lines.append(
+                self.spice[which].instance(name, list(nodes), W, op["L"])
+            )
+
+    def op_paths(self, which, op, tag, quantities=("gm",)):
+        """The operating-point paths of `quantities` of a device's parts."""
+
+        return [
+            self.spice[which].op_path(name, quantity)
+            for name, _ in parts(self.luts[which], op, tag)
+            for quantity in quantities
+        ]
+
+    def run(self, lines, stem, sweep, probe, prints=()):
+        """
+        Run the devices with `lines` added, an operating point and then
+        the AC analysis `sweep`, and return the response at `probe`.
+        """
+
+        spice = self.spice["n"]
+
+        deck = [
+            f"** moslut validation: {stem}",
+            *self.lines,
+            *lines,
+            "",
+            *spice.library(),
+            *spice.setup.options,
+            f".temp {self.kit.nmos.temperature:g}",
+            ".control",
+            "set num_threads=1",
+            "op",
+            *(f"print {' '.join(paths)}" for paths in prints if paths),
+            f"ac {sweep}",
+            f"wrdata {stem}_ac.txt {probe}",
+            ".endc",
+            ".end",
+            "",
+        ]
+
+        self.printed = run_ngspice("\n".join(deck), self.workdir, stem)
+
+        data = np.atleast_2d(np.loadtxt(Path(self.workdir) / f"{stem}_ac.txt"))
+
+        return data[:, 0], data[:, 1] + 1j * data[:, 2]
+
+    def total(self, paths):
+        """The sum of the printed values at `paths`, from the last run."""
+
+        return sum(self.printed[path.lower()] for path in paths)
+
+    def node_capacitance(self, node, extra=(), stem="node", prints=()):
+        """
+        The capacitance and conductance of `node`, from an AC current of
+        1 A into it at 1 MHz, with every other node of self.dc held at
+        its DC voltage by a source and `node` held at its own through a
+        large inductor, which is open at 1 MHz.
+        """
+
+        lines = [
+            f"VH_{other} {other} 0 DC {voltage:.12g}"
+            for other, voltage in self.dc.items()
+            if other != node
+        ]
+
+        lines += [
+            f"LBIG {node} hold 1e12",
+            f"VHOLD hold 0 DC {self.dc[node]:.12g}",
+            f"IAC 0 {node} DC 0 AC 1",
+            *extra,
+        ]
+
+        freq, H = self.run(
+            lines, stem, "lin 3 1meg 3meg", f"v({node})", prints,
+        )
+
+        Y = 1.0 / H[0]
+
+        return float(Y.imag / (2.0 * np.pi * freq[0])), float(Y.real)
+
+    def transfer(self, held, lines, probe, stem, start=1.0, stop=1e10):
+        """
+        The DC gain, the -3 dB frequency, the unity-gain frequency and
+        the phase margin of `probe`, with the nodes in `held` held at
+        their DC voltages and the sources of `lines` driving the input.
+        """
+
+        lines = [
+            f"VH_{node} {node} 0 DC {self.dc[node]:.12g}" for node in held
+        ] + list(lines)
+
+        freq, H = self.run(lines, stem, f"dec 100 {start:g} {stop:g}", probe)
+
+        magnitude = np.abs(H)
+        gain = float(magnitude[0])
+        ugf = crossing(freq, magnitude, 1.0) if gain > 1.0 else float("nan")
+
+        # The phase lost from DC to the unity-gain frequency, whichever
+        # sign the gain has.
+        phase = np.degrees(np.unwrap(np.angle(H)))
+        margin = float("nan")
+
+        if np.isfinite(ugf):
+            lost = float(np.interp(np.log10(ugf), np.log10(freq), phase))
+            margin = 180.0 - abs(lost - phase[0])
+
+        return {
+            "Av": gain,
+            "f_3db": crossing(freq, magnitude, gain / np.sqrt(2.0)),
+            "ugf": ugf,
+            "pm": margin,
+        }
+
+
+def _held_output(node, voltage):
+    """Hold a node's DC through a large inductor, which is open in the AC."""
+
+    return [f"LBIG_{node} {node} hold_{node} 1e15",
+            f"VHOLD_{node} hold_{node} 0 DC {voltage:.12g}"]
+
+
+def check_common_source(kit, which, load, workdir, pdk_root=None):
+    """The output node and the bandwidths of a common-source stage."""
+
+    other = "p" if which == "n" else "n"
+    options = dict(COMMON_SOURCE)
+
+    # A resistor needs no load device, and a diode sets the output by
+    # itself, while the other two have it at half the supply.
+    if load == "resistive":
+        del options["gm_id_load"], options["L_load"]
+
+    if load != "diode":
+        options["V_out_dc"] = kit.VDD / 2
+
+    stage = blocks.common_source(kit, device=which, load=load, **options)
+
+    bench = Bench(kit, workdir, pdk_root)
+    m1 = stage["devices"]["M1"]
+
+    bench.dc = {
+        "in": bench.node(which, m1["VGS"]),
+        "out": stage["V_out_dc"],
+        "rin": bench.node(which, 0.0),
+        "rout": bench.node(other, 0.0),
+    }
+
+    bench.device(which, m1, "1", ["out", "in", "rin", "rin"])
+
+    if load == "current_source":
+        ml = stage["devices"]["MLOAD"]
+        bench.dc["gl"] = bench.node(other, ml["VGS"])
+        bench.device(other, ml, "L", ["out", "gl", "rout", "rout"])
+
+    elif load == "diode":
+        bench.device(other, stage["devices"]["MLOAD"], "L",
+                     ["out", "out", "rout", "rout"])
+
+    else:
+        bench.lines.append(f"RL out rout {stage['R']:.12g}")
+
+    load_cap = [f"CL out 0 {COMMON_SOURCE['CL']:.12g}"]
+
+    C_out, _ = bench.node_capacitance("out", load_cap, f"cs_{which}_{load}")
+
+    held = [node for node in bench.dc if node not in ("in", "out")]
+
+    t = bench.transfer(
+        held,
+        [f"VIN in 0 DC {bench.dc['in']:.12g} AC 1", *load_cap,
+         *_held_output("out", stage["V_out_dc"])],
+        "v(out)", f"cs_{which}_{load}_ac",
+    )
+
+    name = f"common_source, {which}fet, {load.replace('_', '-')} load"
+
+    # A current-source load has a pole in the hundreds of kHz.
+    unit, scale = ("kHz", 1e3) if load == "current_source" else ("MHz", 1e6)
+
+    return [
+        (name, "C_out", "fF", stage["C_out"] * 1e15, C_out * 1e15),
+        (name, "f_3db", unit, stage["f_3db"] / scale, t["f_3db"] / scale),
+        (name, "GBW", "MHz", stage["GBW"] / 1e6, t["Av"] * t["f_3db"] / 1e6),
+    ]
+
+
+def check_follower(kit, which, tied, tail, workdir, pdk_root=None):
+    """
+    The output node and f_3db of a source follower, with its bulk tied
+    to its source or at the rail, and with a MOS tail or an ideal one.
+    """
+
+    options = dict(FOLLOWER, **(FOLLOWER_TAIL if tail else {}))
+    options["VSB"] = 0.0 if tied else FOLLOWER_OUT
+
+    stage = blocks.source_follower(
+        kit, device=which, bulk_to_source=tied, **options,
+    )
+
+    bench = Bench(kit, workdir, pdk_root)
+    m1 = stage["devices"]["M1"]
+    sign = 1.0 if which == "n" else -1.0
+
+    bench.dc = {
+        "out": bench.node(which, FOLLOWER_OUT),
+        "dr": bench.node(which, FOLLOWER_OUT + FOLLOWER["VDS"]),
+        "rin": bench.node(which, 0.0),
+    }
+
+    bench.device(which, m1, "1", ["dr", "in", "out", "out" if tied else "rin"])
+
+    if tail:
+        mt = stage["devices"]["MTAIL"]
+        bench.dc["tg"] = bench.node(which, mt["VGS"])
+        bench.device(which, mt, "T", ["out", "tg", "rin", "rin"])
+
+    else:
+        # An ideal tail carries the current from the output to the rail.
+        ends = "out rin" if which == "n" else "rin out"
+        bench.lines.append(f"ITAIL {ends} DC {FOLLOWER['ID']:.12g}")
+
+    load_cap = [f"CL out 0 {FOLLOWER['CL']:.12g}"]
+
+    # The gate follows the output exactly, as the block takes it to.
+    follow = [
+        "EG in shift out 0 1",
+        f"VSHIFT shift 0 DC {sign * m1['VGS']:.12g}",
+    ]
+
+    stem = (
+        f"follower_{which}_{'tied' if tied else 'rail'}_"
+        f"{'mos' if tail else 'ideal'}"
+    )
+
+    C_out, _ = bench.node_capacitance("out", load_cap + follow, stem)
+
+    held = [node for node in bench.dc if node != "out"]
+
+    t = bench.transfer(
+        held,
+        [f"VIN in 0 DC {bench.dc['out'] + sign * m1['VGS']:.12g} AC 1",
+         *load_cap, *_held_output("out", bench.dc["out"])],
+        "v(out)", stem + "_ac",
+    )
+
+    name = (
+        f"source_follower, {which}fet, "
+        f"{'bulk tied to source' if tied else 'bulk at the rail'}, "
+        f"{'MOS' if tail else 'ideal'} tail"
+    )
+
+    return [
+        (name, "C_out", "fF", stage["C_out"] * 1e15, C_out * 1e15),
+        (name, "f_3db", "MHz", stage["f_3db"] / 1e6, t["f_3db"] / 1e6),
+    ]
+
+
+def check_cascode(kit, which, workdir, pdk_root=None):
+    """The middle node, the second pole, the output and f_3db of a cascode."""
+
+    stage = blocks.cascode_stage(kit, device=which, **CASCODE)
+
+    bench = Bench(kit, workdir, pdk_root)
+    m1, m2 = stage["devices"]["M1"], stage["devices"]["M2"]
+
+    bench.dc = {
+        "x": bench.node(which, CASCODE["VDS_in"]),
+        "out": bench.node(which, CASCODE["VDS_in"] + CASCODE["VDS_cas"]),
+        "g1": bench.node(which, m1["VGS"]),
+        "g2": stage["V_bias_cas"],
+        "rin": bench.node(which, 0.0),
+    }
+
+    bench.device(which, m1, "1", ["x", "g1", "rin", "rin"])
+    bench.device(which, m2, "2", ["out", "g2", "x", "rin"])
+
+    gm2 = bench.op_paths(which, m2, "2", ("gm", "gmbs"))
+
+    C_x, _ = bench.node_capacitance(
+        "x", stem=f"cascode_{which}_x", prints=[gm2],
+    )
+
+    # The second pole with the simulated gm + gmb of the cascode, as the
+    # block computes it.
+    f_p2 = bench.total(gm2) / (2.0 * np.pi * C_x)
+
+    load_cap = [f"CL out 0 {CASCODE['CL']:.12g}"]
+
+    C_out, _ = bench.node_capacitance("out", load_cap, f"cascode_{which}_out")
+
+    t = bench.transfer(
+        ["g2", "rin"],
+        [f"VIN g1 0 DC {bench.dc['g1']:.12g} AC 1", *load_cap,
+         *_held_output("out", bench.dc["out"])],
+        "v(out)", f"cascode_{which}_ac", start=1e-2, stop=1e9,
+    )
+
+    name = f"cascode_stage, {which}fet"
+
+    return [
+        (name, "C_x", "fF", stage["C_x"] * 1e15, C_x * 1e15),
+        (name, "f_p2", "MHz", stage["f_p2"] / 1e6, f_p2 / 1e6),
+        (name, "C_out", "fF", stage["C_out"] * 1e15, C_out * 1e15),
+        (name, "f_3db", "kHz", stage["f_3db"] / 1e3, t["f_3db"] / 1e3),
+    ]
+
+
+def check_ota_5t(kit, which, workdir, pdk_root=None):
+    """The output and mirror nodes of the 5T OTA, and its bandwidths."""
+
+    other = "p" if which == "n" else "n"
+    ota = ota_5t(kit, input_device=which, **OTA)
+
+    bench = Bench(kit, workdir, pdk_root)
+    m1, m3, m5 = (ota["devices"][name] for name in ("M1", "M3", "M5"))
+
+    bench.dc = {
+        "out": ota["V_out_dc"],
+        "x": ota["V_out_dc"],
+        "tail": bench.node(which, ota["V_tail"]),
+        "inp": ota["V_icm"],
+        "inn": ota["V_icm"],
+        "bias": ota["V_bias_tail"],
+        "rin": bench.node(which, 0.0),
+        "rld": bench.node(other, 0.0),
+    }
+
+    bench.device(which, m1, "1", ["x", "inp", "tail", "rin"])
+    bench.device(which, m1, "2", ["out", "inn", "tail", "rin"])
+    bench.device(other, m3, "3", ["x", "x", "rld", "rld"])
+    bench.device(other, m3, "4", ["out", "x", "rld", "rld"])
+    bench.device(which, m5, "5", ["tail", "bias", "rin", "rin"])
+
+    load_cap = [f"CL out 0 {OTA['CL']:.12g}"]
+
+    C_out, _ = bench.node_capacitance("out", load_cap, f"ota_{which}_out")
+
+    gm3 = bench.op_paths(other, m3, "3")
+
+    C_mirror, _ = bench.node_capacitance(
+        "x", load_cap, f"ota_{which}_x", prints=[gm3],
+    )
+
+    f_p_mirror = bench.total(gm3) / (2.0 * np.pi * C_mirror)
+
+    t = bench.transfer(
+        ["bias", "rin", "rld"],
+        [f"VP inp 0 DC {ota['V_icm']:.12g} AC 0.5",
+         f"VN inn 0 DC {ota['V_icm']:.12g} AC 0.5 180", *load_cap],
+        "v(out)", f"ota_{which}_ac",
+    )
+
+    name = f"ota_5t, {which}fet input"
+
+    return [
+        (name, "C_out", "fF", ota["C_out"] * 1e15, C_out * 1e15),
+        (name, "C_mirror", "fF", ota["C_mirror"] * 1e15, C_mirror * 1e15),
+        (name, "f_p_mirror", "MHz", ota["f_p_mirror"] / 1e6, f_p_mirror / 1e6),
+        (name, "GBW", "MHz", ota["GBW"] / 1e6, t["ugf"] / 1e6),
+        (name, "f_3db", "kHz", ota["f_3db"] / 1e3, t["f_3db"] / 1e3),
+        (name, "SR", "V/us", ota["SR"] / 1e6, OTA["ID_tail"] / C_out / 1e6),
+        (name, "PM_est", "deg", ota["PM_est"], t["pm"]),
+    ]
+
+
+def check_telescopic(kit, which, workdir, pdk_root=None):
+    """The output node of the telescopic OTA, and its bandwidths."""
+
+    other = "p" if which == "n" else "n"
+    ota = blocks.telescopic_ota(kit, input_device=which, **TELESCOPIC)
+
+    bench = Bench(kit, workdir, pdk_root)
+    m1, m2, m3, m4, m5 = (
+        ota["devices"][name] for name in ("M1", "M2", "M3", "M4", "M5")
+    )
+
+    # The stack leaves headroom to spare, and we give each cascode half
+    # of it, as the block doesn't say where the output sits.
+    below = ota["V_tail"] + m1["VDS"] + m2["VDS"]
+    above = kit.VDD - m4["VDS"] - m3["VDS"]
+
+    out = bench.node(which, 0.5 * (below + above))
+
+    bench.dc = {
+        "op": out,
+        "on": out,
+        "xp": bench.node(which, ota["V_tail"] + m1["VDS"]),
+        "xn": bench.node(which, ota["V_tail"] + m1["VDS"]),
+        "yp": bench.node(other, m4["VDS"]),
+        "yn": bench.node(other, m4["VDS"]),
+        "tail": bench.node(which, ota["V_tail"]),
+        "inp": ota["V_icm"],
+        "inn": ota["V_icm"],
+        "g2": ota["V_bias_cas"],
+        "g3": bench.node(other, m4["VDS"] + m3["VGS"]),
+        "g4": bench.node(other, m4["VGS"]),
+        "g5": bench.node(which, m5["VGS"]),
+        "rin": bench.node(which, 0.0),
+        "rld": bench.node(other, 0.0),
+    }
+
+    for side in ("p", "n"):
+        x, y, o = f"x{side}", f"y{side}", f"o{side}"
+
+        bench.device(which, m1, "1" + side, [x, f"in{side}", "tail", "rin"])
+        bench.device(which, m2, "2" + side, [o, "g2", x, "rin"])
+        bench.device(other, m3, "3" + side, [o, "g3", y, "rld"])
+        bench.device(other, m4, "4" + side, [y, "g4", "rld", "rld"])
+
+    bench.device(which, m5, "5", ["tail", "g5", "rin", "rin"])
+
+    load_cap = [
+        f"CLP op 0 {TELESCOPIC['CL']:.12g}",
+        f"CLN on 0 {TELESCOPIC['CL']:.12g}",
+    ]
+
+    C_out, _ = bench.node_capacitance(
+        "op", load_cap, f"telescopic_{which}_out",
+    )
+
+    t = bench.transfer(
+        ["g2", "g3", "g4", "g5", "rin", "rld"],
+        [f"VP inp 0 DC {ota['V_icm']:.12g} AC 0.5",
+         f"VN inn 0 DC {ota['V_icm']:.12g} AC 0.5 180", *load_cap,
+         *_held_output("op", out), *_held_output("on", out)],
+        "v(on,op)", f"telescopic_{which}_ac", start=1e-2,
+    )
+
+    name = f"telescopic_ota, {which}fet input"
+
+    return [
+        (name, "C_out", "fF", ota["C_out"] * 1e15, C_out * 1e15),
+        (name, "GBW", "MHz", ota["GBW"] / 1e6, t["ugf"] / 1e6),
+        (
+            name, "SR", "V/us", ota["SR"] / 1e6,
+            TELESCOPIC["ID_tail"] / C_out / 1e6,
+        ),
+        (name, "f_3db", "kHz", ota["f_3db"] / 1e3, t["f_3db"] / 1e3),
+    ]
+
+
+def compare_blocks(kit, workdir, pdk_root=None):
+    """
+    Every check of part 3, as (block, metric, unit, predicted,
+    simulated) rows.
+    """
+
+    rows = []
+
+    for which in ("n", "p"):
+        for load in ("current_source", "diode", "resistive"):
+            rows += check_common_source(kit, which, load, workdir, pdk_root)
+
+        for tied in (False, True):
+            for tail in (False, True):
+                rows += check_follower(
+                    kit, which, tied, tail, workdir, pdk_root,
+                )
+
+        rows += check_cascode(kit, which, workdir, pdk_root)
+        rows += check_ota_5t(kit, which, workdir, pdk_root)
+        rows += check_telescopic(kit, which, workdir, pdk_root)
+
+    return rows
+
+
+def print_blocks(rows):
+    print("The nodes of the blocks at the interface's defaults")
+    print()
+    print("| Block | Metric | Unit | Predicted | Simulated | Error (%) |")
+    print("|---|---|---|---:|---:|---:|")
+
+    def number(value):
+        return f"{value:.0f}" if abs(value) >= 1e3 else f"{value:#.4g}"
+
+    for name, metric, unit, predicted, simulated in rows:
+        print(
+            f"| {name} | {metric} | {unit} | {number(predicted)} "
+            f"| {number(simulated)} "
+            f"| {relative_error(predicted, simulated):+.1f} |"
+        )
+
+    print()
+
+
+# ----------------------------------------------------------------------
 
 def main():
     if shutil.which("ngspice") is None:
@@ -552,6 +1097,8 @@ def main():
         kit = DesignKit(nmos=tables["nfet"], pmos=tables["pfet"], VDD=3.3)
         ota, rows = compare_ota(kit, workdir)
         print_ota(ota, rows)
+
+        print_blocks(compare_blocks(kit, workdir))
 
 
 if __name__ == "__main__":

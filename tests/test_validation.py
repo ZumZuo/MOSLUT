@@ -1,7 +1,8 @@
 """
 A reduced run of examples/validate_against_spice.py, one nfet at one
-point, which needs the GF180MCU tables in data/, ngspice on the PATH
-and the PDK under PDK_ROOT, and is skipped otherwise.
+point and the nodes of two blocks, which needs the GF180MCU tables in
+data/, ngspice on the PATH and the PDK under PDK_ROOT, and is skipped
+otherwise.
 """
 
 import importlib.util
@@ -59,3 +60,26 @@ def test_one_nfet_point_matches_ngspice(tmp_path):
 
     for quantity in ("ID", "gm", "gds", "cgg"):
         assert abs(rows[0]["error"][quantity]) < 2.0, rows[0]["error"]
+
+
+def test_the_nodes_of_two_blocks_match_ngspice(tmp_path):
+    from moslut import DesignKit
+
+    validate = _script()
+    tables = validate.load_tables()
+    kit = DesignKit(nmos=tables["nfet"], pmos=tables["pfet"], VDD=3.3)
+
+    # The diode-loaded stage and the cascode were 31 % and 25 % high
+    # when their nodes added up terminal capacitances, and the full run
+    # puts every node within 2 %.
+    rows = validate.check_common_source(kit, "n", "diode", tmp_path)
+    rows += validate.check_cascode(kit, "n", tmp_path)
+
+    nodes = [row for row in rows if row[1].startswith("C_")]
+
+    assert [row[1] for row in nodes] == ["C_out", "C_x", "C_out"]
+
+    for name, metric, _, predicted, simulated in nodes:
+        error = validate.relative_error(predicted, simulated)
+
+        assert abs(error) < 2.0, (name, metric, error)

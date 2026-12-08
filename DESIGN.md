@@ -1066,7 +1066,7 @@ for a diode, where C<sub>db,total</sub> = |C<sub>db</sub>| +
 C<sub>db,junc</sub> adds the transcapacitance to the bulk, and the
 diode's sum leaves out its negative C<sub>dg</sub>. We checked every
 node of the blocks in ngspice on the GF180MCU tables at the defaults of
-the interface ([docs/validation.md](docs/validation.md)),
+the interface ([docs/validation.md §3.4](docs/validation.md#34-the-nodes-of-the-blocks)),
 where the matrix gives each node to within 2 %, while the sums of
 terminal capacitances were up to 34 % high. With a current-source load,
 the NFET common-source stage goes from a C<sub>out</sub> of 1426 fF to
@@ -1232,7 +1232,8 @@ does not need them, as everything but the tests marked `slow` runs on
 a synthetic device, and those are skipped when `data/` is absent. The
 tables themselves are compared with ngspice in
 [docs/validation.md](docs/validation.md), for single devices sized from
-them and for a 5T OTA, with the method and the errors we found.
+them, for a 5T OTA and for every node and bandwidth of the blocks, with
+the method and the errors we found.
 
 ### 15.1 Synthetic device
 

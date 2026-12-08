@@ -561,8 +561,9 @@ GF180MCU tables with ngspice itself ([docs/validation.md](docs/validation.md)),
 where a device at the width it was characterised at agrees to within
 1.2 %, a device sized to another width has a median error of about 2 %
 with a few points reaching 15 to 17 %, which comes from scaling the
-characterised device by its width, and the 5T OTA of the example above
-is within 4 % of its simulation.
+characterised device by its width, the 5T OTA of the example above
+is within 4 % of its simulation, and every node capacitance of the
+blocks is within 2 % of the same node in ngspice.
 
 ### Capacitance
 
