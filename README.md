@@ -404,7 +404,7 @@ moslut ui
 
 | panel | function |
 |---|---|
-| Operating point | a calculator: give whatever is known (bias, g<sub>m</sub>/I<sub>D</sub>, V*, I<sub>D</sub>, W, C<sub>gg</sub>, g<sub>m</sub>/g<sub>ds</sub>, ...) and the gate, length and width are solved; NFET and PFET side by side |
+| Operating point | a calculator: give whatever is known (bias, g<sub>m</sub>/I<sub>D</sub>, V*, I<sub>D</sub>, W, C<sub>gg</sub>, g<sub>m</sub>/g<sub>ds</sub>, ...) and the gate, length and width are solved, for the NFET and the PFET side by side |
 | Circuit blocks | mirrors, common-source stages, followers, cascodes, two OTA topologies |
 | Plots | any quantity against any other, overlaid or stacked charts |
 | Matching | shortest channel length meeting a mismatch budget |
@@ -442,7 +442,7 @@ another site can use it.
 |---|---|
 | `moslut.database` | the table format: `write()`, `describe()` and `check()` |
 | `moslut.lut` | `MOSLUT`: the characterised device, queried by bias or by g<sub>m</sub>/I<sub>D</sub> |
-| `moslut.design` | `DesignKit`; width scaling; diode-connected bias; mismatch and noise |
+| `moslut.design` | `DesignKit`, width scaling, diode-connected bias, mismatch and noise |
 | `moslut.calculator` | the operating point from whatever facts are known |
 | `moslut.blocks` | closed-form analysis of eight circuit topologies |
 | `moslut.search` | constrained sweeps, optimisation and Pareto fronts |

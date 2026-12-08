@@ -193,7 +193,7 @@ standard small-signal set are given below.
 | vector | purpose |
 |---|---|
 | `cgg` … `cbb` | the 16-entry charge-based capacitance matrix, so terminal capacitance is available for any configuration |
-| `qg` `qd` `qs` `qb` | terminal charges; also the basis of the charge-conservation check |
+| `qg` `qd` `qs` `qb` | terminal charges, which are also the basis of the charge-conservation check |
 | `cgdo` `cgso` `cgbo` | overlap capacitance, stored by the model separately from the intrinsic matrix (§6) |
 | `capbd` `capbs` | drain and source junction capacitance |
 | `vth` `vgsteff` `vdsat` `vdseff` | threshold, effective overdrive, and the model's own saturation voltages |

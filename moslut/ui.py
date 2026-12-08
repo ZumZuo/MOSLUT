@@ -2068,8 +2068,8 @@ def parse_slot(text):
     One slot's contents, classified.
 
     Returns ("number", value), ("list", [values]) or
-    ("range", (low, high)). A range is written low:high; a list is
-    comma-separated. Blank is ("empty", None).
+    ("range", (low, high)). A range is written low:high and a list is
+    comma-separated, while a blank is ("empty", None).
     """
 
     if text is None:
@@ -2869,7 +2869,7 @@ _CAPACITANCE_NOTES = {
         "physical, stored as totals",
     ),
     "intrinsic": (
-        "intrinsic only; this database has no overlap terms",
+        "intrinsic only, as this database has no overlap terms",
         "intrinsic only, without the overlap terms",
     ),
     None: (None, "none in its table"),
@@ -3241,7 +3241,7 @@ def _calculation_report(cases, expressions=()):
             note = _capacitance_note(cases)
 
         if extensive and not width_given and title != "Geometry":
-            note = f"{note}; {at_char}" if note else at_char
+            note = f"{note}, {at_char}" if note else at_char
 
         rows = [row(key, title) for key in present]
 
@@ -3318,7 +3318,7 @@ def _calculation_report(cases, expressions=()):
         notes.append(
             f"No size was given (ID, W, gm, Cgg, ...), so currents, "
             f"conductances, capacitances and charges are for the "
-            f"characterised W = {width}; each scales with W, and "
+            f"characterised W = {width}, where each scales with W and "
             f"r<sub>o</sub> with 1/W. Ratios, densities, voltages and "
             f"f<sub>T</sub> do not depend on it."
         )
@@ -3649,8 +3649,8 @@ class Api:
             "table": rows,
             "columns": columns,
             "note": typeset(
-                note + "Mismatch is the single-device \u03c3(I_D)/I_D; "
-                "a matched pair is \u221a2 worse."
+                note + "Mismatch is the single-device \u03c3(I_D)/I_D, "
+                "and a matched pair is \u221a2 worse."
             ),
         }
 

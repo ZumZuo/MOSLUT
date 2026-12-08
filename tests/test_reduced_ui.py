@@ -427,7 +427,7 @@ def test_calculator_on_a_totals_table_gives_the_full_tables_numbers(
     "kind, note",
     [
         ("extended", "physical: intrinsic plus overlap or junction"),
-        ("base", "intrinsic only; this database has no overlap terms"),
+        ("base", "intrinsic only, as this database has no overlap terms"),
         (
             "totals",
             "physical: stored as totals, overlap and junction included",
@@ -1222,7 +1222,7 @@ def test_equal_widths_keep_one_width_and_the_ratio(totals_api):
     result = totals_api.calculate({"device": "both", "rows": _known(lut)})
     width = f"{lut.W * 1e6:.3g} µm"
 
-    assert f"the characterised W = {width};" in result["notes"][0]
+    assert f"the characterised W = {width}, where" in result["notes"][0]
 
     rows = {
         row["key"]: row
@@ -1835,3 +1835,28 @@ def test_a_legend_label_is_one_piece_of_text():
     assert ".chart .legend > span { display: inline-flex;" in PAGE
     assert ".chart .legend span {" not in PAGE
     assert '"}"></i><span>${s.label}</span></span>`' in PAGE
+
+
+@pytest.mark.parametrize("kind", ["extended", "base", "minimal"])
+def test_the_notes_of_the_page_are_joined_without_semicolons(tmp_path, kind):
+    # Short error messages may keep one, but the notes beside a result
+    # are sentences, which join their clauses with commas and "and".
+    api = _api(tmp_path, kind)
+    lut = api.session.lut("nfet")
+
+    # No size given, so the notes say which width the values are at.
+    report = api.calculate({"device": "both", "rows": _known(lut)})
+
+    notes = list(report["notes"]) + [
+        sec["note"] for sec in report["sections"] if sec.get("note")
+    ]
+    notes.append(
+        api.matching({
+            "device": "nfet",
+            "rows": _known(lut, L=None, ID="20u"),
+            "target": "50",
+        })["note"]
+    )
+
+    assert any("characterised W" in note for note in notes)
+    assert [note for note in notes if ";" in note] == []
