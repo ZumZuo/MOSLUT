@@ -1775,3 +1775,12 @@ def test_the_header_and_footer_give_each_devices_own_figures():
     # which the header leaves out rather than name.
     assert 'STATE.technology === "unspecified" ? ""' in PAGE
 
+
+def test_a_legend_label_is_one_piece_of_text():
+    # With every span of the legend a flex box, "g<sub>m</sub>/g<sub>ds</sub>"
+    # came apart into a flex item per text node and subscript.
+    from moslut.ui_page import PAGE
+
+    assert ".chart .legend > span { display: inline-flex;" in PAGE
+    assert ".chart .legend span {" not in PAGE
+    assert '"}"></i><span>${s.label}</span></span>`' in PAGE

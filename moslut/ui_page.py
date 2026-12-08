@@ -320,7 +320,9 @@ PAGE = r"""<!doctype html>
     font-size: 13.5px;
   }
 
-  .chart .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  /* Only the entry is a flex box, so that a label with subscripts stays
+     one piece of text rather than a flex item per text node. */
+  .chart .legend > span { display: inline-flex; align-items: center; gap: 6px; }
 
   .chart .legend i {
     width: 20px;
@@ -1669,7 +1671,7 @@ function makeChart(host, panel) {
   wrap.querySelector(".legend").innerHTML = panel.series
     .filter(s => s.label)
     .map(s => `<span><i style="border-top-color:${s.color};border-top-style:` +
-              `${s.dash ? "dashed" : "solid"}"></i>${s.label}</span>`)
+              `${s.dash ? "dashed" : "solid"}"></i><span>${s.label}</span></span>`)
     .join("");
 
   // Extents
