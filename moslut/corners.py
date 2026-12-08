@@ -20,6 +20,7 @@ confused.
 """
 
 import re
+import string
 import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -403,7 +404,8 @@ def _tables_in(directory, technology, devices, corners):
     The {corner: {"nfet": path, "pfet": path}} that discover() finds in
     a folder, and {corner: [what is absent]} for each corner asked for
     that it doesn't find. A corner asked for is found under its own name
-    or under any name of the same corner, as in "tt" for "typical".
+    or under any name of the same corner, as in "tt" for "typical", and
+    with none asked for, we ask for every corner of the technology.
     """
 
     found = discover(directory)
@@ -418,7 +420,9 @@ def _tables_in(directory, technology, devices, corners):
     }
 
     if corners is None:
-        return paths, {}
+        # A corner with one kind of device is in the notes already, so
+        # what is left is a corner with tables of other devices only.
+        corners = list(found.tables[technology])
 
     chosen = {
         kind: _device_name(next(iter(pairs.values()))[kind])
@@ -466,10 +470,12 @@ def _tables_named(directory, pattern, corners):
     """
     The {corner: {"nfet": path, "pfet": path}} named by `pattern`, and
     {corner: [absent paths]} for the corners whose files are not there.
+    With no corners asked for, we ask for every corner that the name of
+    a file in the folder gives, for either device.
     """
 
     if corners is None:
-        corners = GF180_CORNERS
+        corners = _corners_named(directory, pattern)
 
     paths = {}
     missing = {}
@@ -488,6 +494,80 @@ def _tables_named(directory, pattern, corners):
             paths[corner] = named
 
     return paths, missing
+
+
+def _check_one_supply(pairs):
+    """
+    Raise ValueError when the corners' tables record different supplies,
+    which we read with describe() so that no table is loaded for it. A
+    table that records none is left to DesignKit, which says so.
+    """
+
+    at = {}
+
+    for corner, devices in pairs.items():
+        for entry in devices.values():
+            info = (
+                entry if isinstance(entry, dict) and "vdd" in entry
+                else database.describe(
+                    entry["path"] if isinstance(entry, dict) else entry
+                )
+            )
+
+            if info["vdd"] is not None:
+                corners = at.setdefault(info["vdd"], [])
+
+                if corner not in corners:
+                    corners.append(corner)
+
+    if len(at) > 1:
+        recorded = ", ".join(
+            f"{vdd:g} V at {_spoken(corners)}"
+            for vdd, corners in sorted(at.items())
+        )
+
+        raise ValueError(
+            f"VDD is required, as the tables of the corners record "
+            f"different supplies ({recorded})."
+        )
+
+
+def _corners_named(directory, pattern):
+    """The corners in the names of the files that `pattern` matches."""
+
+    fields = [
+        (literal, name)
+        for literal, name, _, _ in string.Formatter().parse(pattern)
+    ]
+
+    if "corner" not in [name for _, name in fields]:
+        raise ValueError(f"The pattern '{pattern}' has no {{corner}}.")
+
+    expression = ""
+
+    for literal, name in fields:
+        expression += re.escape(literal)
+
+        if name == "device":
+            expression += "(?:nfet|pfet)"
+        elif name == "corner":
+            # The same corner wherever the pattern names it.
+            expression += (
+                "(?P=corner)" if "?P<corner>" in expression
+                else "(?P<corner>.+)"
+            )
+
+    corners = set()
+
+    for path in directory.glob(pattern.format(device="*", corner="*")):
+        match = re.fullmatch(
+            expression, path.relative_to(directory).as_posix()
+        )
+
+        if match:
+            corners.add(match.group("corner"))
+
+    return sorted(corners)
 
 
 class CornerSet:
@@ -524,7 +604,7 @@ class CornerSet:
         cls,
         directory,
         *,
-        VDD,
+        VDD=None,
         technology=None,
         devices=None,
         corners=None,
@@ -548,10 +628,11 @@ class CornerSet:
         first-generation tables.
 
         `corners` names the corners to load, and every corner found is
-        loaded when it is not given (with a pattern, the corners of
-        GF180_CORNERS). A corner whose tables are absent is listed in
-        `missing` and left out, unless require_all is set, so a
-        partially characterised project still works.
+        loaded when it is not given. A corner whose tables are not all
+        there is listed in `missing` and left out with a warning, unless
+        require_all is set, so a partially characterised project still
+        works. VDD is taken from the tables unless it is given, as in
+        from_tables().
         """
 
         directory = Path(directory)
@@ -587,6 +668,18 @@ class CornerSet:
                 f"tables in {directory}."
             )
 
+        if missing:
+            corners = _spoken(missing)
+
+            warnings.warn(
+                f"The {corners} corner is left out, as it has no pair of "
+                f"tables in {directory}."
+                if len(missing) == 1
+                else f"The {corners} corners are left out, as they have no "
+                f"pair of tables in {directory}.",
+                stacklevel=2,
+            )
+
         self = cls.from_tables(
             paths, VDD=VDD, nominal=nominal, **kit_options
         )
@@ -595,15 +688,22 @@ class CornerSet:
         return self
 
     @classmethod
-    def from_tables(cls, pairs, *, VDD, nominal=None, **kit_options):
+    def from_tables(cls, pairs, *, VDD=None, nominal=None, **kit_options):
         """
         Build a CornerSet from {corner: {"nfet": path, "pfet": path}},
         as Discovery.choose() gives (an info from describe() is taken
         for its "path").
+
+        VDD is taken from the tables unless it is given, as DesignKit
+        takes it, and every corner's tables have to record the same
+        supply, as the corners share one.
         """
 
         def path_of(entry):
             return entry["path"] if isinstance(entry, dict) else entry
+
+        if VDD is None:
+            _check_one_supply(pairs)
 
         kits = {
             corner: DesignKit(

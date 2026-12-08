@@ -579,7 +579,11 @@ def test_load_finds_a_corner_asked_for_under_another_of_its_names(tmp_path):
         tmp_path, "gf180mcu", ("nfet_03v3", "pfet_03v3"), ("typical", "ff"),
     )
 
-    corner_set = CornerSet.load(tmp_path, VDD=3.3, corners=["TT", "ss"])
+    with pytest.warns(
+        UserWarning,
+        match="The ss corner is left out, as it has no pair of tables in",
+    ):
+        corner_set = CornerSet.load(tmp_path, VDD=3.3, corners=["TT", "ss"])
 
     assert list(corner_set) == ["typical"]
     assert corner_set.missing == {
@@ -608,3 +612,100 @@ def test_a_pattern_is_not_given_with_a_technology(tmp_path):
         CornerSet.load(
             tmp_path, VDD=3.3, pattern=DEFAULT_PATTERN, technology="synthetic"
         )
+
+
+def test_a_pattern_finds_the_corners_its_files_have(tmp_path):
+    _characterised(
+        tmp_path, "sky130", ("nfet_01v8", "pfet_01v8"), ("tt", "ff", "ss"),
+        vdd=1.8,
+    )
+    (tmp_path / "sky130_pfet_01v8_ss.npz").unlink()
+
+    with pytest.warns(UserWarning) as caught:
+        corner_set = CornerSet.load(
+            tmp_path, pattern="sky130_{device}_01v8_{corner}.npz",
+        )
+
+    # tt is loaded and is the nominal corner, rather than GF180's typical
+    # being looked for and ff taken in its place.
+    assert sorted(corner_set) == ["ff", "tt"]
+    assert corner_set.nominal == "tt"
+    assert corner_set.missing == {
+        "ss": [str(tmp_path / "sky130_pfet_01v8_ss.npz")],
+    }
+    assert [str(warning.message) for warning in caught] == [
+        f"The ss corner is left out, as it has no pair of tables in "
+        f"{tmp_path}."
+    ]
+
+
+def test_the_supply_is_taken_from_the_tables(tmp_path):
+    from moslut.corners import discover
+
+    _characterised(
+        tmp_path / "one", "sky130", ("nfet_01v8", "pfet_01v8"), ("tt", "ff"),
+        vdd=1.8,
+    )
+
+    assert {kit.VDD for _, kit in CornerSet.load(tmp_path / "one").items()} \
+        == {1.8}
+
+    _, pairs = discover(tmp_path / "one").choose()
+
+    assert CornerSet.from_tables(pairs).nominal_kit.VDD == 1.8
+    assert CornerSet.from_tables(pairs, VDD=1.62).nominal_kit.VDD == 1.62
+
+    # The corners share one supply, so tables that differ need one given.
+    _characterised(
+        tmp_path / "two", "sky130", ("nfet_01v8", "pfet_01v8"), ("ss",),
+        vdd=1.62,
+    )
+    _characterised(
+        tmp_path / "two", "sky130", ("nfet_01v8", "pfet_01v8"), ("tt",),
+        vdd=1.8,
+    )
+
+    with pytest.raises(
+        ValueError,
+        match=r"VDD is required, as the tables of the corners record "
+        r"different supplies \(1.62 V at ss, 1.8 V at tt\)\.",
+    ):
+        CornerSet.load(tmp_path / "two")
+
+    assert sorted(CornerSet.load(tmp_path / "two", VDD=1.8)) == ["ss", "tt"]
+
+
+def test_tables_that_record_no_supply_need_one_given(tmp_path):
+    for device in ("nfet", "pfet"):
+        write_lut(
+            tmp_path / f"gf180_{device}_3v3_typical.npz",
+            device_type=device,
+            model=f"synthetic_{device}",
+        )
+
+    with pytest.raises(ValueError, match="VDD is required, as the"):
+        CornerSet.load(tmp_path)
+
+    assert CornerSet.load(tmp_path, VDD=3.3).nominal_kit.VDD == 3.3
+
+
+def test_a_corner_without_the_chosen_devices_is_said_to_be_missing(
+    tmp_path,
+):
+    _characterised(
+        tmp_path, "gf180mcu", ("nfet_03v3", "pfet_03v3"), ("typical",),
+    )
+    _characterised(
+        tmp_path, "gf180mcu", ("nfet_06v0", "pfet_06v0"),
+        ("typical", "ff"),
+    )
+
+    with pytest.warns(UserWarning, match="The ff corner is left out"):
+        corner_set = CornerSet.load(
+            tmp_path, VDD=3.3, devices=["nfet_03v3", "pfet_03v3"],
+        )
+
+    assert list(corner_set) == ["typical"]
+    assert corner_set.missing == {
+        "ff": ["nfet_03v3 table", "pfet_03v3 table"],
+    }

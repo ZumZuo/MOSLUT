@@ -473,11 +473,12 @@ def test_corner_set_keeps_a_corner_named_after_an_alias():
 
 
 def test_corner_set_skips_absent_corners(corner_dir):
-    corners = CornerSet.load(
-        corner_dir,
-        VDD=3.3,
-        corners=("typical", "ff", "ss", "fs", "sf"),
-    )
+    with pytest.warns(UserWarning, match="The fs and sf corners are left"):
+        corners = CornerSet.load(
+            corner_dir,
+            VDD=3.3,
+            corners=("typical", "ff", "ss", "fs", "sf"),
+        )
 
     assert set(corners) == {"typical", "ff", "ss"}
     assert set(corners.missing) == {"fs", "sf"}

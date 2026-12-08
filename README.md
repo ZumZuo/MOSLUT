@@ -511,7 +511,7 @@ the error reports the pass count of each constraint individually.
 ```python
 from moslut.corners import CornerSet, worst_case, print_worst_case
 
-corners = CornerSet.load("data", VDD=3.3)
+corners = CornerSet.load("data")
 print_worst_case(worst_case(lambda kit: ota_5t(kit, ...), corners))
 ```
 
@@ -521,8 +521,12 @@ so they keep the names that `moslut characterise` gives them. When the
 folder holds tables of several technologies, or of several NFET or
 PFET devices, we choose with `technology=` and `devices=` (for example
 `devices=["nfet_03v3", "pfet_03v3"]`), and `corners=` loads only the
-corners it names. The tables can also be found by their file names
-with `pattern=`, which is formatted with `{device}` and `{corner}`.
+corners it names, where a corner that has no pair of tables is left
+out with a warning. The supply is the one the tables record, which has
+to be the same at every corner, unless it is given with `VDD=`. The
+tables can also be found by their file names with `pattern=`, which is
+formatted with `{device}` and `{corner}`, and without `corners=` it
+loads every corner that the names of the files give.
 
 ### Examples
 

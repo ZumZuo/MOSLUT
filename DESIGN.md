@@ -1120,7 +1120,11 @@ kept, and as we can't tell which NFET goes with which PFET,
 `Discovery.choose()` and `CornerSet.load` need to be told with
 `devices=`, in the same way as `technology=` chooses between
 technologies. A corner that has only one kind of device is left out
-with a note.
+with a note, and `CornerSet.load` gives the notes as warnings, along
+with any corner it was asked for that has no pair of tables. The
+corners of one set share a supply, which is the one their tables
+record unless `VDD=` is given, so tables that record different
+supplies at different corners need it given.
 
 ---
 
