@@ -45,6 +45,7 @@ from . import blocks as blocks_module
 from . import calculator
 from . import plotting
 from . import scales
+from . import ui_help
 from .corners import CornerSet, TablesToChooseFrom, discover, worst_case
 from .design import (
     _CAPACITANCE_PARTNER,
@@ -1290,6 +1291,18 @@ def classify(keys):
         groups.append(("Other", leftover, True))
 
     return groups
+
+
+def _explained(rows, explain):
+    """
+    Rows with the help of each, which says what the quantity is and how
+    its value was found, from explain(key).
+    """
+
+    for row in rows:
+        row["help"] = explain(row["key"])
+
+    return rows
 
 
 def section(title, rows, *, collapsed=False, note=None):
@@ -3573,6 +3586,7 @@ def _calculate_cases(kit, device, rows, *, use_valid=False):
                 "lut": lut,
                 "result": result,
                 "given": {_row_key(name) for name, _ in facts},
+                "facts": facts,
             })
 
     return cases
@@ -3922,6 +3936,44 @@ def _expression_value(expression, op, lut):
     return plotting.evaluate_expression("=" + expression, op), None
 
 
+def _row_context(case, width_given):
+    """
+    What the help of each row of a calculator result needs to know about
+    how the point was found, from the first case, as every column is
+    worked out from the same rows (see ui_help.calculation_row).
+    """
+
+    lut = case["lut"]
+    facts = case.get("facts") or []
+    planned = calculator.plan(lut, facts) if facts else {}
+
+    def first(labels):
+        return labels[0] if labels else None
+
+    width_by = next(
+        (
+            name for name, _ in facts
+            if calculator.role(name) == "width"
+        ),
+        None,
+    )
+
+    forms = {pair: lut.capacitance_form(pair) for pair in lut.TERMINAL_PAIRS}
+
+    return {
+        "width_given": width_given,
+        "width_by": width_by,
+        "gate": first(planned.get("gate")),
+        "length": first(planned.get("length")),
+        "together": [
+            html.escape(label) for label in planned.get("together") or []
+        ],
+        "forms": forms,
+        "partner": dict(_CAPACITANCE_PARTNER),
+        "dW": format_value("W_offset", float(lut.dW)),
+    }
+
+
 def _calculation_report(cases, expressions=()):
     """
     The cases as sectioned rows, one value per column.
@@ -4019,6 +4071,11 @@ def _calculation_report(cases, expressions=()):
             ],
         }
 
+        entry["help"] = ui_help.calculation_row(
+            key, at=entry["at"], section=section, context=explained,
+            expression=entry["label"] if label is not None else None,
+        )
+
         if ratio:
             n, p = values
 
@@ -4033,6 +4090,8 @@ def _calculation_report(cases, expressions=()):
         return entry
 
     at_char = f"at the characterised W = {width}"
+
+    explained = _row_context(cases[0], width_given)
 
     sections = []
     shown = set(_CALC_HIDDEN)
@@ -4701,7 +4760,7 @@ class Api:
         roles = result.get("device_roles", {})
 
         devices = {
-            instance: tabulate(
+            instance: _explained(tabulate(
                 [
                     ("W", device["W"], "drawn"),
                     ("W_eff", device.get("W_eff"), ""),
@@ -4713,7 +4772,9 @@ class Api:
                     ("gm", device["gm"], ""),
                     ("ro", device["ro"], ""),
                 ]
-            )
+            ), lambda key, instance=instance: ui_help.device_row(
+                name, instance, key,
+            ))
             for instance, device in result.get("devices", {}).items()
         }
 
@@ -4739,10 +4800,16 @@ class Api:
             and not isinstance(value, bool)
         }
 
+        def explain(key):
+            return ui_help.block_row(name, key)
+
         sections = [
             section(
                 title,
-                tabulate([(key, scalars[key], "") for key in keys]),
+                _explained(
+                    tabulate([(key, scalars[key], "") for key in keys]),
+                    explain,
+                ),
                 collapsed=collapsed,
             )
             for title, keys, collapsed in classify(scalars)
@@ -4759,7 +4826,7 @@ class Api:
         if labels:
             sections.insert(
                 0,
-                section("Configuration", tabulate(labels)),
+                section("Configuration", _explained(tabulate(labels), explain)),
             )
 
         return {
@@ -4931,15 +4998,21 @@ class Api:
             f"{lut.W * 1e6:.3g} \u00b5m at every length. "
         )
 
+        for column in columns:
+            column["help"] = ui_help.matching_row(column["key"])
+
         return {
-            "headline": tabulate(
-                [
-                    ("L", chosen["L"], ""),
-                    ("W", chosen["W"], "drawn"),
-                    ("gm_id", chosen["gm_id"], ""),
-                    ("sigma_id_rel", chosen["sigma_id_rel"], ""),
-                    ("area", chosen["area"], ""),
-                ]
+            "headline": _explained(
+                tabulate(
+                    [
+                        ("L", chosen["L"], ""),
+                        ("W", chosen["W"], "drawn"),
+                        ("gm_id", chosen["gm_id"], ""),
+                        ("sigma_id_rel", chosen["sigma_id_rel"], ""),
+                        ("area", chosen["area"], ""),
+                    ]
+                ),
+                ui_help.matching_row,
             ),
             "table": rows,
             "columns": columns,
@@ -4997,6 +5070,7 @@ class Api:
                 # The corners whose tables could not give it, so the
                 # row is taken over the others only.
                 "missing": entry.get("missing_corners", []),
+                "help": ui_help.corner_row(name, key),
             }
 
         sections = [

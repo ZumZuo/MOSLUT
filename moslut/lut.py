@@ -207,7 +207,7 @@ class MOSLUT:
         "gm_gds": ("", "intrinsic gain", "gm/gds"),
         "gds_id": ("1/V", "output conductance per unit of current", "gds/ID"),
         "id_w": (
-            "A/m", "current density, where 1 A/m is 1 \u00b5A/\u00b5m",
+            "A/m", "current density (1 A/m is 1 \u00b5A/\u00b5m)",
             "ID/W_eff",
         ),
         "gm_w": (
