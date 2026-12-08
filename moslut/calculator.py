@@ -878,16 +878,44 @@ def _roots(residual, grid, xtol):
     return roots, span
 
 
+class Unreached(ValueError):
+    """
+    A fact whose value the table doesn't reach, where `label` and
+    `target` are the fact and its value, `span` is the (low, high) the
+    table does reach (or None when the fact can't be evaluated at all)
+    and `where` says where it was looked for, so that the interface can
+    say it again in the scale the value was typed in.
+    """
+
+    def __init__(self, label, target, span, where):
+        self.label = label
+        self.target = target
+        self.span = span
+        self.where = where
+
+        if span is None:
+            message = f"{label} cannot be evaluated {where}."
+        else:
+            message = (
+                f"{label} = {target:.4g} is not reached {where}, as the "
+                f"table spans {span[0]:.4g} to {span[1]:.4g} there."
+            )
+
+        super().__init__(message)
+
+    def __reduce__(self):
+        return (
+            Unreached, (self.label, self.target, self.span, self.where),
+        )
+
+
 def _reach(fact, span, where):
-    if span is None:
-        return f"{fact.label} cannot be evaluated {where}."
+    """The Unreached error for a fact, from the span of its residual."""
 
-    low, high = (bound + fact.target for bound in span)
+    if span is not None:
+        span = tuple(bound + fact.target for bound in span)
 
-    return (
-        f"{fact.label} = {fact.target:.4g} is not reached {where}, "
-        f"as the table spans {low:.4g} to {high:.4g} there."
-    )
+    return Unreached(fact.label, fact.target, span, where)
 
 
 class _Point:
@@ -925,10 +953,8 @@ def _solve_gate(lut, fact, *, L, VDS, VSB, use_valid, notes, coarse=False):
     roots, span = _roots(residual, np.asarray(grid, dtype=float), 1e-7)
 
     if not roots:
-        raise ValueError(
-            _reach(fact, span, f"at L = {L * 1e6:.4g} µm over the "
-                               f"characterised gate range")
-        )
+        raise _reach(fact, span, f"at L = {L * 1e6:.4g} µm over the "
+                                 f"characterised gate range")
 
     if len(roots) > 1 and notes is not None:
         notes.append(
@@ -945,7 +971,7 @@ def _solve_length(lut, residual_at, label, notes, grid):
     roots, span = _roots(residual_at, grid, 1e-12)
 
     if not roots:
-        raise ValueError(label(span))
+        raise label(span)
 
     if len(roots) > 1:
         notes.append(

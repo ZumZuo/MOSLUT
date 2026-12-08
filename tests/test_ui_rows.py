@@ -718,6 +718,31 @@ def test_an_input_error_is_kept_apart_from_the_line(api):
     assert planned["problems"] == []
 
 
+def test_a_value_the_table_doesnt_reach_is_said_in_the_scale_typed(api):
+    lut = api.session.lut("nfet")
+    rows = _rows(lut, ("gm/ID", "15"), ("ft", "1"), ("ID", "100u"))
+
+    with pytest.raises(ValueError) as caught:
+        api.calculate({"rows": rows})
+
+    message = str(caught.value)
+
+    assert message.startswith(
+        "ft = 1 is not reached with gm/ID = 15 at any characterised "
+        "length, as the table spans "
+    )
+    assert "e+0" not in message
+    assert message.endswith("there. Did you mean 1G (1 GHz)?")
+
+    # A listed value is named once.
+    rows = _rows(lut, ("gm/ID", "15"), ("ft", "1, 1G"), ("ID", "100u"))
+
+    with pytest.raises(ValueError) as caught:
+        api.calculate({"rows": rows})
+
+    assert str(caught.value).startswith("ft = 1 is not reached")
+
+
 def test_a_range_in_a_chart_is_offered_at_one_scale(api):
     lut = api.session.lut("nfet")
     rows = _rows(lut, ("gm/ID", "15"), ("L", f"{lut.L[1]:.6g}"),

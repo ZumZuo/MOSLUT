@@ -3500,11 +3500,18 @@ def _calculate_cases(kit, device, rows, *, use_valid=False):
             facts = list(given)
             parts = [label] if len(devices) > 1 else []
 
+            # A message is plain text, so it names the column as the
+            # row was typed rather than by its label in the table.
+            said = list(parts)
+
             if varied:
                 facts.append((varied[0], value))
                 key = _row_key(varied[0])
                 parts.append(
                     f"{display_label(key)} = {format_value(key, value)}"
+                )
+                said.append(
+                    f"{varied[0]} = {_typed_value(rows, varied[0], value)}"
                 )
 
             heading = ", ".join(parts)
@@ -3519,11 +3526,26 @@ def _calculate_cases(kit, device, rows, *, use_valid=False):
                 # value in the list would do any better.
                 raise
 
-            except ValueError as error:
-                if not heading:
+            except calculator.Unreached as error:
+                again = _unreached_as_typed(error, rows)
+
+                # The value of the listed row is in the message already
+                # when it is that row's value that isn't reached.
+                if varied and again is not error and error.label == varied[0]:
+                    said = said[:-1]
+
+                if not said and again is error:
                     raise
 
-                raise ValueError(f"{heading}: {error}") from error
+                raise ValueError(
+                    f"{', '.join(said)}: {again}" if said else str(again)
+                ) from error
+
+            except ValueError as error:
+                if not said:
+                    raise
+
+                raise ValueError(f"{', '.join(said)}: {error}") from error
 
             cases.append({
                 "heading": heading,
@@ -3534,6 +3556,64 @@ def _calculate_cases(kit, device, rows, *, use_valid=False):
             })
 
     return cases
+
+
+def _typed_value(rows, name, value):
+    """
+    The value of the row of `name` as it was typed, or the one of its
+    list that is `value`, or None when no row holds it as typed.
+    """
+
+    for row in rows or []:
+        if (row.get("var") or "").strip().lower() != str(name).lower():
+            continue
+
+        texts = _slot_texts(row.get("value"))
+
+        if len(texts) == 1:
+            return texts[0]
+
+        for text in texts:
+            try:
+                if math.isclose(parse_eng(text), value):
+                    return text
+
+            except ValueError:
+                continue
+
+    return None
+
+
+def _unreached_as_typed(error, rows):
+    """
+    A value the table doesn't reach, said again with the value as it was
+    typed and the span the table reaches in the same scale, and with the
+    same digits at each scale inside that span when the value is far
+    outside it, as ft = 1 is a slip for 1G. A fact that wasn't typed as
+    one row (an expression, or the ratio of two size facts) is left as
+    the calculator said it.
+    """
+
+    text = _typed_value(rows, error.label, error.target)
+
+    if error.span is None or text is None:
+        return error
+
+    parts = scales.typed(text)
+    suffix = parts[1] if parts is not None and not parts[2] else ""
+    low, high = error.span
+
+    message = (
+        f"{error.label} = {text} is not reached {error.where}, as the "
+        f"table spans {scales.span(low, high, suffix)} there."
+    )
+
+    options = _rescaled(error.label, [text], [error.target], (low, high))
+
+    if options:
+        message += f" Did you mean {_offered(options, _unit_of(error.label))}?"
+
+    return ValueError(message)
 
 
 _CALC_LAYOUT = (

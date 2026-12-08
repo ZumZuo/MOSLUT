@@ -3,10 +3,12 @@ The calculator, which gives an operating point from whatever is known
 about it.
 """
 
+import pickle
+
 import numpy as np
 import pytest
 
-from moslut.calculator import ConstraintError, calculate, plan
+from moslut.calculator import ConstraintError, Unreached, calculate, plan
 
 
 def _bias(lut):
@@ -208,6 +210,32 @@ def test_unreachable_target_reports_the_reachable_span(extended_lut):
 
     with pytest.raises(ValueError, match="the table spans"):
         calculate(lut, _bias(lut) + [("gm/ID", 12.0), ("gm_gds", 1e9)])
+
+
+def test_an_unreachable_target_carries_its_fact_and_span(extended_lut):
+    # The interface says it again in the scale the value was typed in,
+    # from these, so they have to be what the message says.
+    lut = extended_lut
+
+    with pytest.raises(Unreached) as caught:
+        calculate(lut, _bias(lut) + [("gm/ID", 12.0), ("gm_gds", 1e9)])
+
+    error = caught.value
+    low, high = error.span
+
+    assert (error.label, error.target) == ("gm_gds", 1e9)
+    assert error.where == "with gm/ID = 12 at any characterised length"
+    assert str(error) == (
+        f"gm_gds = 1e+09 is not reached {error.where}, as the table spans "
+        f"{low:.4g} to {high:.4g} there."
+    )
+    assert 0 < low < high < 1e9
+
+    # It survives a trip to another process, as a pool's worker sends it.
+    again = pickle.loads(pickle.dumps(error))
+
+    assert isinstance(again, Unreached)
+    assert (str(again), again.span) == (str(error), error.span)
 
 
 # ----------------------------------------------------------------------
