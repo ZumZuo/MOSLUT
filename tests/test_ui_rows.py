@@ -538,7 +538,7 @@ def test_the_bias_has_fields_of_its_own_and_the_rows_no_longer_offer_it():
     )
 
     assert 'const BIAS_FIELDS = ["VDS", "VSB"];' in PAGE
-    assert ".filter(v => !BIAS_FIELDS.includes(v))" in _function("factOptions")
+    assert ".filter(v => !left.includes(v))" in _function("factOptions")
     assert '<option value=""${current ? "" : " selected"}>spare</option>' in (
         _function("factOptions")
     )
@@ -584,9 +584,47 @@ def test_the_page_keeps_no_rows_from_an_earlier_visit():
                    "location.search"):
         assert keeper not in PAGE, keeper
 
-    assert "const spare = !row.var || BIAS_FIELDS.includes(row.var);" in (
-        _function("factRows")
+    assert (
+        "const spare = !row.var || notOffered(matching).includes(row.var);"
+        in _function("factRows")
     )
+
+
+def test_the_matching_rows_do_not_offer_a_length():
+    # Matching chooses the length itself, so L is left out of its rows
+    # as VDS and VSB are left out of both tabs' rows.
+    assert 'return matching ? BIAS_FIELDS.concat(["L"]) : BIAS_FIELDS;' in (
+        _function("notOffered")
+    )
+    assert "const left = notOffered(matching);" in _function("factOptions")
+
+    forms = _function("buildForms")
+
+    assert re.search(
+        r'\{var: "ID", value: "20u"\},\s*\{var: "", value: ""\},\s*'
+        r'\], "nfet", true\)',
+        forms,
+    )
+    assert 'factRows(readRows(box), event.target.value, tab === "match")' in (
+        forms
+    )
+
+    # Nor does a list, which matching refuses.
+    assert 'return matching ? "value" : "value, or a comma list";' in (
+        _function("valuePlaceholder")
+    )
+
+
+def test_a_row_starts_empty_when_its_quantity_changes():
+    # A spare row shows only that it is spare, and a row given another
+    # quantity doesn't keep the value it held for the one before.
+    assert "quantityChanged(event.target);" in _function("buildForms")
+
+    changed = _function("quantityChanged")
+
+    assert 'input.value = "";' in changed
+    assert "input.disabled = spare;" in changed
+    assert 'const value = spare ? "" : row.value;' in _function("factRows")
 
 
 def test_the_help_says_how_the_rows_are_used():

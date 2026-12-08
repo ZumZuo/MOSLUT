@@ -1036,7 +1036,7 @@ function buildForms() {
       {var: "gm/ID", value: "10"},
       {var: "ID", value: "20u"},
       {var: "", value: ""},
-    ]) + `</div><p class="plan" id="match-plan"></p>` +
+    ], "nfet", true) + `</div><p class="plan" id="match-plan"></p>` +
     field({name: "target", label: "Mismatch budget", type: "number", unit: "%", default: 2}) +
     cornerField();
 
@@ -1047,9 +1047,10 @@ function buildForms() {
     ([f, box, tab]) => {
       el(f).addEventListener("change", event => {
         if (event.target.closest('[data-name="device"]')) {
-          el(box).innerHTML = factRows(readRows(box), event.target.value);
+          el(box).innerHTML =
+            factRows(readRows(box), event.target.value, tab === "match");
         } else if (event.target.matches("[data-var]")) {
-          spareOrNot(event.target);
+          quantityChanged(event.target);
         }
         askPlan(tab);
       });
@@ -1107,16 +1108,22 @@ function quantitiesFor(device) {
 }
 
 // The bias has fields of its own on these tabs, so a row offers
-// everything else, and its first choice leaves it spare.
+// everything else, and its first choice leaves it spare. Matching
+// chooses the length itself, so its rows don't offer L either.
 const BIAS_FIELDS = ["VDS", "VSB"];
 
-function factOptions(current, device) {
+function notOffered(matching) {
+  return matching ? BIAS_FIELDS.concat(["L"]) : BIAS_FIELDS;
+}
+
+function factOptions(current, device, matching) {
+  const left = notOffered(matching);
   const slots = (STATE.slot_variables && STATE.slot_variables.length
     ? STATE.slot_variables
     : ["gm/ID", "V*", "VGS", "ID", "W", "L", "VDS", "VSB"]
-  ).filter(v => !BIAS_FIELDS.includes(v));
+  ).filter(v => !left.includes(v));
   const others = quantitiesFor(device || "nfet").filter(
-    q => !slots.includes(q) && !BIAS_FIELDS.includes(q) && q !== "W_eff");
+    q => !slots.includes(q) && !left.includes(q) && q !== "W_eff");
   // A row keeps what it names when the device changes, and the server
   // says if the new device's table lacks it.
   if (current && !slots.includes(current) && !others.includes(current)) {
@@ -1130,29 +1137,39 @@ function factOptions(current, device) {
     others.map(option).join("") + `</optgroup>`;
 }
 
-const VALUE_PLACEHOLDER = "value, or a comma list";
+// Matching takes one value per row, as it sweeps the length.
+function valuePlaceholder(matching) {
+  return matching ? "value" : "value, or a comma list";
+}
 
-// A row with no quantity chosen is spare, and its field waits for one.
-// A row that named VDS or VSB comes back spare, as those have fields of
-// their own.
-function factRows(list, device) {
+// A row with no quantity chosen is spare, and its field is empty and
+// waits for one. A row that named something its tab doesn't offer (VDS
+// or VSB, which have fields of their own, or L on Matching) comes back
+// spare.
+function factRows(list, device, matching) {
   return list.map((row, i) => {
-    const spare = !row.var || BIAS_FIELDS.includes(row.var);
+    const spare = !row.var || notOffered(matching).includes(row.var);
+    const value = spare ? "" : row.value;
     return `<div class="oprow${spare ? " spare" : ""}">
-      <select data-var="${i}">${factOptions(spare ? "" : row.var, device)}</select>
-      <input type="text" data-val="${i}" value="${escapeHtml(row.value)}"
-        placeholder="${spare ? "spare" : VALUE_PLACEHOLDER}"${spare ? " disabled" : ""}>
+      <select data-var="${i}">${factOptions(spare ? "" : row.var, device, matching)}</select>
+      <input type="text" data-val="${i}" value="${escapeHtml(value)}"
+        placeholder="${spare ? "spare" : valuePlaceholder(matching)}"${spare ? " disabled" : ""}>
     </div>`;
   }).join("");
 }
 
-function spareOrNot(select) {
+// A row whose quantity is changed starts empty, as the value it held
+// was for the quantity before (gm/ID 15 is not a VGS of 15 V), and a
+// row made spare shows only that it is spare.
+function quantityChanged(select) {
   const row = select.closest(".oprow");
   const input = row.querySelector("input");
   const spare = !select.value;
   row.classList.toggle("spare", spare);
+  input.value = "";
   input.disabled = spare;
-  input.placeholder = spare ? "spare" : VALUE_PLACEHOLDER;
+  input.placeholder = spare
+    ? "spare" : valuePlaceholder(Boolean(select.closest("#match-rows")));
 }
 
 // What a request carries: the bias fields as two rows ahead of the

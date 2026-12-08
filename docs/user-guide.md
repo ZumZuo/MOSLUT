@@ -166,7 +166,9 @@ left empty", under the rows as soon as it is typed and again on
 Calculate. To set the gate by VGS (or by V*) instead, the gm/ID row is
 emptied or its dropdown changed to VGS (or V*), and in the same way a
 second quantity that sets the length, such as `gm_gds` beside L, gives
-"L and gm_gds both set the length". A fact too few is refused as well,
+"L and gm_gds both set the length". A row whose dropdown is changed (or
+set to spare) starts empty, so the value it held for the quantity before
+is not carried over to the new one. A fact too few is refused as well,
 so with the L row emptied the line says that "the length needs L or a
 second quantity that doesn't depend on the width", and VSB left empty
 is refused with "VSB needs a value", where 0 is a source tied to the
@@ -347,7 +349,8 @@ a budget of 2 %.
 As the length is swept, the rows need only set the gate and the width,
 so a quantity such as `gm_gds` added in the spare row is refused, with
 "gm/ID and gm_gds both set the gate, as the length is swept, so one of
-them should be left empty", and an L row is refused as well.
+them should be left empty", and the rows don't offer L at all, as the
+length is what the tab chooses.
 
 With a budget of 1 %, the length is 1.703 µm and the width 16.65 µm,
 for σ(I<sub>D</sub>)/I<sub>D</sub> = 0.996 % and 28.35 µm² of gate, as
