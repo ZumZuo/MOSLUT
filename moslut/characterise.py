@@ -54,6 +54,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 import numpy as np
@@ -1129,6 +1130,40 @@ def _check_run(status, log_file, raw_file):
         )
 
 
+# The signals that end a run from outside, such as kill or a terminal
+# that was closed. Python ends the program on these without running any
+# finally block, which would leave ngspice running and writing its RAW
+# file, so while ngspice runs we turn them into SystemExit.
+_STOP_SIGNALS = tuple(
+    getattr(signal, name)
+    for name in ("SIGTERM", "SIGHUP")
+    if hasattr(signal, name)
+)
+
+
+def _stop(number, frame):
+    raise SystemExit(128 + number)
+
+
+def _catch_stop_signals():
+    """
+    Turn the stop signals into SystemExit, and return what to restore.
+    A signal that is ignored, as nohup does with SIGHUP, stays ignored,
+    and Python only takes signals in the main thread.
+    """
+
+    previous = {}
+
+    if threading.current_thread() is not threading.main_thread():
+        return previous
+
+    for number in _STOP_SIGNALS:
+        if signal.getsignal(number) is signal.SIG_DFL:
+            previous[number] = signal.signal(number, _stop)
+
+    return previous
+
+
 def _check_space(device, out_dir):
     """
     Warn when out_dir has less free space than the run needs, as ngspice
@@ -1263,6 +1298,8 @@ def characterise(
     interrupted = False
     processes = []
 
+    handlers = _catch_stop_signals()
+
     try:
         for name, text, log_file in zip(names, decks, logs):
             deck = work / f"{name}.spice"
@@ -1365,7 +1402,8 @@ def characterise(
         raise
 
     finally:
-        # An interrupted run leaves no ngspice behind.
+        # An interrupted run leaves no ngspice behind, whether it was
+        # Ctrl-C, SIGTERM or SIGHUP that stopped it.
         for process in processes:
             if process.poll() is None:
                 process.kill()
@@ -1390,6 +1428,9 @@ def characterise(
             for raw in raws:
                 if raw.exists() and not keep_raw:
                     raw.unlink()
+
+        for number, handler in handlers.items():
+            signal.signal(number, handler)
 
     return table
 
@@ -1691,6 +1732,11 @@ def _from_raw_main(argv, prog):
 
         return 1
 
+    except KeyboardInterrupt:
+        print(f"{parser.prog}: interrupted", file=sys.stderr)
+
+        return 130
+
     if args.plot:
         import matplotlib.pyplot as plt
 
@@ -1851,6 +1897,11 @@ def main(argv=None, *, prog=None):
         print(f"{parser.prog}: {error}", file=sys.stderr)
 
         return 1
+
+    except KeyboardInterrupt:
+        print(f"{parser.prog}: interrupted", file=sys.stderr)
+
+        return 130
 
     return 0
 

@@ -763,3 +763,104 @@ def test_a_folder_without_the_space_for_the_run_is_warned_of(
 
     assert err.startswith("warning: the RAW files and the table need about")
     assert "has 0 MB free, so the run may fail for lack of space" in err
+
+
+# ----------------------------------------------------------------------
+# A run stopped from outside leaves nothing behind
+# ----------------------------------------------------------------------
+
+# An ngspice that writes its process number and waits, so that the run
+# is still going when the signal comes.
+FAKE_NGSPICE = """\
+#!/bin/sh
+echo $$ > "$2.pid"
+exec sleep 60
+"""
+
+
+@pytest.mark.skipif(os.name != "posix", reason="needs a POSIX shell and signals")
+@pytest.mark.parametrize("name, status, keep", [
+    ("SIGTERM", 143, False), ("SIGHUP", 129, False), ("SIGINT", 130, False),
+    ("SIGTERM", 143, True),
+])
+def test_a_run_stopped_by_a_signal_leaves_no_ngspice_behind(
+    tmp_path, name, status, keep
+):
+    import signal
+    import subprocess
+    import sys
+    import time
+
+    import moslut
+
+    fake = tmp_path / "ngspice"
+    fake.write_text(FAKE_NGSPICE)
+    fake.chmod(0o755)
+
+    _toy(tmp_path)
+    out = tmp_path / "out"
+
+    environment = dict(
+        os.environ,
+        MOSLUT_NGSPICE=str(fake),
+        PYTHONPATH=str(Path(moslut.__file__).parents[1]),
+    )
+
+    # The signal goes to moslut alone, as kill or a job manager sends
+    # it, and not to the ngspice processes it started.
+    run = subprocess.Popen(
+        [sys.executable, "-m", "moslut", "characterise", str(tmp_path / "toy.toml"),
+         "--device", "nch", "--corner", "tt", "--pdk-root", str(tmp_path / "pdk"),
+         "--out", str(out), "--jobs", "2", "--quiet",
+         *(["--keep-raw"] if keep else [])],
+        env=environment,
+        cwd=tmp_path,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+
+    pids = []
+
+    try:
+        for _ in range(200):
+            found = sorted(out.glob(".*/*.pid"))
+
+            if len(found) == 2 and all(path.read_text().strip() for path in found):
+                pids = [int(path.read_text()) for path in found]
+                break
+
+            time.sleep(0.05)
+
+        assert len(pids) == 2, "the fake ngspice never started"
+
+        run.send_signal(getattr(signal, name))
+        _, err = run.communicate(timeout=30)
+
+        assert run.returncode == status, err
+        assert "Traceback" not in err
+
+        for pid in pids:
+            with pytest.raises(ProcessLookupError):
+                os.kill(pid, 0)
+
+        # The work folder goes too, unless the RAW files are to be kept,
+        # and then the folder is named.
+        if keep:
+            work, = out.iterdir()
+
+            assert f"of the interrupted run are in {work}." in err
+
+        else:
+            assert list(out.iterdir()) == []
+
+    finally:
+        if run.poll() is None:
+            run.kill()
+
+        for pid in pids:
+            try:
+                os.kill(pid, signal.SIGKILL)
+
+            except ProcessLookupError:
+                pass
