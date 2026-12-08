@@ -323,8 +323,15 @@ devices.
 These conventions are those of BSIM4. A PDK whose devices use PSP or
 BSIM-CMG reports some quantities under other names (gmb for gmbs, for
 example) and with overlaps and junctions split in other ways, which this
-path doesn't handle yet, and the reader then says which variables it
-can't find and lists those that the file does have.
+path doesn't handle yet. The reader refuses a file without ids, gm and
+gds, with a message that says which of them it can't find and lists
+the variables that the file does have, while for any other quantity of
+the deck that is missing it warns, with the same list, and leaves out
+of the table what needs it. When cggbo, cgdbo or cgsbo is missing, the
+check of the overlap above can't be made, and the reader warns that the
+gate totals may then hold only the intrinsic part (PSP, for example,
+reports the overlap apart from its gate terms), which would make the
+bandwidths that moslut works out from them optimistic.
 
 ## 8. If something looks wrong
 

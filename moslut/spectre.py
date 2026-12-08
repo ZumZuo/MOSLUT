@@ -71,7 +71,10 @@ them as they are, while if neither is small we refuse the folder. In
 addition, the deck saves the intrinsic gate terms cggbo, cgdbo and
 cgsbo, so we can check that the overlap really is inside cgd and cgs,
 which means -cgd - |cgdbo| and -cgs - |cgsbo| are not negative and add
-up to about cgg - |cggbo|, and we warn when they don't.
+up to about cgg - |cggbo|, and we warn when they don't, or when the
+file doesn't have them (as with PSP, whose gate terms leave the overlap
+out). Any other quantity of SAVED that the file lacks is named in a
+warning as well, and the table leaves out what needs it.
 """
 
 from __future__ import annotations
@@ -852,7 +855,7 @@ def _read_length(path, device, device_path, index, title):
             f"transistor."
         )
 
-    return found
+    return found, plots[0].variables
 
 
 def _fraction(mask):
@@ -983,7 +986,15 @@ def _check_overlap(raw, totals, usable, warn):
     overlap is inside the totals and that the parts add up.
     """
 
-    if not all(name in raw for name in ("cggbo", "cgdbo", "cgsbo")):
+    missing = [name for name in ("cggbo", "cgdbo", "cgsbo") if name not in raw]
+
+    if missing:
+        warn(
+            f"Without {', '.join(missing)}, we can't check that cgd and cgs "
+            f"include the overlap, so the gate totals may hold only the "
+            f"intrinsic part (as with PSP, which reports the overlap apart "
+            f"from them), which would make the bandwidths optimistic."
+        )
         return
 
     cgg = totals["CGG_TOT"]
@@ -1186,10 +1197,13 @@ def read(folder, profile, device, corner=None, out=None, *, dtype="float32",
     lengths = {}
 
     for index, path in enumerate(paths):
-        found = _read_length(
+        found, variables = _read_length(
             path, device, device_path, index,
             _title(profile, device, corner, index, device.L[index]),
         )
+
+        if index == 0:
+            first = variables
 
         for quantity, values in found.items():
             raw.setdefault(quantity, np.zeros(shape))[index] = values
@@ -1204,6 +1218,19 @@ def read(folder, profile, device, corner=None, out=None, *, dtype="float32",
         )
 
     _report_nan(raw, device, warn)
+
+    # A model other than BSIM4 may not give every quantity we save, or
+    # give it under another name (PSP's gmb for gmbs, say).
+    absent = [name for name in SAVED if name not in raw]
+
+    if absent:
+        warn(
+            f"{paths[0].name} has no "
+            f"{', '.join(f'{device_path}:{name}' for name in absent)}, so "
+            f"the table leaves out what needs "
+            f"{'it' if len(absent) == 1 else 'them'}. Its variables are: "
+            f"{', '.join(first)}."
+        )
 
     sign = _polarity(raw["ids"], device, warn)
 

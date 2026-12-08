@@ -405,6 +405,56 @@ def test_positive_gate_terms_are_taken_as_they_are(profile, tmp_path):
     _assert_table(path, expected, "nfet")
 
 
+def test_a_psp_style_result_is_warned_about_plainly(profile, tmp_path):
+    # PSP reports positive gate terms without the overlap, gmb in place
+    # of gmbs and no cggbo, cgdbo or cgsbo.
+    folder = _deck(profile, tmp_path / "deck")
+    values, _ = _spectre_values("nfet")
+    grid = dict(L=np.array(L), VSB=np.array(VSB), VDS=np.array(VDS), VGS=np.array(VGS))
+    a = build_arrays(**grid, W=W_CHAR, extended=True)
+    values.update(
+        cgg=a["CGG"], cgd=-a["CGD"], cgs=-a["CGS"], cgb=-a["CGB"],
+        cdb=-a["CDB"], csb=-a["CSB"],
+    )
+    names = [n for n in spectre.SAVED if n not in ("gmbs", "cggbo", "cgdbo", "cgsbo")]
+    _fabricate(folder, values, "nfet", order=names)
+    seen = []
+
+    path = spectre.read(folder, profile, "nfet_03v3", warn=seen.append)
+
+    assert any(
+        text.startswith("L000.raw.gz has no M1:gmbs, M1:cggbo, M1:cgdbo, M1:cgsbo, so")
+        and "Its variables are: moslut_gs, d, b, M1:ids" in text
+        for text in seen
+    ), seen
+    assert any("positive values" in text for text in seen)
+    assert any(
+        "Without cggbo, cgdbo, cgsbo" in text and "only the intrinsic part" in text
+        for text in seen
+    )
+
+    with np.load(path) as table:
+        assert "GMB" not in table.files
+
+
+def test_a_quantity_that_is_not_there_is_named(profile, tmp_path):
+    folder = _deck(profile, tmp_path / "deck")
+    values, _ = _spectre_values("nfet")
+    _fabricate(folder, values, "nfet", order=[n for n in spectre.SAVED if n != "vth"])
+    seen = []
+
+    path = spectre.read(folder, profile, "nfet_03v3", warn=seen.append)
+
+    assert [text for text in seen if "has no" in text] == [
+        "L000.raw.gz has no M1:vth, so the table leaves out what needs it. "
+        "Its variables are: moslut_gs, d, b, "
+        + ", ".join(f"M1:{n}" for n in spectre.SAVED if n != "vth") + "."
+    ]
+
+    with np.load(path) as table:
+        assert "VTH" not in table.files
+
+
 def test_a_gate_row_that_does_not_close_is_refused(profile, tmp_path):
     folder = _deck(profile, tmp_path / "deck")
     values, _ = _spectre_values("nfet")
