@@ -289,8 +289,9 @@ temporary folder next to the table, which is deleted once the table is
 built, or kept and named in the error when something goes wrong.
 `--keep-raw` keeps the RAW file next to the table instead (with
 `--jobs N` there are N of them, ending in `_1.raw`, `_2.raw` and so on,
-which are all given to `--from-raw`), and a table can then be built
-from it again without running ngspice:
+which are all given to `--from-raw`, and the RAW files of an earlier
+run of the same table are removed), and a table can then be built from
+it again without running ngspice:
 
 ```bash
 moslut characterise --from-raw data/gf180mcu_nfet_03v3_typical.raw \

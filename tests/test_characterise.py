@@ -871,6 +871,38 @@ def test_a_plot_written_twice_is_refused(tmp_path):
         _build(tmp_path, raw, L=SMALL_LENGTHS, VSB_values=SMALL_VSB)
 
 
+def test_raw_files_of_two_runs_are_named_as_such(tmp_path):
+    # A run with three jobs left _3.raw behind, and a later run with two
+    # wrote _1.raw and _2.raw, which hold the lengths of _3.raw too.
+    first = write_sweep(
+        tmp_path / "t_1.raw",
+        lengths=SMALL_LENGTHS,
+        vsb_values=SMALL_VSB,
+        titled=True,
+        plot_order=[(0, 0), (1, 0), (0, 1), (1, 1)],
+    )
+    second = write_sweep(
+        tmp_path / "t_2.raw",
+        lengths=SMALL_LENGTHS,
+        vsb_values=SMALL_VSB,
+        titled=True,
+        plot_order=[(0, 2), (1, 2)],
+    )
+    stale = write_sweep(
+        tmp_path / "t_3.raw",
+        lengths=SMALL_LENGTHS,
+        vsb_values=SMALL_VSB,
+        titled=True,
+        plot_order=[(0, 2), (1, 2)],
+    )
+
+    with pytest.raises(ValueError, match="in both t_2.raw and t_3.raw, so the"):
+        _build(
+            tmp_path, [first, second, stale], L=SMALL_LENGTHS,
+            VSB_values=SMALL_VSB,
+        )
+
+
 def test_a_point_without_a_plot_is_refused(tmp_path):
     raw = write_sweep(
         tmp_path / "sweep.raw",

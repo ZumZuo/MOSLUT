@@ -705,6 +705,10 @@ def build_lut(
 
     filled = np.zeros((n_l, n_vsb), dtype=bool)
 
+    # The file each point came from, which tells a step that failed in
+    # one file from two runs' files given together.
+    origin = {}
+
     geometry = {name: [] for name in geometry_vectors}
     per_length = {name: np.full(n_l, np.nan) for name in length_vectors}
 
@@ -732,12 +736,23 @@ def build_lut(
                 )
 
             if filled[l_idx, vsb_idx]:
+                first = origin[l_idx, vsb_idx]
+
+                if first != raw:
+                    raise ValueError(
+                        f"L = {point[0]:g} m at VSB = {point[1]:g} V is in "
+                        f"both {first.name} and {raw.name}, so the RAW "
+                        f"files of two runs may be mixed."
+                    )
+
                 raise ValueError(
                     f"The RAW file holds L = {point[0]:g} m at VSB = "
                     f"{point[1]:g} V twice (plot {plot_index} of "
                     f"{raw.name}), which is what ngspice writes when a "
                     f"step of its loop failed."
                 )
+
+            origin[l_idx, vsb_idx] = raw
 
         else:
             if plot_index >= expected_plots:
@@ -1257,6 +1272,13 @@ def characterise(
             log(report.format().rstrip())
 
         if keep_raw:
+            # The RAW files of an earlier run of this table, which may
+            # have had another number of jobs, would otherwise be left
+            # beside the new ones and be given to --from-raw with them.
+            for old in out_dir.iterdir():
+                if re.fullmatch(rf"{re.escape(stem)}(?:_\d+)?\.raw", old.name):
+                    old.unlink()
+
             for index, raw in enumerate(raws):
                 suffix = f"_{index + 1}" if jobs > 1 else ""
                 shutil.move(str(raw), str(out_dir / f"{stem}{suffix}.raw"))

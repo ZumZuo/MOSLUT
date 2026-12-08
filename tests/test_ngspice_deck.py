@@ -716,3 +716,25 @@ def test_a_failure_to_build_the_table_names_the_work_folder(
 
     assert str(work) in str(caught.value)
     assert (work / "part1.raw").stat().st_size > 0
+
+
+@needs_only_ngspice
+def test_kept_raw_files_of_an_earlier_run_are_replaced(tmp_path):
+    profile = _toy(tmp_path)
+    out = tmp_path / "out"
+    out.mkdir()
+
+    # Another table's RAW file, and a file that only starts like ours.
+    (out / "toy_pch_tt_1.raw").write_bytes(b"x")
+    (out / "toy_nch_tt_notes.raw").write_bytes(b"x")
+
+    for jobs in (2, 1):
+        characterise(
+            profile, "nch", "tt", pdk_root=tmp_path / "pdk", out_dir=out,
+            jobs=jobs, keep_raw=True, verbose=False,
+        )
+
+    assert sorted(path.name for path in out.iterdir()) == [
+        "toy_nch_tt.npz", "toy_nch_tt.raw", "toy_nch_tt_notes.raw",
+        "toy_pch_tt_1.raw",
+    ]

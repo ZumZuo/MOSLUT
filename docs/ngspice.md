@@ -152,7 +152,8 @@ version of ngspice and the source of the data, and `moslut check` is
 run on each table as it is written, so a table that comes out wrong is
 reported straight away. `--keep-raw` keeps the RAW files that ngspice
 wrote next to the tables, which are otherwise deleted once the table is
-built, and `--jobs N` shares each sweep between N ngspice processes,
+built, in place of any RAW files that an earlier run of the same table
+kept, and `--jobs N` shares each sweep between N ngspice processes,
 which is worth doing on a machine with several cores as each ngspice
 process runs on a single thread.
 
