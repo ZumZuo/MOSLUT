@@ -518,6 +518,7 @@ def test_the_guide_quotes_the_messages_of_the_rows_as_they_read(demo):
     assert _message("too-few") in plan(("gm/ID", "15"), ("ID", "100u"))
     assert _message("outside") in plan(("gm/ID", "15"), ("L", "20u"), ("ID", "1u"))
     assert _message("scale") in plan(("gm/ID", "15"), ("L", "1u"), ("W", "2"))
+    assert _message("unit") in plan(("gm/ID", "15"), ("L", "1um"), ("ID", "1u"))
 
     assert _message("unreached") in refused(demo.calculate, {
         "device": "nfet",

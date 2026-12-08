@@ -2221,6 +2221,16 @@ _ENG_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+# A number written with its unit, such as 1um, 100uA or 133mV, which is
+# refused, as nothing may follow the suffix, but with the number as it
+# should have been typed.
+_UNIT_PATTERN = re.compile(
+    r"^\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)\s*"
+    r"(meg|[tgkmunµpfa])?\s*[a-zΩ]+\s*$",
+    re.IGNORECASE,
+)
+
+
 def parse_eng(text):
     """
     A number with an optional SPICE suffix: 10u, 817m, 1.5Meg, 2k.
@@ -2235,6 +2245,17 @@ def parse_eng(text):
     match = _ENG_PATTERN.match(str(text))
 
     if match is None:
+        with_unit = _UNIT_PATTERN.match(str(text))
+
+        if with_unit is not None:
+            number, suffix = with_unit.groups()
+            after = "the suffix" if suffix else "the number"
+
+            raise ValueError(
+                f"'{text}' is not a number, as nothing may follow {after}. "
+                f"Did you mean {number}{suffix or ''}?"
+            )
+
         raise ValueError(f"'{text}' is not a number.")
 
     number, suffix = match.groups()

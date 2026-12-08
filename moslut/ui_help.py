@@ -69,17 +69,20 @@ TYPING = {
         "The quantity is chosen in the dropdown, which groups the "
         "quantities by what they set, and its value is typed in SI units "
         "with a SPICE suffix (<code>10u</code>, <code>817m</code>, "
-        "<code>1.5Meg</code>). One row may hold a comma list, which gives "
+        "<code>1.5Meg</code>), where nothing may follow the suffix, so "
+        "100 µA is <code>100u</code> and not <code>100uA</code>. One row may hold a comma list, which gives "
         "one column per value, and spare or empty rows are not used."
     ),
     "matching rows": (
         "The quantity is chosen in the dropdown and its value is typed in "
-        "SI units with a SPICE suffix, one value per row, and spare or "
-        "empty rows are not used."
+        "SI units with a SPICE suffix, where nothing may follow the suffix "
+        "(<code>20u</code>, not <code>20uA</code>), one value per row, and "
+        "spare or empty rows are not used."
     ),
     "chart rows": (
         "The quantity is chosen in the dropdown, and its value is a "
-        "number in SI units with a SPICE suffix, which holds it, or "
+        "number in SI units with a SPICE suffix (<code>10u</code>, not "
+        "<code>10uA</code>), which holds it, or "
         "<code>low:high</code>, which sweeps it. Only one row of a chart "
         "holds a range (two, on gm/ID and L, draw a map), and only L "
         "takes a comma list, one curve per length."
@@ -2089,6 +2092,19 @@ MESSAGES = (
         ),
         "where": "Under the row or the field.",
         "do": "Type the suffix it offers, such as <code>2u</code> for 2 µm.",
+    },
+    {
+        "id": "unit",
+        "title": "A unit after the number",
+        "said": (
+            "'1um' is not a number, as nothing may follow the suffix. Did "
+            "you mean 1u?"
+        ),
+        "where": "Under the row or the field.",
+        "do": (
+            "Leave the unit out, as values are in SI units and the suffix "
+            "alone gives the scale, so 1 µm is <code>1u</code>."
+        ),
     },
     {
         "id": "unreached",
