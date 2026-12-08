@@ -126,7 +126,7 @@ def _anchors(text):
     "doc",
     [
         "README.md", "DESIGN.md", "docs/table-format.md",
-        "docs/importing.md", "environment/README.md",
+        "docs/importing.md", "docs/user-guide.md", "environment/README.md",
     ],
 )
 def test_the_links_within_a_page_reach_a_heading(doc):
@@ -139,3 +139,47 @@ def test_the_links_within_a_page_reach_a_heading(doc):
 
     assert links
     assert [link for link in links if link not in anchors] == []
+
+
+PAGES = sorted(
+    str(path.relative_to(ROOT))
+    for path in [
+        ROOT / "README.md", ROOT / "DESIGN.md", ROOT / "CHANGELOG.md",
+        ROOT / "environment" / "README.md", *(ROOT / "docs").glob("*.md"),
+    ]
+)
+
+
+@pytest.mark.parametrize("doc", PAGES)
+def test_the_links_to_other_files_reach_them(doc):
+    # The user guide links to sections of DESIGN.md and to its
+    # screenshots, and the other pages to each other, so a file that
+    # is moved or a heading that is reworded in one page has to be
+    # followed in the pages that point at it. A link in a code block is
+    # an example, not a link.
+    page = ROOT / doc
+    prose = []
+    fenced = False
+
+    for line in page.read_text(encoding="utf-8").splitlines():
+        if line.startswith("```"):
+            fenced = not fenced
+        elif not fenced:
+            prose.append(line)
+
+    broken = []
+
+    for target in re.findall(r"\]\(([^)\s]+)\)", "\n".join(prose)):
+        if target.startswith(("#", "http://", "https://", "mailto:")):
+            continue
+
+        path, _, anchor = target.partition("#")
+        linked = page.parent / path
+
+        if not linked.exists():
+            broken.append(target)
+        elif anchor and linked.suffix == ".md":
+            if anchor not in _anchors(linked.read_text(encoding="utf-8")):
+                broken.append(target)
+
+    assert broken == []
