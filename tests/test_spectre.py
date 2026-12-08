@@ -629,6 +629,52 @@ def test_the_run_script_resumes_and_compresses(profile, tmp_path, fake_spectre, 
     _assert_table(path, expected, "nfet")
 
 
+def test_a_length_that_gzip_fails_on_is_not_done(profile, tmp_path, fake_spectre):
+    environment, expected, _ = fake_spectre
+    folder = _deck(profile, tmp_path / "deck")
+    results = folder / spectre.RESULTS
+
+    # A gzip that fails as it does on a full disk, while gzip -t works.
+    real = shutil.which("gzip")
+    full = tmp_path / "full"
+    full.mkdir()
+    (full / "gzip").write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = "-c" ]; then\n'
+        '    echo "gzip: stdout: No space left on device" >&2\n'
+        "    exit 1\n"
+        "fi\n"
+        f'exec "{real}" "$@"\n'
+    )
+    (full / "gzip").chmod(0o755)
+
+    first = subprocess.run(
+        ["sh", "run.sh"], cwd=folder, capture_output=True, text=True,
+        env=dict(environment, PATH=f"{full}{os.pathsep}{environment['PATH']}"),
+    )
+
+    assert first.returncode == 1
+    assert "L000: compressing results/L000.raw failed" in first.stderr
+    assert "L000: done" not in first.stdout
+    assert "Every length is done" not in first.stdout
+    assert (results / "L000.raw").is_file()
+    assert not list(results.glob("*.part"))
+
+    manifest = (folder / spectre.MANIFEST).read_text()
+    assert "L000 failed" in manifest
+    assert "L000 done" not in manifest
+
+    # Once there is room, the run finishes.
+    second = subprocess.run(
+        ["sh", "run.sh"], cwd=folder, capture_output=True, text=True, env=environment
+    )
+
+    assert second.returncode == 0, second.stderr
+    assert sorted(p.name for p in results.glob("*.raw*")) == [
+        "L000.raw.gz", "L001.raw.gz", "L002.raw.gz",
+    ]
+
+
 def test_characterise_runs_the_deck_and_writes_the_table(profile, tmp_path, fake_spectre, monkeypatch):
     environment, expected, _ = fake_spectre
 

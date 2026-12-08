@@ -154,7 +154,8 @@ sh run.sh
 The script runs `spectre -format nutbin -raw results/L000.raw =log
 results/L000.log L000.scs` for each length, checks that Spectre ended
 with "completes with 0 errors" and wrote a nutbin file, compresses the
-file with gzip and moves on to the next length. It writes
+file with gzip and moves on to the next length (a length where gzip
+fails, on a full disk for example, counts as failed). It writes
 `manifest.txt` as it goes, which records the profile and its hash,
 Spectre's version line and when each length was done or failed. Two
 environment variables change how Spectre is called, which are

@@ -375,7 +375,18 @@ for name in $lengths; do
         continue
     fi
 
-    gzip -c "$out.raw" > "$out.raw.gz.part" && mv "$out.raw.gz.part" "$out.raw.gz" && rm -f "$out.raw"
+    # A disk that is full, say, makes gzip fail, and then the length is
+    # not done, although Spectre's own file is left as it is.
+    if gzip -c "$out.raw" > "$out.raw.gz.part" && mv "$out.raw.gz.part" "$out.raw.gz"; then
+        rm -f "$out.raw"
+    else
+        rm -f "$out.raw.gz.part"
+        echo "$name: compressing @RESULTS@/$name.raw failed" >&2
+        echo "$name failed $(date)" >> @MANIFEST@
+        failed=1
+        continue
+    fi
+
     rm -rf "$out.raw.psf"
     echo "$name done $(date)" >> @MANIFEST@
     echo "$name: done"
