@@ -2,8 +2,9 @@
 NFET versus PFET at matched bias.
 
 At the same current and the same gm/ID the two devices have the same
-transconductance. Everything else -- width, capacitance, speed,
-intrinsic gain -- differs, and that is what this script shows.
+transconductance. Everything else (the width, the capacitance, the
+speed and the intrinsic gain) differs, and that is what this script
+shows.
 
 Run from the repository root:
 

@@ -2399,7 +2399,7 @@ def _plan_chart(kit, slots, device):
         raise ValueError(
             f"ID and W together already fix the gate, so the {gate_by} "
             f"row is one constraint too many. Remove it, or unpin one "
-            f"of ID and W -- or leave L empty and it is solved instead."
+            f"of ID and W, or leave L empty and it is solved instead."
             if gate_by == "VGS" else
             f"ID and W together already fix the gate, so the {gate_by} "
             f"row is one constraint too many. Remove it, or unpin one "
@@ -2615,7 +2615,7 @@ def _plan_chart(kit, slots, device):
 
     if kind != "vs_length" and "L_values" not in held and not length_solved:
         raise ValueError(
-            "L is not set. Give it a value or a comma list -- or set "
+            "L is not set. Give it a value or a comma list, or set "
             "both ID and W, and L is solved from the current density."
         )
 
@@ -4095,7 +4095,8 @@ class Handler(BaseHTTPRequestHandler):
 
             self._send_error(
                 500,
-                f"Internal error -- {type(error).__name__}: {error}. "
+                f"Internal error in moslut-ui, {type(error).__name__}: "
+                f"{error}. "
                 f"The traceback is in the terminal running moslut-ui.",
             )
 
@@ -4157,8 +4158,8 @@ def serve(
 
         raise PortInUse(
             f"Port {port} is already in use. If that is another "
-            f"moslut-ui, it is at http://127.0.0.1:{port}/ -- otherwise "
-            f"choose a free port with --port, for example "
+            f"moslut-ui, it is at http://127.0.0.1:{port}/ and otherwise "
+            f"a free port can be chosen with --port, for example "
             f"--port {port + 1}."
         ) from error
 
