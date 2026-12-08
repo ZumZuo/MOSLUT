@@ -322,6 +322,25 @@ def test_coefficients_of_a_real_process_give_no_warning(pelgrom_tables):
         )
 
 
+def test_a_coefficient_of_zero_gives_no_unit_warning(kit):
+    import warnings
+
+    # Zero leaves that term of the mismatch out, whatever the unit.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+
+        zero = DesignKit(
+            nmos=kit.nmos, pmos=kit.pmos, VDD=3.3, avt_n=0.0, abeta_n=0.0,
+        )
+
+    result = blocks.current_mirror(
+        zero, device="n", ID_in=20e-6, gm_id=10.0, L=kit.nmos.L[1],
+    )
+
+    assert result["sigma_vth_in"] == 0.0
+    assert not any("wrong unit" in w for w in result["warnings"])
+
+
 def test_offsets_are_each_devices_own(minimal_kit, tmp_path):
     pmos = MOSLUT.load(
         write_reduced_lut(

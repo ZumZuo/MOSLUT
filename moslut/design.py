@@ -89,11 +89,12 @@ class DesignKit:
     here wins over the table's. They are in SI units, avt in V*m and
     abeta in m, and the kit warns when one is so far outside the range
     of a real process that it was most likely given in mV*um or %*um.
-    mismatch_dl and mismatch_dw apply to both devices when given. A device with no avt or abeta from either
-    place can still be sized and analysed, but every sigma_* raises
-    MissingQuantity for it and the blocks leave their mismatch metrics
-    out. With no offsets from either place we take them as zero, which
-    is the drawn area that Pelgrom's law is usually quoted against.
+    mismatch_dl and mismatch_dw apply to both devices when given. A
+    device with no avt or abeta from either place can still be sized
+    and analysed, but every sigma_* raises MissingQuantity for it and
+    the blocks leave their mismatch metrics out. With no offsets from
+    either place we take them as zero, which is the drawn area that
+    Pelgrom's law is usually quoted against.
 
     VDD may be left out when both tables record the same supply, and is
     required otherwise.
@@ -173,7 +174,10 @@ class DesignKit:
             note = pelgrom_unit_note(
                 name,
                 getattr(self, name),
-                "given" if given is not None else f"from the {lut.label} table",
+                (
+                    "given" if given is not None
+                    else f"from the {lut.label} table"
+                ),
             )
 
             if note:
@@ -362,10 +366,12 @@ def pelgrom_unit_note(name, value, source=None):
     What to say about a Pelgrom coefficient, such as "avt_n", that is so
     far outside the range of a real process that it was most likely
     given in the wrong unit, or None when it is in range or not given.
-    `source` says where it came from, as in "given".
+    A coefficient of zero is in no unit, as it is how one leaves a term
+    of the mismatch out, so it gives None as well. `source` says where
+    it came from, as in "given".
     """
 
-    if value is None:
+    if value is None or value == 0.0:
         return None
 
     low, high, span, unit, example = _PELGROM_RANGE[name.split("_")[0]]
