@@ -76,6 +76,7 @@ up to about cgg - |cggbo|, and we warn when they don't.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -276,13 +277,19 @@ def _body(profile, device, setup, corner, root):
     return "\n".join(lines)
 
 
+def _title(profile, device, corner, index, length):
+    return (
+        f"// moslut {profile.name} {device.name} {corner} "
+        f"L={_number(length)} index={index}"
+    )
+
+
 def _length_netlist(profile, device, setup, corner, index, length):
     # The first line of a Spectre netlist is its title, which Spectre
     # writes into the rawfile, so the file says what it holds.
     return "\n".join(
         [
-            f"// moslut {profile.name} {device.name} {corner} "
-            f"L={_number(length)} index={index}",
+            _title(profile, device, corner, index, length),
             "simulator lang=spectre",
             f"parameters {_L}={_number(setup.length(length))}",
             'include "device.scs"',
@@ -313,6 +320,14 @@ if ! command -v "$SPECTRE" >/dev/null 2>&1; then
     exit 1
 fi
 
+# A length is skipped below when its results are there, so results of
+# other netlists (from before the deck was written again, say) must not
+# be taken for this deck's.
+if [ -f @MANIFEST@ ] && ! grep -q "^deck_sha256=@DECK@\$" @MANIFEST@; then
+    echo "run.sh: @MANIFEST@ and @RESULTS@/ here are from another deck, as its netlists have changed since they were run. Move them away, or copy the deck into a new folder, and run it again." >&2
+    exit 1
+fi
+
 mkdir -p @RESULTS@
 
 if [ ! -f @MANIFEST@ ]; then
@@ -320,6 +335,7 @@ if [ ! -f @MANIFEST@ ]; then
         echo "moslut_deck=1"
         echo "profile=@PROFILE@"
         echo "profile_sha256=@SHA@"
+        echo "deck_sha256=@DECK@"
         echo "device=@DEVICE@"
         echo "corner=@CORNER@"
         echo "lengths=@COUNT@"
@@ -490,11 +506,13 @@ def write_deck(profile, device, corner=None, pdk_root=None):
             profile, device, setup, corner, index, length
         )
 
+    deck_sha256 = _deck_sha256(files)
     replacements = {
         "@DEVICE@": device.name,
         "@PROFILE@": profile.name,
         "@CORNER@": corner,
         "@SHA@": profile.sha256,
+        "@DECK@": deck_sha256,
         "@COUNT@": str(len(names)),
         "@LENGTHS@": " ".join(names),
         "@RESULTS@": RESULTS,
@@ -527,6 +545,7 @@ def write_deck(profile, device, corner=None, pdk_root=None):
             "moslut_deck": 1,
             "profile": profile.name,
             "profile_sha256": profile.sha256,
+            "deck_sha256": deck_sha256,
             "device": device.name,
             "device_type": device.type,
             "corner": corner,
@@ -544,10 +563,66 @@ def write_deck(profile, device, corner=None, pdk_root=None):
     return files
 
 
-def save_deck(files, folder):
-    """Write the files of write_deck() into `folder` and return it."""
+def _deck_sha256(files):
+    """A hash of the netlists, which are what decide the results."""
+
+    digest = hashlib.sha256()
+
+    for name in sorted(name for name in files if name.endswith(".scs")):
+        digest.update(f"{name}\0{files[name]}\0".encode("utf-8"))
+
+    return digest.hexdigest()
+
+
+def _holds_other_results(files, folder):
+    """
+    True when `folder` holds results that were run from other netlists
+    than those in `files`, which run.sh would skip as done and read()
+    would take for the new deck's.
+    """
 
     folder = Path(folder)
+    results = folder / RESULTS
+    manifest = folder / MANIFEST
+
+    if not manifest.is_file() and not (results.is_dir() and any(results.iterdir())):
+        return False
+
+    ran = _manifest(folder).get("deck_sha256")
+
+    if ran and ran[0] != _deck_sha256(files):
+        return True
+
+    netlist = re.compile(r"(device|L\d{3,})\.scs")
+    old = {
+        path.name: path.read_bytes() for path in folder.iterdir()
+        if netlist.fullmatch(path.name)
+    }
+    new = {
+        name: text.encode("utf-8") for name, text in files.items()
+        if name.endswith(".scs")
+    }
+
+    return old != new
+
+
+def save_deck(files, folder):
+    """
+    Write the files of write_deck() into `folder` and return it. A folder
+    that holds results already is written over only when they were run
+    from these same netlists, so that a run can carry on, and otherwise
+    it is refused, as run.sh would skip those lengths as done.
+    """
+
+    folder = Path(folder)
+
+    if folder.is_dir() and _holds_other_results(files, folder):
+        raise ValueError(
+            f"{folder} holds the results of another deck, as its netlists "
+            f"differ from these. Delete its {RESULTS}/ and {MANIFEST}, or "
+            f"write the deck into a new folder."
+        )
+
     folder.mkdir(parents=True, exist_ok=True)
 
     for name, text in files.items():
@@ -632,13 +707,50 @@ def _plot_indices(name):
     return [int(index) for index in re.findall(r"-(\d+)(?=_)", name)]
 
 
-def _read_length(path, device, device_path, index):
+_TITLE = re.compile(r"moslut\s+(.*?)\s+L=(\S+)\s+index=(\d+)\s*$")
+
+
+def _check_title(path, found, wanted):
+    """
+    Check that a result's title, which Spectre takes from the first line
+    of the netlist, names the deck, the corner and the length that we
+    read it for. A title that isn't one of ours is passed over, as we
+    don't know that every Spectre keeps it.
+    """
+
+    got = _TITLE.search(found or "")
+
+    if not got:
+        return
+
+    want = _TITLE.search(wanted)
+
+    try:
+        same_length = np.isclose(float(got.group(2)), float(want.group(2)), rtol=1e-9)
+
+    except ValueError:
+        same_length = False
+
+    if (
+        not same_length
+        or got.group(3) != want.group(3)
+        or got.group(1).split() != want.group(1).split()
+    ):
+        raise ValueError(
+            f"{path.name} says it holds '{found.strip()}', where this deck's "
+            f"{path.name.split('.')[0]} is '{wanted}', so it comes from "
+            f"another deck or length."
+        )
+
+
+def _read_length(path, device, device_path, index, title):
     """The saved quantities of one length, each of shape (VSB, VDS, VGS)."""
 
     n_vsb, n_vds, n_vgs = len(device.VSB), len(device.VDS), len(device.VGS)
     sign = 1.0 if device.type == "nfet" else -1.0
 
     plots = nutbin.read(path)
+    _check_title(path, plots[0].title, title)
 
     # Spectre may add plots of its own (an operating point, say), so we
     # keep those of our VGS sweep when they can be told apart.
@@ -887,6 +999,44 @@ def _check_overlap(raw, totals, usable, warn):
         )
 
 
+def _check_manifest(folder, info, profile, device, corner):
+    """
+    Check that the manifest run.sh wrote is that of this deck, so that we
+    don't read the results of another corner or of netlists that have
+    changed since, which have the same grid.
+    """
+
+    first = {key: values[0] for key, values in _manifest(folder).items()}
+
+    for key, wanted in (
+        ("profile", profile.name), ("device", device.name), ("corner", corner),
+    ):
+        if key in first and first[key] != wanted:
+            raise ValueError(
+                f"The results in {folder} are from a run for {key} "
+                f"'{first[key]}' (as {MANIFEST} says), not '{wanted}'."
+            )
+
+    if info is None:
+        return
+
+    # Older manifests have no hash of the netlists, and for them the
+    # profile's hash is the nearest we have.
+    for key in ("deck_sha256", "profile_sha256"):
+        if key in first and info.get(key):
+            if first[key] != info[key]:
+                raise ValueError(
+                    f"The results in {folder} were run from other netlists "
+                    f"than the deck there now ({MANIFEST} has {key} "
+                    f"{first[key][:12]}..., and {DECK_INFO} has "
+                    f"{info[key][:12]}...), so they may not be for this "
+                    f"grid or instance line. Put back the deck they were "
+                    f"run from, or run this one in a new folder."
+                )
+
+            return
+
+
 def _report_nan(raw, device, warn):
     """Warn about each quantity that Spectre gave as NaN or infinity."""
 
@@ -954,6 +1104,7 @@ def read(folder, profile, device, corner=None, out=None, *, dtype="float32",
 
     info_path = folder / DECK_INFO
     device_path = setup.device_path(device)
+    info = None
 
     if info_path.is_file():
         info = json.loads(info_path.read_text())
@@ -983,6 +1134,8 @@ def read(folder, profile, device, corner=None, out=None, *, dtype="float32",
 
         device_path = info.get("device_path", device_path)
 
+    _check_manifest(folder, info, profile, device, corner)
+
     names = [_length_name(index) for index in range(len(device.L))]
     paths = [_result_file(folder, name) for name in names]
     missing = [name for name, path in zip(names, paths) if path is None]
@@ -1001,7 +1154,10 @@ def read(folder, profile, device, corner=None, out=None, *, dtype="float32",
     lengths = {}
 
     for index, path in enumerate(paths):
-        found = _read_length(path, device, device_path, index)
+        found = _read_length(
+            path, device, device_path, index,
+            _title(profile, device, corner, index, device.L[index]),
+        )
 
         for quantity, values in found.items():
             raw.setdefault(quantity, np.zeros(shape))[index] = values
@@ -1090,7 +1246,9 @@ def characterise(profile, device, corner=None, *, pdk_root=None, out_dir=".",
     the machine that has Spectre. Returns the table's path.
 
     With keep_raw the deck and its results are kept in out_dir, in a
-    folder named after the table, and otherwise they are deleted.
+    folder named after the table, and otherwise they are deleted. A run
+    in a folder that is kept carries on where the last one stopped, as
+    long as the deck is the same, and starts again when it isn't.
     """
 
     command = shutil.which(spectre)
@@ -1118,7 +1276,25 @@ def characterise(profile, device, corner=None, *, pdk_root=None, out_dir=".",
         folder = Path(cleanup.name)
 
     try:
-        save_deck(write_deck(profile, device, corner, pdk_root), folder)
+        files = write_deck(profile, device, corner, pdk_root)
+
+        # The folder of an earlier run is ours, and when the deck has
+        # changed since (after an edit of the profile, say), its results
+        # are of no use, so we start it again. Otherwise run.sh carries
+        # on where that run stopped.
+        if keep_raw and folder.is_dir() and _holds_other_results(files, folder):
+            shutil.rmtree(folder)
+            message = (
+                f"The deck has changed since {folder} was run, so we "
+                f"deleted its results and ran it again."
+            )
+
+            if warn is None:
+                warnings.warn(message, SpectreWarning, stacklevel=2)
+            else:
+                warn(message)
+
+        save_deck(files, folder)
 
         environment = dict(os.environ, SPECTRE=command)
         result = subprocess.run(
@@ -1165,8 +1341,9 @@ def _deck_command(args):
         profile, _, setup = _device_and_setup(args.profile, args.device)
         files = write_deck(profile, args.device, args.corner, args.pdk_root)
         root, source = _root(profile, setup, args.pdk_root)
+        folder = save_deck(files, args.output)
 
-    except (ValueError, ModuleNotFoundError) as error:
+    except (ValueError, OSError, ModuleNotFoundError) as error:
         print(f"moslut spectre deck: {error}", file=sys.stderr)
         return 1
 
@@ -1179,7 +1356,6 @@ def _deck_command(args):
             f"that runs Spectre (pass --pdk-root if it isn't)."
         )
 
-    folder = save_deck(files, args.output)
     print(
         f"Wrote {len(files)} files to {folder}. Copy the folder to the "
         f"machine with Spectre and run 'sh run.sh' there (see README.txt)."

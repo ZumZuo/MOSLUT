@@ -124,6 +124,13 @@ our own machine. The folder then holds
 - `run.sh`, `README.txt`, and `deck.json`, which records the grid so
   that reading the results later can check that they match it.
 
+If the folder already holds results, the deck is written over it only
+when its netlists are the same as before, so that a run that stopped
+can carry on, and otherwise the command refuses, as `run.sh` would take
+the old results for those of the new deck. A deck written after the
+profile has changed therefore goes into a new folder, or the old
+`results/` and `manifest.txt` are deleted first.
+
 We run Spectre once per length, as a binned model can change its bin
 when the length is swept inside one run, and this also lets a long run
 be resumed and copied in pieces. Each length's netlist sweeps VSB, then
@@ -171,6 +178,10 @@ complete, so a run that was cut off half way never looks finished. We
 can also run a few lengths only, such as `sh run.sh L000 L001`, which
 lets the work be split between machines that share the folder, and the
 script then ends by saying how many of the lengths are done so far.
+The manifest also records a hash of the netlists, and `run.sh` stops
+before running anything when the manifest in the folder is from other
+netlists, which is what happens when a new deck is copied over the
+folder of an old one on the server.
 
 The output is one file per length, and its size can be worked out
 from the grid. Each point carries 20 values (the VGS sweep, the two
@@ -207,7 +218,13 @@ which reads every length's file, checks that it is the deck and grid of
 this profile and device, and that each plot is the bias it should be
 (the plot names give the sweep indices, the first variable is VGS and
 the drain and bulk nodes give VDS and VSB), and refuses a length that
-is missing or truncated with a message that says which one. It then
+is missing or truncated with a message that says which one. In
+addition, it checks that `manifest.txt` is that of this deck (its
+device, its corner and the hash of its netlists) and that each file's
+title, which Spectre takes from the first line of the netlist, names
+the length it is read for, so that the results of another corner, or
+of a deck that has changed since, are refused rather than read under
+the wrong name. It then
 converts the quantities as in section 7, writes the table through
 `database.write()` with the profile's description of the device,
 Spectre's version line from the manifest and the folder it came from,
@@ -237,7 +254,10 @@ which writes the deck into a temporary folder, runs `run.sh` there,
 reads the results and writes the table into `tables/`. With
 `--keep-raw` the deck and its results are kept next to the table, in a
 folder named after it, which is worth doing for a first run so that
-the logs are there to look at. When `spectre` is not on the PATH, the
+the logs are there to look at. Running the command again then carries
+on where the last run stopped, as long as the deck is the same, while
+a deck that has changed (after an edit of the profile, say) has its old
+results deleted and is run again. When `spectre` is not on the PATH, the
 command says so and points at the split path of sections 3 to 5. From
 Python, the same is `moslut.spectre.characterise(profile, device,
 corner, pdk_root=..., out_dir=..., keep_raw=...)`.

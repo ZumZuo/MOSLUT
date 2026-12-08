@@ -137,6 +137,12 @@ def _length_plots(values, index, device_type, order=None):
     return plots
 
 
+def _title(device_type, index, corner="typical"):
+    """The title Spectre takes from the first line of a length's netlist."""
+
+    return f"// moslut demo {device_type}_03v3 {corner} L={L[index]:.12g} index={index}"
+
+
 def _fabricate(folder, values, device_type, *, suffix=".raw.gz", byte_order=">",
                order=None):
     results = folder / spectre.RESULTS
@@ -146,7 +152,7 @@ def _fabricate(folder, values, device_type, *, suffix=".raw.gz", byte_order=">",
         nutbin.write(
             results / f"L{index:03d}{suffix}",
             _length_plots(values, index, device_type, order),
-            title=f"// moslut demo L={L[index]}",
+            title=_title(device_type, index),
             byte_order=byte_order,
         )
 
@@ -309,6 +315,38 @@ def test_a_wrong_device_path_lists_what_is_there(profile, tmp_path):
 
     with pytest.raises(ValueError, match="X1.M0:ids.*M1:ids"):
         spectre.read(folder, pdk.load(other), "nfet_03v3")
+
+
+def test_the_title_of_each_result_must_name_its_length(profile, tmp_path):
+    folder = _deck(profile, tmp_path / "deck")
+    values, _ = _spectre_values("nfet")
+    _fabricate(folder, values, "nfet")
+
+    # The results of L001 filed under L002, which have the same grid.
+    results = folder / spectre.RESULTS
+    nutbin.write(
+        results / "L002.raw.gz", _length_plots(values, 2, "nfet"),
+        title=_title("nfet", 1),
+    )
+
+    with pytest.raises(ValueError, match=r"L002.raw.gz says it holds .*index=1', where this deck's L002 is .*L=9.72e-07 index=2'"):
+        spectre.read(folder, profile, "nfet_03v3")
+
+    # And a length run at another corner.
+    nutbin.write(
+        results / "L002.raw.gz", _length_plots(values, 2, "nfet"),
+        title=_title("nfet", 2, "ff"),
+    )
+
+    with pytest.raises(ValueError, match="another deck or length"):
+        spectre.read(folder, profile, "nfet_03v3")
+
+    # A title that isn't ours is passed over.
+    nutbin.write(
+        results / "L002.raw.gz", _length_plots(values, 2, "nfet"),
+        title="spectre wrote this",
+    )
+    spectre.read(folder, profile, "nfet_03v3")
 
 
 def test_a_deck_for_another_device_is_refused(profile, tmp_path):
@@ -549,7 +587,10 @@ def fake_spectre(tmp_path):
     values, expected = _spectre_values("nfet")
 
     for index in range(len(L)):
-        nutbin.write(stash / f"L{index:03d}.raw", _length_plots(values, index, "nfet"))
+        nutbin.write(
+            stash / f"L{index:03d}.raw", _length_plots(values, index, "nfet"),
+            title=_title("nfet", index),
+        )
 
     environment = dict(
         os.environ,
@@ -698,6 +739,99 @@ def test_a_length_that_gzip_fails_on_is_not_done(profile, tmp_path, fake_spectre
     ]
 
 
+def _edited(tmp_path, old="nf={nf}", new="nf={nf} ad=1p as=1p pd=4u ps=4u"):
+    """The demo profile with its instance line (or another part) edited."""
+
+    path = tmp_path / "demo.toml"
+    path.write_text(_profile_text().replace(old, new))
+
+    return pdk.load(path)
+
+
+def test_a_deck_is_not_written_over_results_of_other_netlists(profile, tmp_path, capsys):
+    folder = _deck(profile, tmp_path / "deck")
+    values, _ = _spectre_values("nfet")
+    _fabricate(folder, values, "nfet")
+
+    # The same deck again is fine, so that a run can carry on.
+    _deck(profile, folder)
+
+    edited = _edited(tmp_path)
+
+    with pytest.raises(ValueError, match="holds the results of another deck"):
+        _deck(edited, folder)
+
+    status = cli.main(
+        ["spectre", "deck", str(edited.path), "--device", "nfet_03v3",
+         "--pdk-root", "/pdk", "-o", str(folder)]
+    )
+
+    assert status == 1
+    assert "holds the results of another deck" in capsys.readouterr().err
+    assert "ad=1p" not in (folder / "device.scs").read_text()
+
+    # A deck with another length list, whose first netlist differs.
+    shorter = _edited(tmp_path, "L = [3e-07, ", "L = [2e-07, ")
+
+    with pytest.raises(ValueError, match="holds the results of another deck"):
+        _deck(shorter, folder)
+
+
+@pytest.mark.parametrize("shell", SHELLS, ids=[" ".join(s) for s in SHELLS])
+def test_the_run_script_stops_on_results_of_another_deck(profile, tmp_path, fake_spectre, shell):
+    environment, _, calls = fake_spectre
+    old = _deck(profile, tmp_path / "old")
+    subprocess.run([*shell, "run.sh"], cwd=old, env=environment, check=True, capture_output=True)
+    calls.unlink()
+
+    # On the server, the new deck is copied over the folder of the old
+    # one, which keeps its results and manifest.
+    new = _deck(_edited(tmp_path), tmp_path / "new")
+    shutil.copytree(old / spectre.RESULTS, new / spectre.RESULTS)
+    shutil.copy(old / spectre.MANIFEST, new / spectre.MANIFEST)
+
+    run = subprocess.run(
+        [*shell, "run.sh"], cwd=new, capture_output=True, text=True, env=environment
+    )
+
+    assert run.returncode == 1
+    assert "are from another deck" in run.stderr
+    assert "skipped" not in run.stdout
+    assert not calls.exists()
+
+    # moslut spectre read refuses them as well.
+    with pytest.raises(ValueError, match="run from other netlists"):
+        spectre.read(new, _edited(tmp_path), "nfet_03v3")
+
+
+def test_the_results_of_another_corner_are_refused(profile, tmp_path, fake_spectre):
+    environment, _, _ = fake_spectre
+    typical = _deck(profile, tmp_path / "typical")
+    subprocess.run(["sh", "run.sh"], cwd=typical, env=environment, check=True, capture_output=True)
+
+    assert "deck_sha256=" in (typical / spectre.MANIFEST).read_text()
+
+    ff = _deck(profile, tmp_path / "ff", corner="ff")
+    shutil.copytree(typical / spectre.RESULTS, ff / spectre.RESULTS)
+    shutil.copy(typical / spectre.MANIFEST, ff / spectre.MANIFEST)
+
+    with pytest.raises(ValueError, match="from a run for corner 'typical'.*not 'ff'"):
+        spectre.read(ff, profile, "nfet_03v3", "ff")
+
+
+def test_a_manifest_without_the_deck_hash_is_checked_by_the_profile_hash(profile, tmp_path):
+    folder = _deck(profile, tmp_path / "deck")
+    values, _ = _spectre_values("nfet")
+    _fabricate(folder, values, "nfet")
+    (folder / spectre.MANIFEST).write_text(
+        "moslut_deck=1\nprofile=demo\nprofile_sha256=0123456789abcdef\n"
+        "device=nfet_03v3\ncorner=typical\n"
+    )
+
+    with pytest.raises(ValueError, match="profile_sha256 0123456789ab"):
+        spectre.read(folder, profile, "nfet_03v3")
+
+
 def test_characterise_runs_the_deck_and_writes_the_table(profile, tmp_path, fake_spectre, monkeypatch):
     environment, expected, _ = fake_spectre
 
@@ -721,6 +855,48 @@ def test_characterise_runs_the_deck_and_writes_the_table(profile, tmp_path, fake
         assert "characterise from" in str(table["source"])
 
     assert sorted(p.name for p in (tmp_path / "again").iterdir()) == [other.name]
+
+
+def test_characterise_starts_a_kept_deck_again_once_it_has_changed(profile, tmp_path, fake_spectre, monkeypatch):
+    environment, expected, calls = fake_spectre
+
+    for key in ("PATH", "FAKE_LOG", "FAKE_STASH", "FAKE_FAIL"):
+        monkeypatch.setenv(key, environment[key])
+
+    def runs():
+        return len([line for line in calls.read_text().splitlines() if "-raw" in line])
+
+    def characterise(prof):
+        seen = []
+        path = spectre.characterise(
+            prof, "nfet_03v3", "typical", pdk_root="/pdk", out_dir=tmp_path / "out",
+            keep_raw=True, dtype="float64", warn=seen.append,
+        )
+        return path, seen
+
+    characterise(profile)
+    assert runs() == 3
+
+    # The same deck again carries on from the results there.
+    _, seen = characterise(profile)
+    assert runs() == 3
+    assert not [text for text in seen if "deleted" in text]
+
+    # An edited instance line is run again, and the table records the
+    # profile it was run with.
+    edited = _edited(tmp_path)
+    path, seen = characterise(edited)
+    assert runs() == 6
+    assert any("The deck has changed since" in text for text in seen)
+
+    kept = tmp_path / "out" / "demo_nfet_03v3_typical_spectre"
+    assert "ad=1p" in (kept / "device.scs").read_text()
+    assert f"profile_sha256={edited.sha256}" in (kept / spectre.MANIFEST).read_text()
+
+    with np.load(path) as table:
+        assert str(table["profile_sha256"]) == edited.sha256
+
+    _assert_table(path, expected, "nfet")
 
 
 def test_characterise_without_spectre_points_at_the_split_path(profile, tmp_path):
