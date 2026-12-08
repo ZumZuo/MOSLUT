@@ -146,6 +146,7 @@ from pathlib import Path
 import numpy as np
 
 from . import database
+from . import scales
 
 
 __all__ = [
@@ -944,11 +945,21 @@ def _check_bounds(name, axis, detail):
         low, high = database._LENGTH_BOUNDS
 
         if axis[0] < low or axis[-1] > high:
+            # The unit named is the one that brings the axis inside the
+            # lengths of a process, so an axis that runs from 180 to
+            # 10000 is taken to be in nanometres.
+            suffix = scales.meant(
+                [axis[0], axis[-1]], *scales.LENGTHS, ("u", "n"),
+            ) or "u"
+            unit, name = {
+                "u": ("um", "micrometres"), "n": ("nm", "nanometres"),
+            }[suffix]
+
             raise ValueError(
                 f"The L axis ({detail}) runs from {axis[0]:g} to "
                 f"{axis[-1]:g}, which is not a channel length in metres. "
-                f"If the column is in micrometres, give it unit = \"um\" "
-                f"in the map, or head it \"L (um)\"."
+                f"If the column is in {name}, give it unit = \"{unit}\" "
+                f"in the map, or head it \"L ({unit})\"."
             )
 
     elif np.max(np.abs(axis)) > database._VOLTAGE_BOUND:

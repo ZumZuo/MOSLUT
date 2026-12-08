@@ -84,6 +84,8 @@ from pathlib import Path
 
 import numpy as np
 
+from . import scales
+
 
 __all__ = [
     "SCHEMA",
@@ -302,6 +304,25 @@ PROVENANCE = (
 _LENGTH_BOUNDS = (1e-9, 1e-3)
 
 
+def _meant_in(kind, values, bounds, unit, order=("u", "n")):
+    """
+    The sentence that says a value is in SI units, with the value itself
+    at the scale that brings it inside `bounds` as the example, such as
+    "Lengths are in SI units, so 0.3 um is 0.3e-6." for an L axis that
+    starts at 0.3, rather than a fixed example.
+    """
+
+    suffix = scales.meant(values, *bounds, order=order)
+
+    if suffix is None:
+        return f"{kind} are in SI units."
+
+    return (
+        f"{kind} are in SI units, so "
+        f"{scales.in_si(values[0], suffix, unit)}."
+    )
+
+
 def _and_list(names, conjunction="and"):
     """Join names as "a", "a and b" or "a, b and c"."""
 
@@ -360,15 +381,19 @@ def _as_axis(name, values):
         if axis[0] < low or axis[-1] > high:
             raise ValueError(
                 f"The L axis runs from {axis[0]:g} to {axis[-1]:g}, which "
-                f"is not a channel length in metres. Lengths are in SI "
-                f"units, so 0.5 um is 0.5e-6."
+                f"is not a channel length in metres. "
+                + _meant_in(
+                    "Lengths", [axis[0], axis[-1]], scales.LENGTHS, "m",
+                )
             )
 
     elif np.max(np.abs(axis)) > _VOLTAGE_BOUND:
+        top = float(np.max(np.abs(axis)))
+
         raise ValueError(
-            f"The {name} axis reaches {np.max(np.abs(axis)):g}, which is "
-            f"not a bias in volts. Voltages are in SI units, so 600 mV "
-            f"is 0.6."
+            f"The {name} axis reaches {top:g}, which is not a bias in "
+            f"volts. "
+            + _meant_in("Voltages", [top], (0, _VOLTAGE_BOUND), "V", ("m",))
         )
 
     # A VGS axis may start below zero and a VSB axis may hold a forward
@@ -449,7 +474,8 @@ def _clean_meta(meta):
         if name in members and not low <= members[name] <= high:
             raise ValueError(
                 f"{name}={members[name]:g} is not a device width in "
-                f"metres. Widths are in SI units, so 5 um is 5e-6."
+                f"metres. "
+                + _meant_in("Widths", [members[name]], scales.WIDTHS, "m")
             )
 
     if "NF" in members and members["NF"] < 1:

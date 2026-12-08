@@ -401,20 +401,21 @@ REFUSALS = [
     ),
     pytest.param(
         {"axes": lambda axes: {**axes, "L": axes["L"] * 1e6}},
+        # The example is the axis's own first length, in micrometres.
         "The L axis runs from 0.3 to 1.7496, which is not a channel "
-        "length in metres. Lengths are in SI units, so 0.5 um is 0.5e-6.",
+        "length in metres. Lengths are in SI units, so 0.3 um is 0.3e-6.",
         id="L in micrometres",
     ),
     pytest.param(
         {"axes": lambda axes: {**axes, "VGS": axes["VGS"] * 1e3}},
         "The VGS axis reaches 3300, which is not a bias in volts. "
-        "Voltages are in SI units, so 600 mV is 0.6.",
+        "Voltages are in SI units, so 3300 mV is 3.3.",
         id="VGS in millivolts",
     ),
     pytest.param(
         {"meta": lambda meta: {**meta, "W": 2.0}},
         "W=2 is not a device width in metres. Widths are in SI units, so "
-        "5 um is 5e-6.",
+        "2 um is 2e-6.",
         id="W in micrometres",
     ),
     pytest.param(

@@ -930,6 +930,25 @@ def test_a_length_in_micrometres_without_a_unit_is_refused(tmp_path):
     )
 
 
+def test_a_length_in_nanometres_without_a_unit_is_refused_as_such(tmp_path):
+    # In micrometres the axis would run to a millimetre, so the unit
+    # named is the one it was written in.
+    rows = _rows(["ID", "GM", "GDS"], transform=lambda row: {
+        **row, "L": row["L"] / 1e-9,
+    })
+
+    with pytest.raises(ValueError) as error:
+        import_csv(
+            _basic(tmp_path, rows), meta=NFET, output=tmp_path / "x.npz",
+        )
+
+    assert str(error.value) == (
+        "The L axis (from 'L') runs from 300 to 1000, which is not a "
+        "channel length in metres. If the column is in nanometres, give it "
+        "unit = \"nm\" in the map, or head it \"L (nm)\"."
+    )
+
+
 def test_a_unit_of_the_wrong_kind_is_refused(tmp_path):
     header = ["L", "VSB", "VDS", "VGS", "ID", "gm (V)", "GDS"]
 

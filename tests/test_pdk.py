@@ -179,10 +179,12 @@ def test_the_local_pdk_root_is_absolute_wherever_ngspice_runs(
 @pytest.mark.parametrize(
     "change, message",
     [
+        # The example is the width given, in micrometres.
         (("vdd = 3.3\nW = 2.8e-6\nL = { start", "vdd = 3.3\nW = 2.8\nL = { start"),
-         "is not a width in metres"),
+         r"W = 2\.8 is not a width in metres, so 2\.8 um is 2\.8e-6\."),
         (("L = [280e-9, 1e-6]", "L = [1e-6, 280e-9]"), "strictly increasing"),
-        (("L = [280e-9, 1e-6]", "L = [0.28, 1.0]"), "not a length in metres"),
+        (("L = [280e-9, 1e-6]", "L = [0.28, 1.0]"),
+         r"not a length in metres, so 0\.28 um is 0\.28e-6\."),
         (('type = "pfet"', 'type = "pmos"'), "must be 'nfet' or 'pfet'"),
         (("VSB = [0.0, 0.2, 0.4]", "VSB = { start = 0.0, stop = 0.4 }"),
          "needs either step or points"),

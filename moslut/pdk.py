@@ -56,6 +56,8 @@ from typing import Dict, Optional, Tuple
 
 import numpy as np
 
+from . import scales
+
 
 __all__ = [
     "Device",
@@ -300,6 +302,21 @@ class Profile:
 # Reading
 # ----------------------------------------------------------------------
 
+
+def _as_meant(values, bounds):
+    """
+    ", so 2 um is 2e-6." for a width of 2, with the value given at the
+    scale that brings it inside `bounds` (see moslut.scales), or a full
+    stop when none does.
+    """
+
+    suffix = scales.meant(values, *bounds, ("u", "n"))
+
+    if suffix is None:
+        return "."
+
+    return f", so {scales.in_si(values[0], suffix, 'm')}."
+
 def _number(value, where):
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError(f"{where} must be a number, got {value!r}.")
@@ -424,7 +441,8 @@ def _device(name, table, defaults, where):
 
     if not 1e-9 <= W <= 1e-1:
         raise ValueError(
-            f"{where}.W = {W:g} is not a width in metres, so 2.8 um is 2.8e-6."
+            f"{where}.W = {W:g} is not a width in metres"
+            + _as_meant([W], scales.WIDTHS)
         )
 
     L = _grid(merged["L"], f"{where}.L")
@@ -432,7 +450,7 @@ def _device(name, table, defaults, where):
     if L[0] < 1e-9 or L[-1] > 1e-3:
         raise ValueError(
             f"{where}.L runs from {L[0]:g} to {L[-1]:g}, which is not a length "
-            f"in metres, so 0.5 um is 0.5e-6."
+            f"in metres" + _as_meant([L[0], L[-1]], scales.LENGTHS)
         )
 
     nf = merged.get("nf", 1)
