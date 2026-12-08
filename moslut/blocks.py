@@ -643,8 +643,13 @@ def _note_capacitance_source(result, kit, groups, metrics, either=()):
                         continue
 
                     entry = tables.setdefault(
-                        source["which"], {"source": source, "pairs": []},
+                        source["which"],
+                        {"source": source, "pairs": [], "standin": False},
                     )
+
+                    # The kit's cgdo is named when it could stand in for
+                    # any of the groups, which may not be the first.
+                    entry["standin"] |= source["standin"]
 
                     entry["pairs"].extend(
                         pair
@@ -684,7 +689,7 @@ def _note_capacitance_source(result, kit, groups, metrics, either=()):
             zero = [
                 f"kit.cgdo_{entry['source']['which']}"
                 for entry in tables.values()
-                if entry["source"]["standin"]
+                if entry["standin"]
                 and not overlap_given(entry["source"])
             ]
 
@@ -2044,8 +2049,13 @@ def cascode_stage(
     # its bias, and the output carries the cascode's drain, with C_L.
     # The pairs are the terminal totals that a table without the matrix
     # gives in their place. The output node is there only with a load.
+    # The kit's cgdo stands in for the input device's overlap at the
+    # middle node, but not for the cascode's cgso or the two junctions,
+    # which are most of that node, so the node's group doesn't carry the
+    # stand-in flag, and an intrinsic table still calls C_x and f_p2
+    # optimistic with the kit's cgdo set.
     groups = {
-        "node": (("C_x", "f_p2"), [(device, ("cgs", "cdb", "csb"), True)]),
+        "node": (("C_x", "f_p2"), [(device, ("cgs", "cdb", "csb"), False)]),
     }
 
     if CL > 0:

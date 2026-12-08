@@ -993,6 +993,48 @@ def test_an_intrinsic_table_takes_the_matrix_and_the_kit_overlap(
     ) in result["assumptions"]
 
 
+@pytest.mark.parametrize("cgdo", [1.9e-10, 0.0])
+def test_cascode_middle_node_stays_optimistic_with_the_kit_overlap(
+    cgdo, synthetic_nfet_path, synthetic_pfet_path,
+):
+    kit = DesignKit(
+        nmos=MOSLUT.load(synthetic_nfet_path),
+        pmos=MOSLUT.load(synthetic_pfet_path),
+        VDD=3.3,
+        cgdo_n=cgdo,
+        cgdo_p=cgdo,
+    )
+
+    result = CASES["cascode_stage"][0](kit, "n")
+
+    m_in = result["devices"]["M1"]
+    m_cas = result["devices"]["M2"]
+
+    # The kit's cgdo stands in for the input device's overlap, while the
+    # cascode's cgso and the two junctions, which are most of the middle
+    # node, have nothing in their place.
+    assert result["C_x"] == pytest.approx(
+        _scaled(m_in, "cdd") + cgdo * m_in["W"] + _scaled(m_cas, "css"),
+        rel=1e-12, abs=0,
+    )
+
+    if cgdo:
+        expected = (
+            "the overlap term of cgs and the junction terms of cdb and csb "
+            "are missing from the synthetic_nfet (typical) table, so C_x "
+            "and f_p2 are optimistic"
+        )
+    else:
+        expected = (
+            "the overlap terms of cgs and cgd and the junction terms of cdb "
+            "and csb are missing from the synthetic_nfet (typical) table "
+            "and kit.cgdo_n is zero, so C_x, f_p2, C_out and f_3db are "
+            "optimistic"
+        )
+
+    assert [w for w in result["warnings"] if "optimistic" in w] == [expected]
+
+
 def test_common_source_names_the_load_capacitance_it_lacks(tmp_path):
     kit = _kit(tmp_path, TOTALS_ARRAYS, keep_p=_without("CGS_TOT"))
 
