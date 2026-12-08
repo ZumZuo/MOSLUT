@@ -166,7 +166,10 @@ an earlier one. When ngspice fails, the folder keeps the deck and the
 log, and when the table can't be built or doesn't pass its checks, it
 keeps the RAW files and the refused table as well, so the table can be
 built again with `--from-raw`, and in both cases the error names the
-folder, which can be deleted once we have looked at it.
+folder, which can be deleted once we have looked at it. As ngspice
+says nothing when it can't write its RAW file, the command warns before
+it starts when the output folder has less free space than the RAW files
+and the table need, which is about 2.7 GB for a GF180 table.
 
 The time it takes depends mostly on the size of the grid and on how
 long the PDK takes to load:

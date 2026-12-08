@@ -1376,6 +1376,20 @@ def test_what_a_good_run_may_print_is_not_an_error(tmp_path, line):
     _check_run(0, log, raw)
 
 
+def test_ngspice_stopped_by_a_signal_is_named(tmp_path):
+    from moslut.characterise import _check_run
+
+    # A RAW file larger than ulimit -f allows, where ngspice prints
+    # nothing about it.
+    log, raw = _run_files(tmp_path, "")
+
+    with pytest.raises(RuntimeError, match="stopped by SIGXFSZ, which is the limit"):
+        _check_run(-25, log, raw)
+
+    with pytest.raises(RuntimeError, match="stopped by SIGKILL. The end"):
+        _check_run(-9, log, raw)
+
+
 def test_a_run_without_a_raw_file_is_an_error(tmp_path):
     from moslut.characterise import _check_run
 
@@ -1435,6 +1449,26 @@ def test_every_device_and_corner_is_characterised(tmp_path, monkeypatch, capsys)
     assert options["out_dir"] == str(tmp_path)
 
     assert "Wrote" in capsys.readouterr().out
+
+
+def test_an_error_of_the_file_system_is_reported_in_one_line(
+    tmp_path, monkeypatch, capsys
+):
+    from moslut import characterise as module
+
+    def full(*args, **options):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(module, "characterise", full)
+
+    assert main([
+        "gf180mcu", "--device", "nfet_03v3", "--corner", "typical",
+        "--out", str(tmp_path),
+    ], prog="moslut characterise") == 1
+
+    assert capsys.readouterr().err == (
+        "moslut characterise: [Errno 28] No space left on device\n"
+    )
 
 
 def test_spectre_is_handed_to_its_own_module(tmp_path, monkeypatch):

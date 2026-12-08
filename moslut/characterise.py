@@ -46,9 +46,11 @@ profile, as the table's source.
 """
 
 import argparse
+import math
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -1083,6 +1085,27 @@ def _check_run(status, log_file, raw_file):
             f"bin of the model. See {log_file}."
         )
 
+    if status < 0:
+        # subprocess gives a process that a signal stopped the negative
+        # of the signal's number.
+        try:
+            name = signal.Signals(-status).name
+
+        except ValueError:
+            name = f"signal {-status}"
+
+        hint = (
+            ", which is the limit on the size of a file (ulimit -f), so the "
+            "RAW file grew larger than it allows"
+            if name == "SIGXFSZ" else ""
+        )
+        tail = "\n  ".join(text.strip().splitlines()[-8:]) or "(nothing)"
+
+        raise RuntimeError(
+            f"ngspice was stopped by {name}{hint}. The end of its output "
+            f"({log_file}) is:\n  {tail}"
+        )
+
     if status != 0:
         tail = "\n  ".join(text.strip().splitlines()[-8:])
 
@@ -1103,6 +1126,36 @@ def _check_run(status, log_file, raw_file):
         raise RuntimeError(
             f"ngspice finished without writing {Path(raw_file).name}. See "
             f"{log_file}."
+        )
+
+
+def _check_space(device, out_dir):
+    """
+    Warn when out_dir has less free space than the run needs, as ngspice
+    says nothing when a write fails for lack of it.
+
+    The RAW files hold every point of the grid as one 8-byte value for
+    each saved vector and the sweep variables, and the table, which is
+    written in the same place before it is checked, holds at most one
+    4-byte value per point for each of about 34 arrays.
+    """
+
+    from .ngspice_deck import QUANTITIES
+
+    def size(count):
+        return f"{count / 1e9:.1f} GB" if count >= 1e8 else f"{count / 1e6:.0f} MB"
+
+    points = math.prod(device.shape)
+    needed = points * ((len(QUANTITIES) + 5) * 8 + 34 * 4)
+    free = shutil.disk_usage(out_dir).free
+
+    if free < needed:
+        print(
+            f"warning: the RAW files and the table need about "
+            f"{size(needed)}, and {out_dir} has {size(free)} free, so the "
+            f"run may fail for lack of space.",
+            file=sys.stderr,
+            flush=True,
         )
 
 
@@ -1165,6 +1218,8 @@ def characterise(
 
     table = out_dir / profile.table_name(device, corner)
     stem = table.name[: -len(".npz")]
+
+    _check_space(device, out_dir)
 
     parts = [
         [float(v) for v in part]
@@ -1287,7 +1342,7 @@ def characterise(
 
         succeeded = True
 
-    except (ValueError, RuntimeError) as error:
+    except (ValueError, RuntimeError, OSError) as error:
         # ngspice's own failures name the log, which is in the work
         # folder, while a failure after ngspice finished would otherwise
         # leave the folder unnamed.
@@ -1631,7 +1686,7 @@ def _from_raw_main(argv, prog):
                 **options,
             )
 
-    except (ValueError, RuntimeError) as error:
+    except (ValueError, RuntimeError, OSError) as error:
         print(f"{parser.prog}: {error}", file=sys.stderr)
 
         return 1
@@ -1792,7 +1847,7 @@ def main(argv=None, *, prog=None):
 
             print(f"Wrote {table}")
 
-    except (ValueError, RuntimeError) as error:
+    except (ValueError, RuntimeError, OSError) as error:
         print(f"{parser.prog}: {error}", file=sys.stderr)
 
         return 1

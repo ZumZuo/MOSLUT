@@ -738,3 +738,28 @@ def test_kept_raw_files_of_an_earlier_run_are_replaced(tmp_path):
         "toy_nch_tt.npz", "toy_nch_tt.raw", "toy_nch_tt_notes.raw",
         "toy_pch_tt_1.raw",
     ]
+
+
+@needs_only_ngspice
+def test_a_folder_without_the_space_for_the_run_is_warned_of(
+    tmp_path, monkeypatch, capsys
+):
+    from collections import namedtuple
+
+    from moslut import characterise as module
+
+    usage = namedtuple("usage", "total used free")
+
+    monkeypatch.setattr(
+        module.shutil, "disk_usage", lambda path: usage(10**9, 10**9, 10**4)
+    )
+
+    characterise(
+        _toy(tmp_path), "nch", "tt", pdk_root=tmp_path / "pdk",
+        out_dir=tmp_path / "out", verbose=False,
+    )
+
+    err = capsys.readouterr().err
+
+    assert err.startswith("warning: the RAW files and the table need about")
+    assert "has 0 MB free, so the run may fail for lack of space" in err
