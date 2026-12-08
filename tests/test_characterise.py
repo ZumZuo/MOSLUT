@@ -1432,6 +1432,7 @@ def test_every_device_and_corner_is_characterised(tmp_path, monkeypatch, capsys)
     assert main([
         "gf180mcu", "--corner", "typical", "--corner", "ss",
         "--out", str(tmp_path), "--jobs", "3", "--keep-raw", "--pdk-root", "/x",
+        "--ngspice", "/opt/ngspice/bin/ngspice",
     ]) == 0
 
     assert [(name, corner) for name, corner, _ in calls] == [
@@ -1444,6 +1445,7 @@ def test_every_device_and_corner_is_characterised(tmp_path, monkeypatch, capsys)
     options = calls[0][2]
 
     assert options["jobs"] == 3
+    assert options["ngspice"] == "/opt/ngspice/bin/ngspice"
     assert options["keep_raw"] is True
     assert options["pdk_root"] == "/x"
     assert options["out_dir"] == str(tmp_path)

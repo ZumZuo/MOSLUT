@@ -1014,16 +1014,19 @@ _SILENT_FAILURES = re.compile(
 )
 
 
-def _ngspice(executable=None):
-    """The ngspice program, from `executable`, $MOSLUT_NGSPICE or PATH."""
+def find_ngspice(executable=None):
+    """
+    The ngspice program, from `executable`, else $MOSLUT_NGSPICE, else
+    PATH, which moslut pdk probe finds in the same way.
+    """
 
     name = executable or os.environ.get("MOSLUT_NGSPICE") or "ngspice"
     found = shutil.which(name)
 
     if found is None:
         raise RuntimeError(
-            f"Can't find ngspice ('{name}'). Install it, put it on PATH, "
-            f"or set MOSLUT_NGSPICE to the program."
+            f"Can't find ngspice ('{name}'). Install it and put it on PATH, "
+            f"or give the program with --ngspice or MOSLUT_NGSPICE."
         )
 
     return found
@@ -1244,7 +1247,7 @@ def characterise(
     if not root.is_dir():
         raise ValueError(f"The PDK folder {root} doesn't exist.")
 
-    program = _ngspice(ngspice)
+    program = find_ngspice(ngspice)
 
     jobs = max(1, min(int(jobs), len(device.L)))
 
@@ -1851,6 +1854,14 @@ def main(argv=None, *, prog=None):
     )
 
     parser.add_argument(
+        "--ngspice",
+        metavar="PATH",
+        default=None,
+        help="the ngspice to run (default: $MOSLUT_NGSPICE, else ngspice on "
+        "PATH)",
+    )
+
+    parser.add_argument(
         "--quiet",
         action="store_true",
     )
@@ -1884,7 +1895,11 @@ def main(argv=None, *, prog=None):
                 )
 
                 if args.simulator == "ngspice":
-                    options.update(jobs=args.jobs, verbose=not args.quiet)
+                    options.update(
+                        jobs=args.jobs,
+                        ngspice=args.ngspice,
+                        verbose=not args.quiet,
+                    )
 
                 jobs.append((args.simulator, profile, device, corner, options))
 

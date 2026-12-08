@@ -36,7 +36,6 @@ from __future__ import annotations
 import argparse
 import math
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -47,7 +46,7 @@ from pathlib import Path
 import numpy as np
 
 from . import pdk
-from .characterise import log_problems
+from .characterise import find_ngspice, log_problems
 
 
 __all__ = [
@@ -918,24 +917,20 @@ def _run(ngspice, deck_text, folder, timeout):
 
 
 def probe(profile, device=None, *, pdk_root=None, corner=None,
-          ngspice="ngspice", timeout=600, keep=None):
+          ngspice=None, timeout=600, keep=None):
     """
     Probe the ngspice setup of `profile` for `device` (or every device),
     and return a list of ProbeResult, one per device. `keep` is a folder
-    to leave the decks and logs in.
+    to leave the decks and logs in. ngspice is found as moslut
+    characterise finds it, from `ngspice`, else $MOSLUT_NGSPICE, else
+    PATH.
     """
 
     profile = profile if isinstance(profile, pdk.Profile) else pdk.load(profile)
     setup = profile.simulator("ngspice")
     root = profile.root(pdk_root)
 
-    executable = shutil.which(ngspice)
-
-    if executable is None:
-        raise FileNotFoundError(
-            f"There is no {ngspice} on this machine. Install ngspice, put it "
-            f"on PATH or pass --ngspice."
-        )
+    executable = find_ngspice(ngspice)
 
     names = [device] if device else list(profile.devices)
     results = []
@@ -1054,7 +1049,9 @@ def run(args):
     try:
         return args.action(args)
 
-    except (ValueError, FileNotFoundError, subprocess.TimeoutExpired) as error:
+    except (
+        ValueError, RuntimeError, FileNotFoundError, subprocess.TimeoutExpired,
+    ) as error:
         print(f"moslut pdk: {error}", file=sys.stderr)
 
         return 1
@@ -1099,7 +1096,11 @@ def add_parser(commands):
     check.add_argument("--device", metavar="NAME", help="probe only this device")
     check.add_argument("--corner", metavar="NAME", help="the corner to load (default: the first)")
     check.add_argument("--pdk-root", metavar="DIR", help="the folder the PDK is installed in")
-    check.add_argument("--ngspice", default="ngspice", metavar="PATH", help="the ngspice to run")
+    check.add_argument(
+        "--ngspice",
+        metavar="PATH",
+        help="the ngspice to run (default: $MOSLUT_NGSPICE, else ngspice on PATH)",
+    )
     check.add_argument("--keep", metavar="DIR", help="leave the decks and logs in DIR")
     check.set_defaults(action=_probe)
 

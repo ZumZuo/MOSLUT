@@ -425,6 +425,30 @@ def test_a_missing_library_file_is_found_before_ngspice(tmp_path):
     assert "doesn't exist" in result.checks[0][1]
 
 
+@pytest.mark.parametrize("given", ["option", "environment"])
+def test_the_probe_finds_ngspice_as_characterise_does(
+    tmp_path, monkeypatch, capsys, given
+):
+    # The option comes first, then MOSLUT_NGSPICE, then PATH, for both.
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.delenv("MOSLUT_NGSPICE", raising=False)
+
+    arguments = ["pdk", "probe", "gf180mcu", "--pdk-root", str(tmp_path)]
+
+    if given == "option":
+        arguments += ["--ngspice", "/nowhere/ngspice"]
+    else:
+        monkeypatch.setenv("MOSLUT_NGSPICE", "/nowhere/ngspice")
+
+    assert cli.main(arguments) == 1
+
+    assert capsys.readouterr().err == (
+        "moslut pdk: Can't find ngspice ('/nowhere/ngspice'). Install it and "
+        "put it on PATH, or give the program with --ngspice or "
+        "MOSLUT_NGSPICE.\n"
+    )
+
+
 # ----------------------------------------------------------------------
 # The probe with a real ngspice
 # ----------------------------------------------------------------------

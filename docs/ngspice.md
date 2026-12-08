@@ -63,8 +63,9 @@ set
 export PDK_ROOT=/path/to/PDKs
 ```
 
-If ngspice is not on `PATH`, the probe takes its location with
-`--ngspice`.
+If ngspice is not on `PATH`, both `moslut characterise` and
+`moslut pdk probe` take its location with `--ngspice`, or from the
+`MOSLUT_NGSPICE` environment variable when the option is not given.
 
 ---
 
@@ -137,6 +138,7 @@ A profile is turned into tables with
 moslut characterise PROFILE [--device NAME ...] [--corner NAME ...]
                             [--simulator ngspice|spectre] [--pdk-root DIR]
                             [--out DIR] [--keep-raw] [--jobs N]
+                            [--ngspice PATH]
 ```
 
 where `PROFILE` is the name of a shipped profile or the path of a TOML
