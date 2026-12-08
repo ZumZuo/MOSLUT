@@ -35,6 +35,7 @@ from .lut import MOSLUT, MissingQuantity
 __all__ = [
     "CornerSet",
     "Discovery",
+    "TablesToChooseFrom",
     "discover",
     "worst_case",
     "print_worst_case",
@@ -79,6 +80,22 @@ def _corner_from_name(path):
         return match.group("corner")
 
     return UNSPECIFIED
+
+
+class TablesToChooseFrom(ValueError):
+    """
+    Raised by Discovery.choose() when a folder holds the tables of
+    several technologies, or of several devices of one kind, and we
+    weren't told which to use. `found` is the sentence that says what is
+    in the folder, and `choice` is "technology", "nfet" or "pfet", so
+    that a caller with its own options, such as moslut ui, can say in
+    its own words how to choose, where the message says it for Python.
+    """
+
+    def __init__(self, found, choice, how):
+        super().__init__(f"{found} {how}")
+        self.found = found
+        self.choice = choice
 
 
 @dataclass
@@ -132,10 +149,11 @@ class Discovery:
         info}}.
 
         With one technology in the folder we take it, and with several
-        we need to be told which, so we raise ValueError listing them.
-        The same holds for the devices of each kind, where `devices`
-        names the ones to use (such as ["nfet_03v3", "pfet_03v3"]), and
-        only the corners that have both of them are given.
+        we need to be told which, so we raise TablesToChooseFrom (a
+        ValueError) listing them. The same holds for the devices of each
+        kind, where `devices` names the ones to use (such as
+        ["nfet_03v3", "pfet_03v3"]), and only the corners that have both
+        of them are given.
         """
 
         if not self.tables:
@@ -145,11 +163,12 @@ class Discovery:
 
         if technology is None:
             if len(self.tables) > 1:
-                raise ValueError(
+                raise TablesToChooseFrom(
                     f"{self.directory} holds tables of "
                     f"{len(self.tables)} technologies "
-                    f"({', '.join(self.technologies)}). Choose one with "
-                    f"--technology."
+                    f"({', '.join(self.technologies)}).",
+                    "technology",
+                    "Choose one with technology=.",
                 )
 
             technology = self.technologies[0]
@@ -192,12 +211,13 @@ class Discovery:
                 ] or options
 
             if len(options) > 1:
-                raise ValueError(
+                raise TablesToChooseFrom(
                     f"The {technology} tables in {self.directory} are of "
                     f"{len(options)} {kind} devices "
-                    f"({_spoken(map(_shown, options))}). Choose one with "
-                    f"devices=, or keep the tables of each device in a "
-                    f"folder of its own."
+                    f"({_spoken(map(_shown, options))}).",
+                    kind,
+                    "Choose one with devices=, or keep the tables of each "
+                    "device in a folder of its own.",
                 )
 
             chosen[kind] = options[0]

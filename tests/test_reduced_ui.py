@@ -1720,6 +1720,30 @@ def test_several_technologies_are_chosen_with_technology(tmp_path):
     assert session.kit().nmos.path.name == "b_nfet.npz"
 
 
+def test_two_devices_of_one_kind_need_a_folder_each_in_the_interface(
+    tmp_path,
+):
+    for device in ("nfet_03v3", "nfet_06v0", "pfet_03v3"):
+        write_reduced_lut(
+            tmp_path / f"x_{device}.npz", keep=MINIMAL_ARRAYS,
+            device_type=device[:4], meta={"device": device, "model": device},
+        )
+
+    # moslut ui has no option for the devices, so the message can't send
+    # the user to the devices= of corners.load().
+    with pytest.raises(ValueError) as caught:
+        ui.Session(tmp_path).corners()
+
+    message = str(caught.value)
+
+    assert message.endswith(
+        "are of 2 nfet devices (nfet_03v3 and nfet_06v0). moslut ui takes "
+        "one device of each kind, so keep the tables of each device in a "
+        "folder of its own."
+    )
+    assert "devices=" not in message
+
+
 def test_a_damaged_file_is_a_note_not_a_failure(tmp_path):
     _pair(tmp_path)
     (tmp_path / "half.npz").write_bytes(b"PK\x03\x04 cut short")

@@ -40,7 +40,7 @@ import numpy as np
 from . import blocks as blocks_module
 from . import calculator
 from . import plotting
-from .corners import CornerSet, discover, worst_case
+from .corners import CornerSet, TablesToChooseFrom, discover, worst_case
 from .design import (
     _CAPACITANCE_PARTNER,
     sigma_id_rel,
@@ -367,6 +367,19 @@ class Session:
 
             try:
                 technology, pairs = found.choose(self.technology)
+
+            except TablesToChooseFrom as error:
+                # choose() says how to choose from Python, while here
+                # there is --technology and no option for the devices.
+                if error.choice == "technology":
+                    how = "Choose one with --technology."
+                else:
+                    how = (
+                        "moslut ui takes one device of each kind, so keep "
+                        "the tables of each device in a folder of its own."
+                    )
+
+                raise ValueError(f"{error.found} {how}") from None
 
             except ValueError as error:
                 if found.tables:

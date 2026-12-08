@@ -254,7 +254,7 @@ def test_several_technologies_must_be_chosen_between(tmp_path):
 
     assert found.technologies == ["gf180mcu", "sky130"]
 
-    with pytest.raises(ValueError, match="gf180mcu, sky130.*--technology"):
+    with pytest.raises(ValueError, match=r"gf180mcu, sky130\).*technology="):
         found.choose()
 
     technology, pairs = found.choose("sky130")
@@ -368,7 +368,9 @@ def test_two_devices_of_one_kind_are_both_kept_and_chosen_between(tmp_path):
     }
 
     with pytest.raises(
-        ValueError, match=r"2 nfet devices \(nfet_03v3 and nfet_06v0\)"
+        ValueError,
+        match=r"2 nfet devices \(nfet_03v3 and nfet_06v0\)\. Choose one with "
+        r"devices=",
     ):
         found.choose()
 
