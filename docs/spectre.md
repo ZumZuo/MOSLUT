@@ -185,14 +185,16 @@ complete, so a run that was cut off half way never looks finished. We
 can also run a few lengths only, such as `sh run.sh L000 L001`, which
 lets the work be split between machines that share the folder, and the
 script then ends by saying how many of the lengths are done so far.
-Once the first length is done, `run.sh` checks that its file has the
-transistor's ids under the profile's `device` name (in either case,
-and with `/` or `.` between the levels), and if it doesn't, it stops
-there and says where to look for the names that Spectre did write.
-The manifest also records a hash of the netlists, and `run.sh` stops
-before running anything when the manifest in the folder is from other
-netlists, which is what happens when a new deck is copied over the
-folder of an old one on the server.
+
+The script also checks two things so that a mistake doesn't cost the
+whole run. Once the first length is done, it checks that the file has
+the transistor's ids under the profile's `device` name (in either
+case, and with `/` or `.` between the levels), and if it doesn't, it
+stops there and says where to look for the names that Spectre did
+write. In addition, the manifest records a hash of the netlists, and
+`run.sh` stops before running anything when the manifest in the folder
+is from other netlists, which is what happens when a new deck is
+copied over the folder of an old one on the server.
 
 The output is one file per length, and its size can be worked out
 from the grid. Each point carries 20 values (the VGS sweep, the two
@@ -229,22 +231,7 @@ which reads every length's file, checks that it is the deck and grid of
 this profile and device, and that each plot is the bias it should be
 (the plot names give the sweep indices, the first variable is VGS and
 the drain and bulk nodes give VDS and VSB), and refuses a length that
-is missing or truncated with a message that says which one. A length
-that `run.sh` says has failed is refused as well, even when Spectre
-left a complete file for it, as an error in the log may mean that some
-points didn't converge. In
-addition, it checks that `manifest.txt` is that of this deck (its
-device, its corner and the hash of its netlists) and that each file's
-title, which Spectre takes from the first line of the netlist, names
-the length it is read for, so that the results of another corner, or
-of a deck that has changed since, are refused rather than read under
-the wrong name. The transistor's quantities are looked for under the
-name the deck saved them under, and if Spectre wrote that name with
-`/` in place of `.` or in another case, they are read under it with a
-warning. When they aren't there at all, the message gives the name we
-looked for and the variables that the file has. Correcting the
-profile's `device` then needs the deck to be written again and run
-again, as the deck saved the quantities under the name it had. It then
+is missing or truncated with a message that says which one. It then
 converts the quantities as in section 7, writes the table through
 `database.write()` with the profile's description of the device,
 Spectre's version line from the manifest and the folder it came from,
@@ -252,6 +239,23 @@ and prints the report of `moslut check`. The default name of the table
 is the profile's own, `<pdk>_<device>_<corner>.npz`, in the deck's
 folder, and `--dtype float64` keeps the full precision at twice the
 size.
+
+A length that `run.sh` says has failed is refused as well, even when
+Spectre left a complete file for it, as an error in the log may mean
+that some points didn't converge. In addition, the reader checks that
+`manifest.txt` is that of this deck (its device, its corner and the
+hash of its netlists) and that each file's title, which Spectre takes
+from the first line of the netlist, names the length it is read for,
+so that the results of another corner, or of a deck that has changed
+since, are refused rather than read under the wrong name.
+
+The transistor's quantities are looked for under the name that the deck
+saved them under, and if Spectre wrote that name with `/` in place of
+`.` or in another case, they are read under it with a warning. When
+they aren't there at all, the message gives the name we looked for and
+the variables that the file has. Correcting the profile's `device` then
+needs the deck to be written again and run again, as the deck saved the
+quantities under the name it had.
 
 The reader takes nutbin in either byte order, as it works out the order
 from the data rather than assuming it, and nutascii as well, with or
