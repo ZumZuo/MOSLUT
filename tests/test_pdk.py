@@ -176,6 +176,10 @@ def test_the_local_pdk_root_is_absolute_wherever_ngspice_runs(
          r"\[pdk\] has pdk_rot, which it doesn't take"),
         (('models = { nfet_03v3 = "nch_33" }', 'models = { nfet_3v3 = "nch_33" }'),
          r"\[spectre\] models has nfet_3v3, which is not a device"),
+        # The PFET has nf = 2, which the table would record for a device
+        # simulated with one finger.
+        (("{model} L={L} W={W} nf={nf}", "{model} L={L} W={W}"),
+         r"\[devices.pfet_03v3\] has nf = 2, but the \[ngspice\] instance"),
     ],
 )
 def test_a_broken_profile_is_refused_with_a_message(tmp_path, change, message):

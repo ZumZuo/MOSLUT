@@ -31,13 +31,14 @@ In the simulator tables, a library line may contain {pdk_root}, which is
 the folder the PDK is installed in, and {section}, which is the library
 section of the corner being simulated. The instance line connects the
 nodes d, g, s and b and contains {model}, {L} and {W}, and may contain
-{nf}, which the deck writers fill in. "device" is the name under which
-the simulator reports the operating point of the transistor, such as
-m.xm1.m0 in ngspice for a device inside the X instance XM1, or M1 in
-Spectre, and it may contain {model} where that name includes the
-model's, as m.xm1.m{model} does on SKY130. "scale" is the unit the instance line's lengths are written
-in, which is 1e-6 for a library that sets ".option scale=1.0u" (SKY130)
-and 1 otherwise.
+{nf}, which the deck writers fill in, and which it must contain when a
+device has nf above 1. "device" is the name under which the simulator
+reports the operating point of the transistor, such as m.xm1.m0 in
+ngspice for a device inside the X instance XM1, or M1 in Spectre, and
+it may contain {model} where that name includes the model's, as
+m.xm1.m{model} does on SKY130. "scale" is the unit the instance line's
+lengths are written in, which is 1e-6 for a library that sets
+".option scale=1.0u" (SKY130) and 1 otherwise.
 
 The profiles that ship with moslut are in moslut/pdks/, and a profile
 can also be any file a user writes, which is how a confidential PDK is
@@ -593,10 +594,24 @@ def load(name_or_path):
         if name in data
     }
 
-    # A model given for a device the profile doesn't have is most likely
-    # a misspelt device, which would otherwise be simulated with its own
-    # name as the model.
     for name, setup in simulators.items():
+        # The table records the profile's nf, so a device of several
+        # fingers needs {nf} in the instance line, as it would otherwise
+        # be simulated with one.
+        if "{nf}" not in setup.instance:
+            for device in devices.values():
+                if device.nf != 1:
+                    raise ValueError(
+                        f"{path.name} [devices.{device.name}] has nf = "
+                        f"{device.nf}, but the [{name}] instance line has no "
+                        f"{{nf}}, so the device would be simulated with one "
+                        f"finger. Put nf={{nf}} in the instance line, or "
+                        f"leave nf at 1."
+                    )
+
+        # A model given for a device the profile doesn't have is most
+        # likely a misspelt device, which would otherwise be simulated
+        # with its own name as the model.
         unknown = set(setup.models) - set(devices)
 
         if unknown:
