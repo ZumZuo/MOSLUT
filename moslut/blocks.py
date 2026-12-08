@@ -2604,7 +2604,17 @@ def telescopic_ota(
         use_valid=use_valid,
     )
 
+    # The load cascode's source is the load device's drain.
     VSB_load_cas = min(VDS_load, load_lut.VSB[-1])
+
+    if VDS_load > load_lut.VSB[-1]:
+        warn(
+            result,
+            f"the load cascode source sits {VDS_load:.3f} V from its "
+            f"rail, above the characterised VSB ceiling of "
+            f"{load_lut.VSB[-1]:.3f} V, so its body effect is held "
+            f"constant above the ceiling",
+        )
 
     m_load_cas = load_lut.size(
         ID=ID_branch,

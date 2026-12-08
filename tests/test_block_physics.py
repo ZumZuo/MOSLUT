@@ -204,6 +204,38 @@ def test_mirror_says_it_leaves_out_vov(minimal_kit):
     ]
 
 
+@pytest.mark.parametrize("device", ["n", "p"])
+def test_telescopic_warns_when_it_clips_the_load_cascode_body_bias(
+    device, extended_kit,
+):
+    lut = extended_kit.device(device)
+    other = extended_kit.complement(device)
+
+    def telescopic(gm_id_load):
+        return blocks.telescopic_ota(
+            extended_kit, input_device=device, ID_tail=20e-6, CL=2e-12,
+            gm_id_in=15.0, L_in=lut.L[1], gm_id_cas=12.0, L_cas=lut.L[1],
+            gm_id_load=gm_id_load, L_load=other.L[1], gm_id_load_cas=10.0,
+            L_load_cas=other.L[1], gm_id_tail=10.0, L_tail=lut.L[2],
+            V_tail=0.30,
+        )
+
+    # At gm/ID = 1.8 the load is given 1.161 V, which is above the 1 V
+    # that the table's VSB axis reaches, and that is the load cascode's
+    # body bias.
+    clipped = telescopic(1.8)
+
+    assert (
+        f"the load cascode source sits 1.161 V from its rail, above the "
+        f"characterised VSB ceiling of {other.VSB[-1]:.3f} V, so its body "
+        f"effect is held constant above the ceiling"
+    ) in clipped["warnings"]
+
+    assert not any(
+        "load cascode source" in w for w in telescopic(10.0)["warnings"]
+    )
+
+
 # ----------------------------------------------------------------------
 # The mirror's copy error adds its two devices' spreads in power
 # ----------------------------------------------------------------------

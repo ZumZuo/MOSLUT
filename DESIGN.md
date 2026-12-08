@@ -999,7 +999,9 @@ re-derived at its own bias.
 For the cascode, the cascode's source is the input device's drain, so
 with the bulk at the rail its body bias is V<sub>DS,in</sub>, and
 `cascode_stage()` applies this by default and clips it to the
-characterised V<sub>SB</sub> ceiling with a warning.
+characterised V<sub>SB</sub> ceiling with a warning, as
+`telescopic_ota()` does for both its input cascode and its load
+cascode.
 
 For a differential pair in an OTA, the pair's source is the tail node,
 V<sub>tail</sub> above the rail, with the bulk at the rail, so its body
