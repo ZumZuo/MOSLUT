@@ -83,11 +83,21 @@ def _default(lut):
 # The plan against the solver
 # ----------------------------------------------------------------------
 
+def _said(planned):
+    """The line under the rows and what is said at the rows, as one text."""
+
+    return " ".join(
+        [planned["text"]]
+        + [problem["message"] for problem in planned["problems"]]
+    )
+
+
 def _plan_agrees(api, payload):
     """
-    Whether the line says what Calculate does: the line is "ok" when
-    Calculate gives a result or finds a value out of reach, and when it
-    isn't, what Calculate refuses with is in the line.
+    Whether the line, with what is said at the rows, says what Calculate
+    does: the line is "ok" when Calculate gives a result or finds a
+    value out of reach, and when it isn't, what Calculate refuses with
+    is in the line or at a row.
     """
 
     planned = api.plan(payload)
@@ -96,11 +106,11 @@ def _plan_agrees(api, payload):
         api.calculate(payload)
 
     except (ConstraintError, MissingQuantity) as error:
-        return not planned["ok"] and str(error) in planned["text"]
+        return not planned["ok"] and str(error) in _said(planned)
 
     except ValueError as error:
         if not planned["ok"]:
-            return str(error) in planned["text"]
+            return str(error) in _said(planned)
 
         # A value out of reach is the solve's to find, while anything
         # wrong with a row is the line's to say.
@@ -182,15 +192,18 @@ def test_the_line_names_a_quantity_the_table_lacks(mixed_api):
 
     planned = mixed_api.plan(payload)
 
-    # The PFET table can't give gmb, which the line says, along with
-    # what the facts set, as the NFET table can give it.
+    # The PFET table can't give gmb, which is said at the row of gmb,
+    # while the line says what the facts set, as the NFET table can
+    # give it.
     assert not planned["ok"]
-    assert planned["text"].startswith(
+    assert [problem["row"] for problem in planned["problems"]] == [4]
+    assert planned["problems"][0]["message"].startswith(
         f"The {pfet.label} table does not carry gmb."
     )
     assert "gm/ID sets the gate, L the length and gmb the width." in (
         planned["text"]
     )
+    assert "does not carry" not in planned["text"]
     assert _plan_agrees(mixed_api, payload)
 
     # On the NFET alone it is right.
@@ -315,14 +328,20 @@ def test_the_line_says_the_width_is_the_characterised_one(api):
     )
 
 
-def test_an_empty_vsb_field_is_said_in_the_line_and_refused(api):
+def test_an_empty_vsb_field_is_said_at_the_field_and_refused(api):
     lut = api.session.lut("nfet")
     payload = {"rows": _rows(lut, *_default(lut), VSB="")}
 
     planned = api.plan(payload)
 
+    # It is said at the VSB field, which is the second row sent, and
+    # the line still says what the facts set.
     assert not planned["ok"]
-    assert planned["text"].startswith("VSB needs a value. gm/ID sets")
+    assert planned["facts_ok"]
+    assert planned["problems"] == [
+        {"name": "VSB", "row": 1, "message": "VSB needs a value."},
+    ]
+    assert planned["text"].startswith("gm/ID sets")
 
     with pytest.raises(ConstraintError, match="^VSB needs a value.$"):
         api.calculate(payload)
@@ -496,10 +515,223 @@ def test_matching_says_a_length_or_a_list_is_not_its_to_take(api):
         rows = _rows(lut, *facts, VDS=VDS)
         planned = api.plan({"tab": "matching", "device": "nfet", "rows": rows})
 
-        assert message in planned["text"]
+        assert message in _said(planned)
+        assert message not in planned["text"]
 
         with pytest.raises(ValueError, match=re.escape(message)):
             api.matching({"device": "nfet", "rows": rows, "target": "50"})
+
+
+# ----------------------------------------------------------------------
+# Values that can't be what was meant
+# ----------------------------------------------------------------------
+
+_SI = (
+    "as values are in SI units, and a suffix such as u, n or m gives the "
+    "scale."
+)
+
+
+@pytest.mark.parametrize(
+    "fact, message",
+    [
+        # The user's case, where the natural suggestion is the digits
+        # typed, in micrometres.
+        (("W", "2"), f"W = 2 is 2 m, {_SI} Did you mean 2u (2 µm)?"),
+        (("ID", "100"),
+         f"ID = 100 is 100 A, {_SI} Did you mean 100u (100 µA)?"),
+        (("L", "500"), f"L = 500 is 500 m, {_SI} Did you mean 500n (500 nm)?"),
+        (("cgg_tot", "100"),
+         f"cgg_tot = 100 is 100 F, {_SI} Did you mean 100f (100 fF)?"),
+        # A suffix that is wrong is changed for the one that isn't.
+        (("W", "2n"),
+         "W = 2n is outside the widths that make sense for the table, 150n "
+         "to 1m. Did you mean 2u (2 µm)?"),
+        # A length past the table's longest is not a slip of the scale,
+        # so the range is named, in the scale that was typed.
+        (("L", "20u"),
+         "L = 20u is outside the lengths the table holds, 0.3u to 1.74u."),
+        (("L", "2000n"),
+         "L = 2000n is outside the lengths the table holds, 300n to 1740n."),
+        # No scale puts 50 inside the lengths, so the range is named.
+        (("L", "50"),
+         f"L = 50 is 50 m, {_SI[:-1]}, which puts it outside the lengths the "
+         f"table holds, 300n to 1.74u."),
+    ],
+)
+def test_a_value_that_cant_be_meant_is_refused_with_its_own_digits(
+    api, fact, message,
+):
+    lut = api.session.lut("nfet")
+
+    # The rows the tab opens with, with the fact in the row of its own
+    # name or in place of ID, where the bias fields are rows 0 and 1.
+    facts = _default(lut)[:3]
+    place = next(
+        (index for index, one in enumerate(facts) if one[0] == fact[0]), 2,
+    )
+    facts[place] = fact
+    payload = {"rows": _rows(lut, *facts)}
+
+    planned = api.plan(payload)
+
+    assert planned["problems"] == [
+        {"name": fact[0], "row": place + 2, "message": message},
+    ]
+
+    with pytest.raises(ValueError) as caught:
+        api.calculate(payload)
+
+    assert str(caught.value) == message
+
+
+def test_the_old_fixed_example_and_its_jargon_are_gone(api):
+    lut = api.session.lut("nfet")
+    payload = {"rows": _rows(lut, ("gm/ID", "15"), ("L", f"{lut.L[1]:.6g}"),
+                             ("W", "2"))}
+
+    message = api.plan(payload)["problems"][0]["message"]
+
+    assert "10u" not in message
+    assert "Slots" not in message and "SPICE" not in message
+    assert "W = 2 is 2 m, as values are in SI units" in message
+
+
+def test_a_bias_is_held_to_the_table_as_typed(api):
+    lut = api.session.lut("nfet")
+    facts = _default(lut)
+
+    # Twelve hundred volts is a slip for millivolts, while 3.5 V is just
+    # past the table, and the VDS field is the first row sent.
+    for VDS, message in (
+        ("1200", f"VDS = 1200 is 1.2 kV, {_SI} Did you mean 1200m (1.2 V)?"),
+        ("3.5", "VDS = 3.5 is outside the VDS the table holds, 0.2 to 3."),
+        ("3500m",
+         "VDS = 3500m is outside the VDS the table holds, 200m to 3000m."),
+    ):
+        planned = api.plan({"rows": _rows(lut, *facts, VDS=VDS)})
+
+        assert planned["problems"] == [
+            {"name": "VDS", "row": 0, "message": message},
+        ]
+
+
+def test_a_value_just_past_the_table_is_not_offered_at_another_scale(api):
+    # A VSB of 1.5 V on a table that stops at 1 V was not meant as
+    # 1.5 mV, although 1.5 mV is inside it.
+    lut = api.session.lut("nfet")
+    planned = api.plan({"rows": _rows(lut, *_default(lut), VSB="1.5")})
+
+    assert planned["problems"] == [{
+        "name": "VSB", "row": 1,
+        "message": "VSB = 1.5 is outside the VSB the table holds, 0 to 1.",
+    }]
+
+
+def test_a_current_is_held_to_what_a_sensible_width_carries_there(api):
+    lut = api.session.lut("nfet")
+    L = f"{lut.L[1]:.6g}"
+
+    # At this gm/ID and length the density is pinned, so a current that
+    # would need a device wider than a millimetre is refused, and 1 A
+    # is a microamp or a milliamp at that density.
+    density = lut.lookup_by_gmid(
+        15.0, L=float(L), VDS=float(f"{lut.VDS[2]:.6g}"), VSB=0.0,
+    )["id"] / lut.W_eff
+    widest = density * (1e-3 - lut.dW)
+
+    payload = {"rows": _rows(lut, ("gm/ID", "15"), ("L", L),
+                             ("ID", f"{widest * 1.5:.4g}"))}
+
+    message = api.plan(payload)["problems"][0]["message"]
+
+    assert message.startswith(
+        f"ID = {widest * 1.5:.4g} is outside the currents the table gives "
+        f"at this gate and length, "
+    )
+
+    payload = {"rows": _rows(lut, ("gm/ID", "15"), ("L", L), ("ID", "1"))}
+
+    assert api.plan(payload)["problems"][0]["message"] == (
+        f"ID = 1 is 1 A, {_SI} Did you mean 1u (1 µA) or 1m (1 mA)?"
+    )
+
+    # A current that fits is taken as it is.
+    payload = {"rows": _rows(lut, ("gm/ID", "15"), ("L", L),
+                             ("ID", f"{widest / 2:.4g}"))}
+
+    assert api.plan(payload)["problems"] == []
+
+
+def test_v_star_is_held_to_what_the_table_reaches(api):
+    lut = api.session.lut("nfet")
+    L = f"{lut.L[1]:.6g}"
+
+    planned = api.plan({"rows": _rows(lut, ("V*", "150"), ("L", L),
+                                      ("ID", "100u"))})
+
+    assert planned["problems"][0]["message"] == (
+        f"V* = 150 is 150 V, {_SI} Did you mean 150m (150 mV)?"
+    )
+
+    planned = api.plan({"rows": _rows(lut, ("V*", "150m"), ("L", L),
+                                      ("ID", "100u"))})
+
+    assert planned["problems"] == []
+
+
+def test_a_refusal_the_same_for_both_devices_is_said_once(api):
+    lut = api.session.lut("nfet")
+    rows = _rows(lut, ("gm/ID", "15"), ("L", "20u"), ("ID", "100u"))
+
+    planned = api.plan({"device": "both", "rows": rows})
+
+    assert [problem["message"] for problem in planned["problems"]] == [
+        "L = 20u is outside the lengths the table holds, 0.3u to 1.74u.",
+    ]
+
+    with pytest.raises(ValueError, match=r"^L = 20u is outside"):
+        api.calculate({"device": "both", "rows": rows})
+
+
+def test_an_input_error_is_kept_apart_from_the_line(api):
+    # The line says what the facts set, whatever is wrong with one of
+    # their values, which is said at its row on its own.
+    lut = api.session.lut("nfet")
+    rows = _rows(lut, ("gm/ID", "15"), ("L", f"{lut.L[1]:.6g}"), ("W", "2"))
+
+    planned = api.plan({"rows": rows})
+
+    assert planned["text"] == (
+        "gm/ID sets the gate, L the length and W the width."
+    )
+    assert planned["facts_ok"]
+    assert not planned["ok"]
+    assert [problem["row"] for problem in planned["problems"]] == [4]
+    assert "Did you mean" not in planned["text"]
+
+    # A fact too many is the line's to say, with nothing at the rows.
+    rows = _rows(lut, *_default(lut)[:3], ("VGS", "1"))
+    planned = api.plan({"rows": rows})
+
+    assert not planned["facts_ok"]
+    assert planned["problems"] == []
+
+
+def test_a_range_in_a_chart_is_offered_at_one_scale(api):
+    lut = api.session.lut("nfet")
+    rows = _rows(lut, ("gm/ID", "15"), ("L", f"{lut.L[1]:.6g}"),
+                 ("W", "1:100"), ("ID", "10u"))
+
+    with pytest.raises(ValueError) as caught:
+        api.plot({"charts": [
+            {"device": "nfet", "rows": rows, "quantities": ["gm_gds"]},
+        ]})
+
+    assert str(caught.value) == (
+        f"W = 1:100 is 1 m to 100 m, {_SI} Did you mean 1u:100u (1 µm to "
+        f"100 µm)?"
+    )
 
 
 # ----------------------------------------------------------------------
@@ -645,3 +877,24 @@ def test_the_help_says_how_the_rows_are_used():
     assert 'const EXPRESSIONS_HINT = "Only reported at the result, not set.";' in (
         PAGE
     )
+
+
+def test_the_page_shows_what_is_wrong_with_a_row_at_that_row():
+    shown = _function("showPlan")
+
+    assert "showRowProblems(form, box, r.problems || []);" in shown
+
+    # The line is coloured by the facts alone, as a wrong value is
+    # shown at its row.
+    assert "(r.facts_ok === undefined ? r.ok : r.facts_ok)" in shown
+
+    at = _function("showRowProblems")
+
+    # The rows are numbered as they are sent, the bias fields first,
+    # and the message is set as text, as it quotes what was typed.
+    assert '`[data-name="${problem.row === 0 ? "VDS" : "VSB"}"]`' in at
+    assert "`[data-val=\"${problem.row - 2}\"]`" in at
+    assert "note.textContent = problem.message;" in at
+    assert 'input.classList.add("wrong");' in at
+    assert 'scope.querySelectorAll(".rowmsg").forEach' in at
+    assert ".rowmsg {" in PAGE and "input.wrong {" in PAGE

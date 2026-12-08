@@ -33,6 +33,7 @@ import socket
 import sys
 import threading
 import traceback
+import weakref
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -43,6 +44,7 @@ import numpy as np
 from . import blocks as blocks_module
 from . import calculator
 from . import plotting
+from . import scales
 from .corners import CornerSet, TablesToChooseFrom, discover, worst_case
 from .design import (
     _CAPACITANCE_PARTNER,
@@ -2178,31 +2180,430 @@ _SIZE_VARIABLES = frozenset({"ID", "W"})
 # The swept quantity each slot puts on the x axis by default.
 _SWEEP_KIND = {"L": "vs_length", "VDS": "vs_vds", "VSB": "vs_vsb"}
 
-# Slots read in metres or amps, where a bare "2" is almost certainly
-# a slip for "2u", so anything above these is refused rather than
-# drawn.
-_SANITY = {
-    "L": (1e-3, "L", "2u"),
-    "ID": (1.0, "ID", "10u"),
-    "W": (1e-3, "W", "10u"),
+# ----------------------------------------------------------------------
+# Values that can't be what was meant
+#
+# A value in a row is in SI units, so W = 2 is two metres, which is far
+# more often a slip for 2u than a device. A value outside what makes
+# sense for its quantity on the table is refused, and the message
+# offers the same digits at the scale that would make sense (see
+# moslut.scales), or says what range is expected when no scale does,
+# written in the scale that was typed. The bias and the length are held
+# to the table's own axes, the width to WIDEST and to a floor set by
+# the shortest length, V* to what the table's gm/ID reaches and the
+# supply, and a current or a size quantity to what the table gives at a
+# width up to WIDEST.
+# ----------------------------------------------------------------------
+
+# The widest device a row may give, in m.
+WIDEST = 1e-3
+
+# The scales a value in each unit is usually written in, which a
+# suggestion offers first.
+_USUAL_SCALES = {
+    "m": ("u", "n", "m"),
+    "A": ("u", "n", "m"),
+    "S": ("u", "m"),
+    "F": ("f", "p"),
+    "C": ("f", "p"),
+    "V": ("", "m"),
+    "Hz": ("Meg", "G", "k"),
 }
 
+# The rows held to the table's axes.
+_BIAS_ROWS = ("L", "VDS", "VSB", "VGS")
 
-def _sane(name, value):
-    if name in _SANITY:
-        ceiling, label, example = _SANITY[name]
+# Spans of the table's quantities, by table, as the line under the rows
+# asks for them as the rows are typed.
+_SPANS = weakref.WeakKeyDictionary()
 
-        if abs(value) > ceiling:
-            raise ValueError(
-                f"{label} = {value:g} is not a device value. Did you "
-                f"mean {example}? Slots take SI units with SPICE "
-                f"suffixes."
+
+class OutOfRange(ValueError):
+    """A value in a row that can't be what was meant."""
+
+
+def _labelled(read):
+    """
+    The problems of each device, from [(label, problems)], where a
+    value refused on one device but not in the same words on the other
+    is prefixed with its device, as a refusal that is the same for both
+    is said once.
+    """
+
+    if len(read) < 2:
+        return [problems for _, problems in read]
+
+    shared = set.intersection(*(
+        {
+            str(error) for _, error, _ in problems
+            if isinstance(error, OutOfRange)
+        }
+        for _, problems in read
+    ))
+
+    return [
+        [
+            (
+                name,
+                OutOfRange(f"{label}: {error}")
+                if isinstance(error, OutOfRange) and str(error) not in shared
+                else error,
+                row,
+            )
+            for name, error, row in problems
+        ]
+        for label, problems in read
+    ]
+
+
+def _unit_of(name):
+    """The SI unit of a row's quantity, or "" when it has none."""
+
+    if name in _VOLT_KEYS or name in ("V*", "vstar"):
+        return "V"
+
+    return _SI_UNITS.get(name, _SI_UNITS.get(str(name).lower(), ""))
+
+
+def _span(lut, quantity, *, per_width=True, valid=True):
+    """
+    The span of |quantity| over the table as (low, high), per metre of
+    effective width when `per_width`, and over the points that pass
+    lut.valid when `valid`, or None when the table can't give it.
+    """
+
+    spans = _SPANS.setdefault(lut, {})
+    key = (quantity, per_width, valid)
+
+    if key not in spans:
+        try:
+            values = np.abs(
+                np.asarray(lut.get(quantity, keep=False), dtype=float)
             )
 
-    if value < 0:
-        raise ValueError(f"{name} cannot be negative (got {value:g}).")
+        except (ValueError, KeyError):
+            spans[key] = None
+            return None
 
-    return value
+        if valid:
+            values = values[lut.valid]
+
+        values = values[np.isfinite(values) & (values > 0)]
+
+        if per_width:
+            values = values / lut.W_eff
+
+        spans[key] = (
+            (float(values.min()), float(values.max())) if values.size
+            else None
+        )
+
+    return spans[key]
+
+
+def _narrowest(lut):
+    """
+    The narrowest width a row may give and the narrowest one that a
+    suggestion offers, in m.
+
+    The first is half the shortest length the table holds, which is
+    below the narrowest width of any process we know of, and the second
+    is the shortest length itself, as a narrower device is rare in
+    analogue design and is where a table scaled from a wider device is
+    least to be trusted.
+    """
+
+    return float(lut.L[0]) / 2, float(lut.L[0])
+
+
+def _near(numbers):
+    """
+    The point that the other rows pin, from {name: value} of the rows
+    that hold one number, as {"gm_id" or "VGS", "L", "VDS", "VSB"}, or
+    None when they don't pin one.
+    """
+
+    point = {
+        name: numbers[name] for name in ("L", "VDS", "VSB")
+        if name in numbers
+    }
+
+    if "gm/ID" in numbers:
+        point["gm_id"] = numbers["gm/ID"]
+    elif numbers.get("V*"):
+        point["gm_id"] = 2.0 / numbers["V*"]
+    elif "VGS" in numbers:
+        point["VGS"] = numbers["VGS"]
+
+    return point if len(point) == 4 else None
+
+
+def _density(lut, quantity, near):
+    """
+    |quantity| per metre of effective width at the point the other
+    rows pin, or None when they pin none or the table doesn't reach it.
+    """
+
+    if near is None:
+        return None
+
+    bias = {name: near[name] for name in ("L", "VDS", "VSB")}
+
+    try:
+        if "gm_id" in near:
+            value = lut.lookup_by_gmid(near["gm_id"], **bias)[quantity]
+        else:
+            value = lut.lookup(quantity, VGS=near["VGS"], **bias)
+
+    except (ValueError, KeyError, ZeroDivisionError):
+        return None
+
+    value = abs(float(value)) / lut.W_eff
+
+    return value if np.isfinite(value) and value > 0 else None
+
+
+def _limits(lut, name, near=None):
+    """
+    What a value of `name` may be on `lut`, as (refused, suggested,
+    what), or None for a name that isn't held to anything here.
+
+    `refused` is the (low, high) outside which a value is refused,
+    where a low of None leaves it open below, `suggested` is a function
+    that returns the (low, high) a suggestion has to land in, and
+    `what` names the range in a message. `near` is the point the other
+    rows pin, where the current density (or the density of a size
+    quantity) is read, so that ID beside gm/ID and L is held to the
+    currents of the widths a row may give, and ID = 100 there gives the
+    current a sensible width carries.
+    """
+
+    if name in _BIAS_ROWS:
+        axis = getattr(lut, name)
+        bounds = (float(axis[0]), float(axis[-1]))
+        what = (
+            "the lengths the table holds" if name == "L"
+            else f"the {name} the table holds"
+        )
+
+        return bounds, lambda: bounds, what
+
+    narrowest, sensible = _narrowest(lut)
+
+    if name in ("W", "W_eff"):
+        return (
+            (narrowest, WIDEST),
+            lambda: (sensible, WIDEST),
+            "the widths that make sense for the table",
+        )
+
+    if name == "V*":
+        reach = _span(lut, "gm_id", per_width=False, valid=False)
+
+        if reach is None:
+            return None
+
+        top = float(lut.vdd) if lut.vdd else float(lut.VGS[-1])
+        bounds = (2.0 / reach[1], top)
+
+        return bounds, lambda: bounds, "the V* the table reaches"
+
+    quantity = "id" if name == "ID" else name
+
+    if name != "ID" and calculator.width_exponent(name.lower()) != 1:
+        return None
+
+    per_width = _span(lut, quantity)
+
+    if per_width is None:
+        return None
+
+    widths = (sensible - lut.dW, WIDEST - lut.dW)
+    density = _density(lut, quantity, near)
+
+    if density is not None:
+        # The gate and the length are pinned, so the density is too,
+        # and the value is a width, which is held to what a row may
+        # give for one.
+        refused = (density * (narrowest - lut.dW), density * widths[1])
+        suggested = (density * widths[0], density * widths[1])
+        where = "at this gate and length"
+    else:
+        refused = (None, per_width[1] * widths[1])
+        suggested = (per_width[0] * widths[0], per_width[1] * widths[1])
+        where = "at a sensible width"
+
+    what = (
+        f"the currents the table gives {where}" if name == "ID"
+        else f"what the table gives for {name} {where}"
+    )
+
+    return refused, lambda: suggested, what
+
+
+def _refusal(lut, name, text, value, near=None):
+    """
+    Why `value`, typed as `text` in the row of `name`, can't be what was
+    meant on `lut`, as the message, or None when it can be.
+    """
+
+    limits = _limits(lut, name, near)
+
+    if limits is None:
+        return None
+
+    (low, high), suggested, what = limits
+
+    # A size quantity is taken as a magnitude, as the calculator takes
+    # it, so a negative cgs is the same device as a positive one.
+    size = value if name in _BIAS_ROWS else abs(value)
+
+    if (low is None or size >= low) and size <= high:
+        return None
+
+    unit = _unit_of(name)
+    options = _rescaled(name, [text], [size], suggested())
+
+    return _scale_message(
+        name, [text], [value], (low, high), options, what, unit,
+    )
+
+
+def _range_refusal(lut, name, texts, low, high, near=None):
+    """
+    Why a range typed as texts[0]:texts[1] in the row of `name` can't
+    be what was meant on `lut`, or None when it can be.
+
+    A range may run past an end of what makes sense, as a sweep then
+    draws the part inside, so it is refused when it misses it
+    altogether, or when its top is a thousand times past the top, which
+    is a scale slipped at one end.
+    """
+
+    limits = _limits(lut, name, near)
+
+    if limits is None or len(texts) != 2:
+        return None
+
+    (bottom, top), suggested, what = limits
+
+    if high <= top * 1e3 and (bottom is None or high >= bottom) and (
+        low <= top
+    ):
+        return None
+
+    unit = _unit_of(name)
+    options = _rescaled(name, texts, [low, high], suggested())
+
+    return _scale_message(
+        name, texts, [low, high], (bottom, top), options, what, unit,
+    )
+
+
+def _rescaled(name, texts, values, suggested):
+    """
+    The same digits as `texts` (one number, or the two ends of a range)
+    at each scale that lands inside `suggested`, as long as the value is
+    more than ten times outside it, as one just past an end (a VSB of
+    1.5 V on a table that stops at 1.2 V) is a value that is too large,
+    rather than a slip of the scale, and the same digits at another
+    scale would then be a value nobody meant.
+    """
+
+    low, high = suggested
+    size = max(abs(value) for value in values)
+
+    if low / 10 <= size <= high * 10:
+        return []
+
+    prefer = _USUAL_SCALES.get(_unit_of(name), ())
+
+    if len(texts) == 2:
+        return scales.rescaled_range(*texts, low, high, prefer=prefer)
+
+    return scales.rescaled(texts[0], low, high, prefer=prefer)
+
+
+def _scale_message(name, texts, values, refused, options, what, unit):
+    """
+    The message for a value, or a range of them, outside `refused`,
+    with `options`, the same digits at each scale that would make sense,
+    or the range expected when there are none.
+    """
+
+    parts = [scales.typed(text) for text in texts]
+    bare = all(part is not None and part[1:] == ("", 0) for part in parts)
+    suffix = (
+        parts[-1][1] if parts[-1] is not None and not parts[-1][2] else ""
+    )
+
+    low, high = refused
+    head = f"{name} = {':'.join(str(text).strip() for text in texts)}"
+    where = f"{what}, {scales.span(low, high, suffix)}"
+    size = max(abs(value) for value in values)
+    far = size > high * 1e3 or (bool(low) and size < low / 1e3)
+
+    if bare and (options or far):
+        meaning = " to ".join(scales.spoken(value, unit) for value in values)
+        reading = (
+            f"{head} is {meaning}, as values are in SI units, and a "
+            f"suffix such as u, n or m gives the scale"
+        )
+
+        if not options:
+            return f"{reading}, which puts it outside {where}."
+
+        return f"{reading}. Did you mean {_offered(options, unit)}?"
+
+    message = f"{head} is outside {where}."
+
+    if options:
+        message += f" Did you mean {_offered(options, unit)}?"
+
+    return message
+
+
+def _offered(options, unit):
+    """["2u", "2m"] as "2u (2 µm) or 2m (2 mm)", and a range likewise."""
+
+    def meaning(option):
+        return " to ".join(
+            scales.spoken(parse_eng(end), unit) for end in option.split(":")
+        )
+
+    return " or ".join(
+        f"{option} ({meaning(option)})" if unit else option
+        for option in options
+    )
+
+
+def _negative(name, value):
+    """The refusal of a negative bias, length or size, or None."""
+
+    if name in _CHECKED_ROWS and value < 0:
+        return f"{name} cannot be negative (got {value:g})."
+
+    return None
+
+
+def _slot_texts(raw):
+    """
+    The text of each number in a slot, split as parse_slot() splits it,
+    so a message can quote the one that is wrong as it was typed.
+    """
+
+    raw = str(raw if raw is not None else "").strip()
+
+    if ":" in raw:
+        return [part.strip() for part in raw.split(":") if part.strip()]
+
+    if "," in raw or ";" in raw:
+        return [
+            part.strip() for part in re.split(r"[,;]+", raw)
+            if part.strip()
+        ]
+
+    return [raw]
 
 
 def _slots_from_rows(rows, tables=()):
@@ -2219,7 +2620,10 @@ def _slots_from_rows(rows, tables=()):
     `tables` are the LUTs the chart draws. A quantity any one of them
     offers can go on the x axis here, and _check_quantities() then
     holds each table to it. A quantity none of them carries raises
-    MissingQuantity naming the first table.
+    MissingQuantity naming the first table. A current, a width or a V*
+    that can't be what was meant on a table is refused here (see
+    _refusal()), and "typed" keeps the text of every row, so that
+    _within_tables() can quote a bias as it was typed.
     """
 
     slots = {
@@ -2227,6 +2631,7 @@ def _slots_from_rows(rows, tables=()):
         "L": None, "VDS": None, "VSB": None,
         "ID": None, "W": None,
         "x": None,
+        "typed": {},
     }
 
     tables = list(tables)
@@ -2248,6 +2653,15 @@ def _slots_from_rows(rows, tables=()):
             raise ValueError(f"{variable} is set on two rows.")
 
         seen.add(variable)
+        slots["typed"][variable] = str(row.get("value")).strip()
+
+        for one in [value] if kind == "number" else (
+            value if kind == "list" else []
+        ):
+            negative = _negative(variable, one)
+
+            if negative:
+                raise OutOfRange(negative)
 
         if variable in _GATE_VARIABLES:
             if slots["gate"] is not None:
@@ -2265,11 +2679,7 @@ def _slots_from_rows(rows, tables=()):
                     f"{variable} one number, or a range to sweep it."
                 )
 
-            if kind == "range":
-                _sane(variable, value[1])
-                slots[variable] = ("range", value)
-            else:
-                slots[variable] = ("number", _sane(variable, value))
+            slots[variable] = (kind, value)
 
         elif variable in ("L", "VDS", "VSB"):
             slots[variable] = (kind, value)
@@ -2301,10 +2711,62 @@ def _slots_from_rows(rows, tables=()):
                 f"'{variable}' is not something a row can set."
             )
 
+    _check_sizes(slots, tables)
+
     return slots
 
 
-def _within_tables(devices, held, ranges, gate_by):
+def _check_sizes(slots, tables):
+    """
+    Refuse a current, a width or a V* in a chart's rows that can't be
+    what was meant on one of its tables, once every row is read, as
+    what a current can be depends on the gate and the length the other
+    rows pin.
+    """
+
+    numbers = {
+        name: slots[name][1] for name in ("L", "VDS", "VSB")
+        if slots[name] is not None and slots[name][0] == "number"
+    }
+
+    gate = slots["gate"]
+
+    if gate is not None and gate[0] == "number":
+        numbers[slots["gate_by"]] = gate[1]
+
+    near = _near(numbers)
+    held = [
+        (name, slots[name]) for name in ("ID", "W") if slots[name] is not None
+    ]
+
+    if slots["gate_by"] == "V*" and gate[0] == "number":
+        held.append(("V*", gate))
+
+    found = []
+
+    for lut in tables:
+        problems = []
+
+        for name, (kind, value) in held:
+            texts = _slot_texts(slots["typed"][name])
+
+            if kind == "range":
+                message = _range_refusal(lut, name, texts, *value, near)
+            else:
+                message = _refusal(lut, name, texts[0], value, near)
+
+            if message:
+                problems.append((name, OutOfRange(message), None))
+
+        # The labels are those _devices_for() gives the two tables.
+        found.append((str(lut.device_type).upper(), problems))
+
+    for problems in _labelled(found):
+        if problems:
+            raise problems[0][1]
+
+
+def _within_tables(devices, held, ranges, gate_by, typed=None):
     """
     Refuse a held bias that lies outside a chart's tables, with the
     message the calculator gives for the same value.
@@ -2313,12 +2775,16 @@ def _within_tables(devices, held, ranges, gate_by):
     fails, which suits a gm/ID sweep that runs past what the device
     reaches, however a held bias outside the table fails every point,
     and the chart would then come out empty with nothing to say why. A
-    swept bias is refused only when it misses the table altogether, as
-    one that runs past an end still draws the part inside it, and the
-    page fills a swept row with the table's span rounded to three
-    figures (the NFET's, when both devices are drawn), which can fall
-    just outside it.
+    swept bias is refused only when it misses the table altogether (or
+    its top is a thousand times past the table's, see
+    _range_refusal()), as one that runs past an end still draws the
+    part inside it, and the page fills a swept row with the table's
+    span rounded to three figures (the NFET's, when both devices are
+    drawn), which can fall just outside it. `typed` is the text of each
+    row, which the message quotes.
     """
+
+    typed = typed or {}
 
     values = {
         name: [held[name]] for name in ("VDS", "VSB", "VGS") if name in held
@@ -2333,27 +2799,44 @@ def _within_tables(devices, held, ranges, gate_by):
         if name != "gate" or gate_by == "VGS"
     }
 
+    def texts(name, count):
+        found = _slot_texts(typed[name]) if name in typed else []
+        return found if len(found) == count else None
+
+    read = []
+
     for label, lut in devices:
-        prefix = f"{label}: " if len(devices) > 1 else ""
+        problems = []
 
         for name, numbers in values.items():
-            axis = getattr(lut, name)
+            written = texts(name, len(numbers)) or [
+                f"{value:g}" for value in numbers
+            ]
 
-            for value in numbers:
-                if value < axis[0] or value > axis[-1]:
-                    raise ValueError(
-                        f"{prefix}{name}={value:g} is outside LUT range "
-                        f"[{axis[0]:g}, {axis[-1]:g}]."
-                    )
+            message = next(
+                (
+                    found for text, value in zip(written, numbers)
+                    for found in (_refusal(lut, name, text, value),)
+                    if found
+                ),
+                None,
+            )
+
+            if message:
+                problems.append((name, OutOfRange(message), None))
 
         for name, (low, high) in swept.items():
-            axis = getattr(lut, name)
+            written = texts(name, 2) or [f"{low:g}", f"{high:g}"]
+            message = _range_refusal(lut, name, written, low, high)
 
-            if high < axis[0] or low > axis[-1]:
-                raise ValueError(
-                    f"{prefix}{name}={low:g}:{high:g} is outside LUT "
-                    f"range [{axis[0]:g}, {axis[-1]:g}]."
-                )
+            if message:
+                problems.append((name, OutOfRange(message), None))
+
+        read.append((label, problems))
+
+    for problems in _labelled(read):
+        if problems:
+            raise problems[0][1]
 
 
 def _plan_chart(kit, slots, device):
@@ -2466,12 +2949,11 @@ def _plan_chart(kit, slots, device):
 
     for name in ("VDS", "VSB"):
         if slots.get(name) and slots[name][0] == "number":
-            held[name] = _sane(name, slots[name][1])
+            held[name] = slots[name][1]
 
     if slots.get("L") and slots["L"][0] in ("number", "list"):
         values = slots["L"][1]
-        values = values if isinstance(values, list) else [values]
-        held["L_values"] = [_sane("L", value) for value in values]
+        held["L_values"] = values if isinstance(values, list) else [values]
 
     if gate and gate[0] == "number":
         value = gate[1]
@@ -2495,7 +2977,7 @@ def _plan_chart(kit, slots, device):
         if slots.get(name) and slots[name][0] == "range"
     }
 
-    _within_tables(devices, held, ranges, gate_by)
+    _within_tables(devices, held, ranges, gate_by, slots.get("typed"))
 
     on_axis = slots["x"]
 
@@ -2647,7 +3129,6 @@ def _plan_chart(kit, slots, device):
                     )
 
         elif name == "L":
-            _sane("L", high)
             sweep.update(kind="vs_length",
                          L_sweep=np.geomspace(low, high, 200))
 
@@ -2712,8 +3193,8 @@ def _plan_chart(kit, slots, device):
 # The page's spelling of a row, as the result key it shows up under.
 _ROW_KEYS = {"gm/ID": "gm_id", "V*": "vstar"}
 
-# Rows whose values are voltages, lengths, widths or currents, and so
-# can be checked for a forgotten suffix and a wrong sign.
+# Rows whose values are voltages, lengths, widths or currents, which
+# are refused when negative (a forgotten suffix is _refusal()'s to find).
 _CHECKED_ROWS = frozenset({"L", "VDS", "VSB", "VGS", "ID", "W"})
 
 
@@ -2742,12 +3223,13 @@ def _read_rows(rows, lut):
     """
     _given_from_rows() without the raising, for the plan of the rows.
 
-    Returns (given, varied, problems), where problems is [(name, error)]
-    in the order of the rows, of which _given_from_rows() raises the
-    first. A row whose name is wrong is left out, while a row whose
-    value is wrong (or is a range, or a second list) is kept with the
-    value 1, as what a fact sets doesn't depend on its value, so the
-    plan can still say what it sets.
+    Returns (given, varied, problems), where problems is [(name, error,
+    row)] in the order of the rows, with `row` the place of the row in
+    `rows`, of which _given_from_rows() raises the first. A row whose
+    name is wrong is left out, while a row whose value is wrong (or is
+    a range, or a second list) is kept with the value 1, as what a fact
+    sets doesn't depend on its value, so the plan can still say what it
+    sets.
     """
 
     known = (
@@ -2760,7 +3242,12 @@ def _read_rows(rows, lut):
     problems = []
     seen = set()
 
-    for row in rows or []:
+    # The values to check once every row is read, as (row, name, texts,
+    # values, place in given), and the rows that hold one number.
+    typed = []
+    numbers = {}
+
+    for index, row in enumerate(rows or []):
         variable = (row.get("var") or "").strip()
 
         try:
@@ -2770,7 +3257,7 @@ def _read_rows(rows, lut):
             if not variable:
                 continue
 
-            problems.append((variable, error))
+            problems.append((variable, error, index))
             kind, value = "wrong", 1.0
 
         if not variable or kind == "empty":
@@ -2787,7 +3274,7 @@ def _read_rows(rows, lut):
             )
 
             if problem is not None:
-                problems.append((variable, problem))
+                problems.append((variable, problem, index))
                 continue
 
         elif variable not in known:
@@ -2799,15 +3286,17 @@ def _read_rows(rows, lut):
                     missing if missing is not None else ValueError(
                         f"'{variable}' is not something a row can set."
                     ),
+                    index,
                 ))
                 continue
 
             variable = lowered[variable.lower()]
 
         if variable in seen:
-            problems.append(
-                (variable, ValueError(f"{variable} is set on two rows."))
-            )
+            problems.append((
+                variable, ValueError(f"{variable} is set on two rows."),
+                index,
+            ))
             continue
 
         seen.add(variable)
@@ -2821,20 +3310,11 @@ def _read_rows(rows, lut):
                 f"{variable} holds a range. A range is a sweep, and "
                 f"sweeps are drawn on the Plots tab. Here give one "
                 f"value, or a comma list for one column per value."
-            )))
+            ), index))
             given.append((variable, 1.0))
             continue
 
         values = value if kind == "list" else [value]
-
-        if variable in _CHECKED_ROWS:
-            try:
-                values = [_sane(variable, one) for one in values]
-
-            except ValueError as error:
-                problems.append((variable, error))
-                given.append((variable, 1.0))
-                continue
 
         if kind == "list":
             if varied is not None:
@@ -2842,13 +3322,54 @@ def _read_rows(rows, lut):
                     f"{varied[0]} and {variable} both hold lists, but "
                     f"only one row can, and each of its values becomes "
                     f"a column."
-                )))
+                ), index))
                 given.append((variable, values[0]))
                 continue
 
             varied = (variable, values)
+            place = len(given)
         else:
+            numbers[variable] = values[0]
             given.append((variable, values[0]))
+            place = len(given) - 1
+
+        typed.append(
+            (index, variable, _slot_texts(row.get("value")), values,
+             place, kind == "list")
+        )
+
+    # What a current can be depends on the gate and the length the
+    # other rows pin, so the values are checked once every row is read.
+    # A value refused is kept as 1, as one wrong in its sign is, and the
+    # checks run from the last row up, so that putting back the row of
+    # a list where it was leaves the places of the rows above it alone.
+    near = _near(numbers)
+
+    for index, variable, texts, values, place, listed in reversed(typed):
+        message = next(
+            (
+                found for text, value in zip(texts, values)
+                for found in (
+                    _negative(variable, value)
+                    or _refusal(lut, variable, text, value, near),
+                )
+                if found
+            ),
+            None,
+        )
+
+        if message is None:
+            continue
+
+        problems.append((variable, OutOfRange(message), index))
+
+        if listed:
+            varied = None
+            given.insert(place, (variable, 1.0))
+        else:
+            given[place] = (variable, 1.0)
+
+    problems.sort(key=lambda problem: problem[2])
 
     return given, varied, problems
 
@@ -2871,11 +3392,13 @@ def _calculate_cases(kit, device, rows, *, use_valid=False):
     # Every device's rows are read before anything is solved, so a row
     # that the PFET's table can't give is refused as such, rather than
     # after the NFET finds a value out of its reach.
-    read = [
-        (label, lut, *_given_from_rows(rows, lut)) for label, lut in devices
-    ]
+    read = [(label, lut, *_read_rows(rows, lut)) for label, lut in devices]
 
-    for label, lut, given, varied in read:
+    for problems in _labelled([(label, found) for label, *_, found in read]):
+        if problems:
+            raise problems[0][1]
+
+    for label, lut, given, varied, _ in read:
         values = varied[1] if varied else [None]
 
         for value in values:
@@ -3744,13 +4267,29 @@ def _plans(kit, payload, matching):
     """
     The calculator's plan of a form's rows for each device, as
     [(label, lut, plan)], with what is wrong with any row among its
-    problems.
+    problems, and in "located" the same problems as (name, message,
+    row), with the place of the row they belong to among the rows sent,
+    or None, so that the page can show each at its row.
     """
+
+    rows = payload.get("rows") or []
+    devices = _devices_for(kit, payload.get("device") or "nfet")
+
+    read = [(label, lut, *_read_rows(rows, lut)) for label, lut in devices]
+    labelled = _labelled([(label, found) for label, *_, found in read])
+
+    places = {}
+
+    for index, row in enumerate(rows):
+        places.setdefault((row.get("var") or "").strip().lower(), index)
+
+    def at(name):
+        return places.get(str(name).lower())
 
     plans = []
 
-    for label, lut in _devices_for(kit, payload.get("device") or "nfet"):
-        given, varied, problems = _read_rows(payload.get("rows"), lut)
+    for (label, lut, given, varied, _), problems in zip(read, labelled):
+        located = [(name, str(error), row) for name, error, row in problems]
 
         if varied is not None:
             # calculate() puts the listed row last, which matters when
@@ -3758,22 +4297,30 @@ def _plans(kit, payload, matching):
             given.append((varied[0], varied[1][0]))
 
             if matching:
-                problems.append((varied[0], _no_list_in_matching(varied[0])))
+                located.append((
+                    varied[0], str(_no_list_in_matching(varied[0])),
+                    at(varied[0]),
+                ))
 
         if matching:
             if any(name == "L" for name, _ in given):
-                problems.append(("L", ValueError(
+                located.append((
+                    "L",
                     "Matching chooses the length itself, so leave L out "
-                    "of the rows."
-                )))
+                    "of the rows.",
+                    at("L"),
+                ))
 
             given = [fact for fact in given if fact[0] != "L"]
             given.append(("L", float(lut.L[0])))
 
         planned = calculator.plan(lut, given)
-        planned["problems"] = [
-            (name, str(error)) for name, error in problems
-        ] + planned["problems"]
+        located += [
+            (name, message, at(name))
+            for name, message in planned["problems"]
+        ]
+        planned["problems"] = [(name, message) for name, message, _ in located]
+        planned["located"] = located
 
         plans.append((label, lut, planned))
 
@@ -3796,16 +4343,25 @@ def _refuse_a_miscount(plans, matching):
 
 def _plan_text(plans, matching):
     """
-    The line under the rows, from one plan per device, and whether it
-    says that Calculate would go ahead.
+    The line under the rows, from one plan per device, as (ok, text,
+    facts_ok, problems).
+
+    `ok` is whether Calculate would go ahead, `text` says what each
+    fact sets, or which facts compete or what is missing, which is
+    what `facts_ok` says is right or not, and `problems` is what is
+    wrong with the rows themselves, as [{"name", "row", "message"}],
+    which the page shows at the row, apart from the line, as the line
+    is about the facts and not about any one value.
     """
 
     problems = []
 
     for _, _, planned in plans:
-        for _, message in planned["problems"]:
-            if message not in problems:
-                problems.append(message)
+        for name, message, row in planned["located"]:
+            if message not in (problem["message"] for problem in problems):
+                problems.append(
+                    {"name": name, "row": row, "message": message}
+                )
 
     sentences = []
 
@@ -3821,7 +4377,7 @@ def _plan_text(plans, matching):
             for label, _, planned in plans
         ]
 
-    parts = problems + sentences
+    parts = sentences
 
     if all(
         planned["width"] is None and planned["status"] != "too many"
@@ -3848,11 +4404,9 @@ def _plan_text(plans, matching):
             f"will be those of the characterised width, {width}."
         )
 
-    ok = not problems and all(
-        planned["status"] == "ok" for _, _, planned in plans
-    )
+    facts_ok = all(planned["status"] == "ok" for _, _, planned in plans)
 
-    return ok, " ".join(parts)
+    return not problems and facts_ok, " ".join(parts), facts_ok, problems
 
 
 class Api:
@@ -3893,16 +4447,21 @@ class Api:
         The payload is that of calculate (or of matching, with "tab"
         set to "matching", where the length is swept). Returns "ok",
         which is whether Calculate would go ahead as far as the facts
-        go, "text", which is the line, "expressions", which is what is
-        wrong with Also report or None, and "devices", which is the
-        calculator's plan for each device.
+        go, "text", which is the line, "facts_ok", which is whether the
+        line says the facts are right (neither one too many nor one too
+        few), "problems", which is what is wrong with any row as
+        [{"name", "row", "message"}] with the place of the row among
+        the rows sent (or None), so that each is shown at its row and
+        not in the line, "expressions", which is what is wrong with Also
+        report or None, and "devices", which is the calculator's plan
+        for each device.
         """
 
         kit = self.session.kit(payload.get("corner"))
         matching = payload.get("tab") == "matching"
         plans = _plans(kit, payload, matching)
 
-        ok, text = _plan_text(plans, matching)
+        ok, text, facts_ok, problems = _plan_text(plans, matching)
 
         try:
             _expressions_from(payload, kit.device("nfet"))
@@ -3914,6 +4473,8 @@ class Api:
         return {
             "ok": ok,
             "text": text,
+            "facts_ok": facts_ok,
+            "problems": problems,
             "expressions": expressions,
             "devices": [
                 {"device": label, **planned} for label, _, planned in plans
@@ -4393,7 +4954,6 @@ class Api:
 
             low_g, high_g = plan["ranges"]["gate"]
             low_l, high_l = plan["ranges"]["L"]
-            _sane("L", high_l)
 
             fig, ax = plotting.plot_gmid_length_map(
                 device,

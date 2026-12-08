@@ -521,6 +521,20 @@ PAGE = r"""<!doctype html>
   .plan.wrong { color: var(--warn); }
   label span.hint.wrong { color: var(--warn); }
 
+  /* What is wrong with one row or field, under it, apart from the line
+     under the rows, which is about the facts as a whole. */
+  .rowmsg {
+    display: block;
+    margin: -3px 0 8px;
+    font-size: 13.5px;
+    line-height: 1.4;
+    color: var(--error);
+  }
+
+  label .rowmsg { margin: 3px 0 0; }
+
+  input.wrong { border-color: var(--error); }
+
   .qfilter { margin-bottom: 6px; }
 
   .qlist {
@@ -1208,15 +1222,58 @@ async function showPlan(tab) {
 
   if (asked !== PLAN[tab].asked) return;
 
+  showRowProblems(form, box, r.problems || []);
+
   const line = el(tab + "-plan");
   line.textContent = r.text;
-  line.className = "plan" + (r.ok ? "" : " wrong");
+  line.className = "plan" +
+    ((r.facts_ok === undefined ? r.ok : r.facts_ok) ? "" : " wrong");
 
   if (tab === "op") {
     const hint = el("op-expressions-hint");
     hint.textContent = r.expressions || EXPRESSIONS_HINT;
     hint.className = "hint" + (r.expressions ? " wrong" : "");
   }
+}
+
+// What is wrong with a row or a bias field is shown under it, apart
+// from the line under the rows, as it belongs to that one value. The
+// server numbers the rows as they are sent, which is VDS and VSB first
+// and then the facts, and a problem it can't place goes above the line.
+function showRowProblems(form, box, problems) {
+  const scope = el(form);
+  scope.querySelectorAll(".rowmsg").forEach(node => node.remove());
+  scope.querySelectorAll("input.wrong").forEach(
+    node => node.classList.remove("wrong"));
+
+  problems.forEach(problem => {
+    let input = null;
+    let anchor = null;
+
+    if (problem.row === 0 || problem.row === 1) {
+      input = scope.querySelector(
+        `[data-name="${problem.row === 0 ? "VDS" : "VSB"}"]`);
+      anchor = input;
+    } else if (problem.row !== null && problem.row !== undefined) {
+      input = el(box).querySelector(`[data-val="${problem.row - 2}"]`);
+      anchor = input && input.closest(".oprow");
+    }
+
+    if (input) input.classList.add("wrong");
+    if (!anchor) anchor = el(box);
+
+    // A second message for the same row (one for each device) goes
+    // under the first.
+    while (anchor.nextElementSibling &&
+           anchor.nextElementSibling.classList.contains("rowmsg")) {
+      anchor = anchor.nextElementSibling;
+    }
+
+    const note = document.createElement("span");
+    note.className = "rowmsg";
+    note.textContent = problem.message;
+    anchor.insertAdjacentElement("afterend", note);
+  });
 }
 
 function readRows(container) {

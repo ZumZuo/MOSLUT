@@ -8,8 +8,10 @@ data and no network.
 import errno
 import http.client
 import json
+import math
 import os
 import queue
+import re
 import signal
 import socket
 import subprocess
@@ -26,6 +28,7 @@ import pytest
 
 from conftest import PELGROM, write_lut
 
+from moslut import scales
 from moslut.ui import (
     BLOCK_FORMS,
     BLOCK_ORDER,
@@ -362,9 +365,23 @@ def test_plot_reads_spice_suffixes_and_refuses_a_bare_length(api):
 
     assert api.plot({"charts": [_chart(lut, rows)]})["chart"]["panels"]
 
-    # A length of "2" is two metres, which is never what was meant.
-    with pytest.raises(ValueError, match="Did you mean"):
+    # A length of "1" is a metre, which is never what was meant, and
+    # the same digits in micrometres are inside the table.
+    with pytest.raises(
+        ValueError, match=re.escape("Did you mean 1u (1 µm)?"),
+    ):
+        api.plot({"charts": [_chart(lut, {**rows, "L": "1"})]})
+
+    # Two metres are as far out, but 2 um is past the table's longest
+    # length, so the message says what the table holds instead.
+    with pytest.raises(ValueError) as caught:
         api.plot({"charts": [_chart(lut, {**rows, "L": "2"})]})
+
+    assert "Did you mean" not in str(caught.value)
+    assert str(caught.value).endswith(
+        "which puts it outside the lengths the table holds, "
+        f"{lut.L[0] * 1e9:.3g}n to {math.floor(lut.L[-1] * 1e8) / 100:.3g}u."
+    )
 
 
 def test_plot_charts_carry_their_own_operating_point(api):
@@ -1493,19 +1510,27 @@ def test_a_held_bias_outside_the_table_is_refused_as_the_calculator_does(
     with pytest.raises(ValueError) as calculated:
         api.calculate({"device": "nfet", "rows": _known(lut, **{row: value})})
 
-    assert "is outside LUT range" in str(plotted.value)
+    assert f"{row} = {value} is outside the " in str(plotted.value)
     assert str(plotted.value) == str(calculated.value)
 
 
 def test_a_held_gate_or_listed_length_outside_the_table_is_refused(api):
     lut = api.session.lut("nfet")
 
-    with pytest.raises(ValueError, match=r"^VGS=4 is outside LUT range"):
+    with pytest.raises(
+        ValueError,
+        match=r"^VGS = 4 is outside the VGS the table holds, 0 to 3\.3\.$",
+    ):
         api.plot({"charts": [_chart(
             lut, {"gm/ID": "", "VGS": "4", "VDS": "0.2:3"},
         )]})
 
-    with pytest.raises(ValueError, match=r"^L=2e-05 is outside LUT range"):
+    # The one of a list that is outside is quoted as it was typed, and
+    # the range is written in its scale.
+    with pytest.raises(
+        ValueError,
+        match=r"^L = 20u is outside the lengths the table holds, 0\.3u to ",
+    ):
         api.plot({"charts": [_chart(
             lut, {"gm/ID": "5:25", "L": f"{lut.L[1]:.4g},20u"},
         )]})
@@ -1515,7 +1540,8 @@ def test_a_sweep_is_refused_only_when_it_misses_the_table(api):
     lut = api.session.lut("nfet")
 
     with pytest.raises(
-        ValueError, match=r"^VDS=3\.5:5 is outside LUT range \[0\.2, 3\]",
+        ValueError,
+        match=r"^VDS = 3\.5:5 is outside the VDS the table holds, 0\.2 to 3\.$",
     ):
         api.plot({"charts": [_chart(lut, {"gm/ID": "10", "VDS": "3.5:5"})]})
 
@@ -1552,9 +1578,11 @@ def test_a_bias_outside_one_of_both_tables_names_that_table(tmp_path):
     with pytest.raises(ValueError) as caught:
         api.plot({"charts": [{**chart, "device": "both"}]})
 
+    # It is the PFET's own range, with a suffix for each end, as the
+    # length was typed in metres.
     assert str(caught.value) == (
-        f"PFET: L={nfet.L[-1]:g} is outside LUT range "
-        f"[{pfet.L[0]:g}, {pfet.L[-1]:g}]."
+        f"PFET: L = {nfet.L[-1]:.6g} is outside the lengths the table "
+        f"holds, {scales.span(pfet.L[0], pfet.L[-1])}."
     )
 
 
@@ -1589,7 +1617,7 @@ def test_the_gm_id_by_length_map_needs_its_bias_and_checks_it(api):
                 lut, {"gm/ID": "5:20", "L": lengths, row: ""},
             )]})
 
-    with pytest.raises(ValueError, match=r"^VDS=3\.2 is outside LUT range"):
+    with pytest.raises(ValueError, match=r"^VDS = 3\.2 is outside the VDS"):
         api.plot({"charts": [_chart(
             lut, {"gm/ID": "5:20", "L": lengths, "VDS": "3.2"},
         )]})
