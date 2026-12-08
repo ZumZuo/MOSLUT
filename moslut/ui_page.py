@@ -2783,9 +2783,9 @@ async function runCorners() {
       ${r.corners.map(escapeHtml).join(", ")} (nominal ${escapeHtml(r.nominal)})</p>`;
 
     if (r.corners.length < 2) {
-      html += `<div class="note">Only one corner database is present, so
-        every spread below is zero by construction. Build the others with
-        <b>moslut characterise</b> (see docs/ngspice.md) to get a real envelope.</div>`;
+      html += `<div class="note">Only the tables of one corner are loaded, so
+        every spread below is zero. <a href="#guide-corner-fill">Corners, in
+        the Guide</a>, says how to build the others.</div>`;
     }
 
     html += `<div class="note">Spread is

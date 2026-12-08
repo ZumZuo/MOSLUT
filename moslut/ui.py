@@ -5102,15 +5102,22 @@ class Api:
         def row_for(key):
             entry = envelope[key]
             spread = entry["spread_rel"]
+            low = format_value(key, entry["min"])
+            high = format_value(key, entry["max"])
+
+            # When every corner gives the same value, as shown, naming
+            # one of them as the lowest or the highest would suggest a
+            # spread that isn't there.
+            tied = low == high
 
             return {
                 "key": key,
                 "label": display_label(key),
-                "min": format_value(key, entry["min"]),
-                "min_corner": entry["min_corner"],
+                "min": low,
+                "min_corner": "all" if tied else entry["min_corner"],
                 "nominal": format_value(key, entry["nominal"]),
-                "max": format_value(key, entry["max"]),
-                "max_corner": entry["max_corner"],
+                "max": high,
+                "max_corner": "all" if tied else entry["max_corner"],
                 "spread": (
                     f"{spread * 100:.1f} %"
                     if np.isfinite(spread)

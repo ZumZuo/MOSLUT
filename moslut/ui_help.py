@@ -1750,8 +1750,9 @@ point.</p>
 <li>Topology and the form are those of Circuit blocks, without a Corner
 field, as every corner is used.</li>
 <li>The tables of the other corners are built into the same folder with
-<code>moslut characterise</code> and its <code>--corner</code> option, for
-example <code>--corner ff --corner ss</code>.</li>
+<code>moslut characterise</code>, which builds every corner of the profile
+unless <code>--corner</code> picks some, for example <code>--corner ff
+--corner ss</code>.</li>
 </ul>
 <h3 id="guide-corner-example">Worked example</h3>
 <p>The button fills in the tab with the example and runs it.</p>
@@ -1764,8 +1765,9 @@ one set of widths. Therefore G<sub>m</sub> =
 (g<sub>m</sub>/I<sub>D</sub>) I<sub>D</sub> is the same at every corner,
 while the widths, VGS, g<sub>ds</sub>, the diode drops and the capacitances
 move. For every number the block reports, the row gives the lowest and the
-highest value over the corners with the corner of each, the value at the
-nominal corner and the spread (max - min)/|nominal|, which are a plain
+highest value over the corners with the corner of each (or "all" when
+every corner gives the same value), the value at the nominal corner and the
+spread (max - min)/|nominal|, which are a plain
 minimum and maximum, so which end is the worst case depends on the metric.
 The nominal corner is typical, else tt, else one named nom, typ or TT. A
 corner at which the block can't be biased is listed apart rather than
