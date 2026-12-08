@@ -286,7 +286,8 @@ between N ngspice processes that run at the same time, so with
 out the same to the last bit), and both typical tables took 1 min 37 s
 together. The RAW file ngspice writes is about 2 GB and is put in a
 temporary folder next to the table, which is deleted once the table is
-built. `--keep-raw` keeps the RAW file next to the table instead (with
+built, or kept and named in the error when something goes wrong.
+`--keep-raw` keeps the RAW file next to the table instead (with
 `--jobs N` there are N of them, ending in `_1.raw`, `_2.raw` and so on,
 which are all given to `--from-raw`), and a table can then be built
 from it again without running ngspice:

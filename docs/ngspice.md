@@ -156,6 +156,17 @@ built, and `--jobs N` shares each sweep between N ngspice processes,
 which is worth doing on a machine with several cores as each ngspice
 process runs on a single thread.
 
+While it runs, the command works in a hidden folder inside the output
+folder, named after the table (for example
+`.sky130_nfet_01v8_tt-1a2b3c4d`), which is removed once the table is
+written. The table is only moved to its name in the output folder once
+it has passed its checks, so a table that is refused never replaces
+an earlier one. When ngspice fails, the folder keeps the deck and the
+log, and when the table can't be built or doesn't pass its checks, it
+keeps the RAW files and the refused table as well, so the table can be
+built again with `--from-raw`, and in both cases the error names the
+folder, which can be deleted once we have looked at it.
+
 The time it takes depends mostly on the size of the grid and on how
 long the PDK takes to load:
 

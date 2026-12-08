@@ -648,3 +648,71 @@ def test_a_wrong_device_path_is_named_as_such(tmp_path):
             profile, "nch", "tt", pdk_root=tmp_path / "pdk",
             out_dir=tmp_path / "out", verbose=False,
         )
+
+
+@needs_only_ngspice
+def test_a_refused_table_neither_replaces_a_good_one_nor_is_left_beside_it(
+    tmp_path, monkeypatch
+):
+    profile = _toy(tmp_path)
+    out = tmp_path / "out"
+
+    def run():
+        return characterise(
+            profile, "nch", "tt", pdk_root=tmp_path / "pdk", out_dir=out,
+            verbose=False,
+        )
+
+    table = run()
+    good = table.read_bytes()
+
+    class Refused:
+        errors = ["a made-up error"]
+        warnings = []
+
+        def format(self):
+            return "error  a made-up error\n"
+
+    monkeypatch.setattr(database, "check", lambda path: Refused())
+
+    with pytest.raises(RuntimeError) as caught:
+        run()
+
+    # The table that was there is untouched, and the refused one stays
+    # in the work folder, which the error names, with the deck, the log
+    # and the RAW file, so it can be built again with --from-raw.
+    assert table.read_bytes() == good
+
+    work, = [path for path in out.iterdir() if path.is_dir()]
+
+    assert work.name.startswith(".toy_nch_tt-")
+    assert str(caught.value).endswith(
+        f"The deck, the log and the RAW files are in {work}."
+    )
+    # (BSIM3 also leaves its b3v33check.log in the folder ngspice ran in.)
+    assert {"part1.log", "part1.raw", "part1.spice", table.name} <= {
+        path.name for path in work.iterdir()
+    }
+
+
+@needs_only_ngspice
+def test_a_failure_to_build_the_table_names_the_work_folder(
+    tmp_path, monkeypatch
+):
+    from moslut import characterise as module
+
+    def refuse(**options):
+        raise ValueError("The RAW file has no GM.")
+
+    monkeypatch.setattr(module, "build_lut", refuse)
+
+    with pytest.raises(ValueError, match=r"has no GM\. The deck, the log") as caught:
+        characterise(
+            _toy(tmp_path), "nch", "tt", pdk_root=tmp_path / "pdk",
+            out_dir=tmp_path / "out", verbose=False,
+        )
+
+    work, = (tmp_path / "out").iterdir()
+
+    assert str(work) in str(caught.value)
+    assert (work / "part1.raw").stat().st_size > 0

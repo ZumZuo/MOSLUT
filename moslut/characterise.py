@@ -1116,7 +1116,10 @@ def characterise(
     at the same time. The RAW files are removed at the end unless
     keep_raw is set, in which case they are moved next to the table.
     When ngspice fails, the work folder keeps the deck and the log of
-    the run, and the error says where it is.
+    the run, and when the table can't be built or doesn't pass its
+    checks, it keeps the RAW files and the refused table as well, and
+    in both cases the error says where it is. An interrupted run
+    leaves nothing behind, unless keep_raw is set.
     """
 
     from . import pdk as _pdk
@@ -1148,15 +1151,32 @@ def characterise(
     table = out_dir / profile.table_name(device, corner)
     stem = table.name[: -len(".npz")]
 
-    work = Path(tempfile.mkdtemp(prefix=f".{stem}-", dir=out_dir))
-
     parts = [
         [float(v) for v in part]
         for part in np.array_split(np.asarray(device.L), jobs)
     ]
 
-    raws = [work / f"part{index + 1}.raw" for index in range(jobs)]
-    logs = [work / f"part{index + 1}.log" for index in range(jobs)]
+    names = [f"part{index + 1}" for index in range(jobs)]
+
+    # The decks are written before the work folder is made, so that a
+    # profile the deck writer refuses leaves nothing behind.
+    decks = [
+        write_deck(
+            profile, device, corner, root, f"{name}.raw", lengths=lengths
+        )
+        for name, lengths in zip(names, parts)
+    ]
+
+    work = Path(tempfile.mkdtemp(prefix=f".{stem}-", dir=out_dir))
+
+    raws = [work / f"{name}.raw" for name in names]
+    logs = [work / f"{name}.log" for name in names]
+
+    # The table is written in the work folder and moved to its name in
+    # out_dir only once it has passed its checks, so a refused table
+    # neither replaces an earlier one nor sits where the interface and
+    # CornerSet would find it.
+    built_table = work / table.name
 
     def log(message=""):
         if verbose:
@@ -1169,23 +1189,16 @@ def characterise(
     )
 
     succeeded = False
+    simulated = False
+    interrupted = False
     processes = []
 
     try:
-        for index, lengths in enumerate(parts):
-            deck = work / f"part{index + 1}.spice"
-            deck.write_text(
-                write_deck(
-                    profile,
-                    device,
-                    corner,
-                    root,
-                    raws[index].name,
-                    lengths=lengths,
-                )
-            )
+        for name, text, log_file in zip(names, decks, logs):
+            deck = work / f"{name}.spice"
+            deck.write_text(text)
 
-            with open(logs[index], "wb") as handle:
+            with open(log_file, "wb") as handle:
                 processes.append(
                     subprocess.Popen(
                         [program, "-b", deck.name],
@@ -1201,9 +1214,11 @@ def characterise(
         for status, log_file, raw in zip(statuses, logs, raws):
             _check_run(status, log_file, raw)
 
+        simulated = True
+
         built = build_lut(
             raw_file=raws,
-            output_file=table,
+            output_file=built_table,
             device_type=device.type,
             device_path=setup.device_path(device),
             L=device.L,
@@ -1229,11 +1244,12 @@ def characterise(
                     f"not the one the profile gives ({len(asked)} values)."
                 )
 
-        report = database.check(table)
+        report = database.check(built_table)
 
         if report.errors:
             raise RuntimeError(
-                f"The table {table} doesn't pass the check:\n{report.format()}"
+                f"The table {table.name} doesn't pass the check:\n"
+                f"{report.format().rstrip()}\n"
             )
 
         if report.warnings:
@@ -1245,7 +1261,31 @@ def characterise(
                 suffix = f"_{index + 1}" if jobs > 1 else ""
                 shutil.move(str(raw), str(out_dir / f"{stem}{suffix}.raw"))
 
+        os.replace(built_table, table)
+
         succeeded = True
+
+    except (ValueError, RuntimeError) as error:
+        # ngspice's own failures name the log, which is in the work
+        # folder, while a failure after ngspice finished would otherwise
+        # leave the folder unnamed.
+        if not simulated:
+            raise
+
+        message = f"{error} The deck, the log and the RAW files are in {work}."
+
+        try:
+            named = type(error)(message)
+
+        except Exception:
+            named = RuntimeError(message)
+
+        raise named from error
+
+    except BaseException:
+        interrupted = True
+
+        raise
 
     finally:
         # An interrupted run leaves no ngspice behind.
@@ -1254,12 +1294,22 @@ def characterise(
                 process.kill()
                 process.wait()
 
-        if succeeded:
+        if succeeded or (interrupted and not keep_raw):
             shutil.rmtree(work, ignore_errors=True)
 
-        else:
+        elif interrupted:
+            print(
+                f"The deck, the log and the RAW files of the interrupted "
+                f"run are in {work}.",
+                file=sys.stderr,
+            )
+
+        elif not simulated:
             # We keep the deck and the log to look at, but not the RAW
-            # files, which run to gigabytes.
+            # files of a run that failed, which run to gigabytes, unless
+            # we were asked to keep them. Once ngspice has succeeded we
+            # keep them in any case, so the table can be built from them
+            # again with --from-raw.
             for raw in raws:
                 if raw.exists() and not keep_raw:
                     raw.unlink()
