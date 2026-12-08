@@ -499,8 +499,12 @@ def save_deck(files, folder):
     for name, text in files.items():
         path = folder / name
 
-        # The README names the folder, which only we know here.
-        path.write_text(text.replace("@FOLDER@", folder.resolve().name))
+        # The README names the folder, which only we know here. We write
+        # bytes so that the lines end in "\n" on Windows as well, where
+        # write_text() would end them in "\r\n", which sh can't run and
+        # which breaks the backslash at the end of a netlist line.
+        text = text.replace("@FOLDER@", folder.resolve().name)
+        path.write_bytes(text.encode("utf-8"))
 
         if name.endswith(".sh"):
             path.chmod(0o755)

@@ -7,6 +7,7 @@ uses, and the run script runs a fake "spectre" that copies them.
 
 import gzip
 import os
+import pathlib
 import re
 import shutil
 import subprocess
@@ -427,6 +428,22 @@ def test_the_netlist_sweeps_the_grid_and_saves_the_quantities(profile, device_ty
         assert netlist.startswith("// moslut demo")
         assert f"parameters moslut_l={length / 1e-6:.12g}" in netlist
         assert 'include "device.scs"' in netlist
+
+
+def test_the_deck_has_unix_line_endings_when_written_on_windows(profile, tmp_path, monkeypatch):
+    # On Windows, write_text() turns each "\n" into "\r\n", which we copy
+    # here, so the deck must be written in a way that doesn't use it.
+    def windows_write_text(self, data, encoding=None, errors=None, newline=None):
+        with open(self, "w", encoding=encoding, errors=errors, newline="\r\n") as handle:
+            return handle.write(data)
+
+    monkeypatch.setattr(pathlib.Path, "write_text", windows_write_text)
+    folder = _deck(profile, tmp_path / "deck")
+
+    for path in folder.iterdir():
+        assert b"\r" not in path.read_bytes(), path.name
+
+    subprocess.run(["sh", "-n", str(folder / "run.sh")], check=True)
 
 
 def test_a_corner_the_spectre_setup_lacks_is_refused(profile):
