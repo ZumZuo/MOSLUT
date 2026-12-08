@@ -1071,9 +1071,9 @@ node of the blocks in ngspice on the GF180MCU tables at the defaults of
 the interface ([docs/validation.md §3.4](docs/validation.md#34-the-nodes-of-the-blocks)),
 where the matrix gives each node to within 2 %, while the sums of
 terminal capacitances were up to 34 % high. With a current-source load,
-the NFET common-source stage goes from a C<sub>out</sub> of 1426 fF to
+the NFET common-source stage goes from a C<sub>out</sub> of 1427 fF to
 1200 fF (where ngspice gives 1197 fF) and from a GBW of 66.94 MHz to
-79.55 MHz, and with a diode load from 2784 fF to 2124 fF (2126 fF) and
+79.55 MHz, and with a diode load from 2784 fF to 2125 fF (2126 fF) and
 from 34.30 MHz to 44.95 MHz, where the load's gate terms had been left
 out altogether before an earlier correction, which gave 1406 fF.
 

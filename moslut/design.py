@@ -749,7 +749,7 @@ def node_capacitance(device, node, *, fallback, follows="", overlap=0.0):
     transcapacitances to the gate, the source and the bulk are not, and
     these carry no current into the drain while the other terminals are
     held. The terminal totals can't separate the two, so a sum of them
-    overstates the node, as cdb_tot holds |C_db| (on a 219 um GF180MCU
+    overstates the node, as cdb_tot holds |C_db| (on a 218 um GF180MCU
     PFET at 50 uA, the totals put 384 fF on a drain whose gate is held,
     where the matrix and ngspice give 169 fF and 167 fF).
 
