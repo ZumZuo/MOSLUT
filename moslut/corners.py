@@ -268,9 +268,10 @@ def _why_set_aside(other, kept):
     if (other["model"], other["W"]) == (kept["model"], kept["W"]):
         one, both = "the same table", "the same table"
     else:
-        device = _shown(_device_name(kept))
-        one = f"a table of the same device, {device}, at the same corner,"
-        both = f"tables of the same device, {device}, at the same corner,"
+        name = _device_name(kept)
+        device = f"the same device, {name}," if name else "the same device"
+        one = f"a table of {device} at the same corner,"
+        both = f"tables of {device} at the same corner,"
 
     if _newness(other) == _newness(kept):
         return (

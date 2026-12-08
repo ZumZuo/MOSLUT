@@ -431,6 +431,26 @@ def test_a_table_of_the_same_device_at_another_width_is_not_the_same(
     )
 
 
+def test_a_table_that_names_no_device_is_not_given_an_empty_name(tmp_path):
+    from moslut.corners import _why_set_aside
+
+    def info(name, W, created):
+        path = tmp_path / name
+        path.write_bytes(b"")
+
+        return {
+            "path": path, "schema": 2, "device": None, "model": None,
+            "W": W, "provenance": {"created": created},
+        }
+
+    assert _why_set_aside(
+        info("a.npz", 1e-6, "2026-12-01"), info("b.npz", 2e-6, "2026-12-07")
+    ) == (
+        "a.npz was set aside, as b.npz is a table of the same device at "
+        "the same corner, and newer."
+    )
+
+
 def test_a_newer_schema_wins_over_a_later_date(tmp_path):
     from moslut.corners import discover
 
