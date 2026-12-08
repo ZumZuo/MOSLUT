@@ -51,7 +51,9 @@ of its devices apart from how each simulator is set up for them, and
 profiles for GF180MCU (gf180mcuD, 3.3 V devices) and SKY130 (sky130A,
 1.8 V core devices) ship with moslut. `moslut characterise gf180mcu`
 writes the ngspice deck itself and builds the tables in one command,
-with a record in each table of the profile it came from. The decks in
+with a record in each table of the profile it came from, whose hash is
+taken with the lines of the profile ended in `\n`, so that a copy with
+the line endings of Windows gives the same one. The decks in
 decks/ and the scripts in scripts/ that this replaces are gone.
 `moslut pdk` lists and shows the profiles, checks a profile against its
 PDK with a short ngspice run (`moslut pdk probe`) and prints a starter
@@ -134,7 +136,9 @@ the ngspice path does. The deck's lines end in `\n` when it is written
 on Windows as well, `run.sh` no longer asks for the results to be
 copied back when moslut runs it itself, and the Spectre template of a
 profile names `moslut pdk show` as its check, as `moslut pdk probe`
-runs ngspice. A table from this path stores the six
+runs ngspice. On Windows the read command in the deck's README.txt
+puts the profile's path in double quotes, which cmd and PowerShell
+take. A table from this path stores the six
 terminal totals, and `CGB_TOT` is the magnitude of cgb.
 
 ### The CSV importer
@@ -201,7 +205,9 @@ it on a synthetic pair of devices (the law is in `moslut.synthetic`,
 with a triode region and a PFET that carries 0.4 times the NFET's
 current), so it can be tried without building a table, and it removes
 its temporary folder however it is stopped, by Ctrl-C, by kill or by a
-closed terminal. The page takes
+closed terminal. On Windows `moslut ui` used to start on a port that
+was in use, beside the server already there, and it now refuses it as
+it does on Linux and macOS. The page takes
 the supply and its header from the tables, and the defaults of its
 forms follow them, as each voltage is a fraction of the supply and each
 length a multiple of the shortest one, where the tail node of the OTA
@@ -344,6 +350,9 @@ SciPy and Matplotlib as well, and on macOS and Windows, where on
 Windows the tests that run the Spectre run script are skipped, as it
 needs a POSIX system, and it runs ruff on the package, the tests and the
 examples with a configuration that looks for errors rather than style.
+The text files that moslut reads and writes, such as the logs, the
+manifests and the decks, are UTF-8 on every system, where on Windows
+they used to be in the encoding of the locale, and a test keeps it so.
 
 ## 0.1.0
 
