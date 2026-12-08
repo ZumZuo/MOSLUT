@@ -4667,8 +4667,10 @@ def _listen(port):
     one is listening on. A second moslut ui on a port that is in use
     would then start without saying so, and which of the two answers a
     request would be left to chance, so on Windows we leave SO_REUSEADDR
-    out and ask for the port to ourselves with SO_EXCLUSIVEADDRUSE, which
-    makes the bind fail there as it does elsewhere.
+    out, which is what makes the bind fail there on a port that is
+    taken, as it does elsewhere. In addition, we ask for the port to
+    ourselves with SO_EXCLUSIVEADDRUSE, so that another program can't
+    take it from moslut ui afterwards by binding it with SO_REUSEADDR.
     """
 
     server = ThreadingHTTPServer(
