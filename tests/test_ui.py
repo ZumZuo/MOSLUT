@@ -473,7 +473,7 @@ def test_plot_sweeps_a_current_at_a_held_width(api):
 
 def test_plot_reports_the_characterised_device_as_ID(api):
     """
-    "As characterised" is a device -- the one the deck simulated -- so
+    "As characterised" is a device (the one the deck simulated), so
     ID and W are its current and width whenever nothing else is sized,
     and "id" is not offered a second time beside them.
     """
@@ -875,7 +875,7 @@ def test_address_is_printed_at_once_when_the_output_is_piped(tmp_path):
     """
     Python buffers output that is not going to a terminal, so the
     start-up lines of `moslut-ui > log &` stayed in the buffer for as
-    long as the server ran -- and were lost when it was killed.
+    long as the server ran, and were lost when it was killed.
     """
 
     with socket.socket() as probe:

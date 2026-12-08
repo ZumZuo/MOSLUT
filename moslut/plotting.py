@@ -1552,7 +1552,7 @@ def plot_panels(
         ):
             raise ValueError(
                 f"'{sweep['kind']}' draws one curve per length, so it "
-                f"needs lengths -- on the panel or as the default."
+                f"needs lengths, on the panel or as the default."
             )
 
         # A panel may put a different quantity on its own x axis. The

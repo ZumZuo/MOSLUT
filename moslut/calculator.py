@@ -476,8 +476,8 @@ def _count_check(bias, facts, anchor):
 
     if "L" in bias:
         raise ConstraintError(
-            "The gate is not set: give gm/ID, V* or VGS -- or any "
-            "width-independent quantity such as gm/gds or fT -- or two "
+            "The gate is not set: give gm/ID, V* or VGS, or any "
+            "width-independent quantity such as gm/gds or fT, or two "
             "size quantities, such as ID and W, whose ratio fixes the "
             "current density."
         )

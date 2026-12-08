@@ -226,7 +226,7 @@ def validate_plot_grid(
             f"VB={expected_vb:.3f} V for {body_label}={VSB:.3f} V, "
             f"but got VB={actual_vb[0]:.3f} V. Either the body-bias "
             f"points given here are not the ones the deck swept, or "
-            f"the length ladder is not -- the plots are read as one "
+            f"the length ladder is not, as the plots are read as one "
             f"per length within each body bias, so a ladder of the "
             f"wrong size puts every later plot at the wrong bias."
         )

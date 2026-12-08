@@ -31,14 +31,21 @@ def _strings(path):
 
 @pytest.mark.parametrize(
     "path",
-    ["moslut/ui.py", "moslut/synthetic.py", *sorted(
-        str(path.relative_to(ROOT)) for path in (ROOT / "examples").glob("*.py")
-    )],
+    sorted(
+        str(path.relative_to(ROOT))
+        for folder in ("moslut", "examples", "tests")
+        for path in (ROOT / folder).glob("*.py")
+    ),
 )
 def test_no_double_hyphen_is_used_as_a_dash(path):
-    # The interface's messages and the examples' docstrings join their
-    # clauses with commas and full stops, as the docs do.
-    dashed = [text for text in _strings(ROOT / path) if " -- " in text]
+    # The messages, which the interface passes on from the calculator
+    # and the plots as well as its own, and the docstrings join their
+    # clauses with commas and full stops, as the docs do. The banner of
+    # a Spectre log in the tests is Spectre's own.
+    dashed = [
+        text for text in _strings(ROOT / path)
+        if re.search(r"\s--\s", text) and "64bit" not in text
+    ]
 
     assert dashed == []
 

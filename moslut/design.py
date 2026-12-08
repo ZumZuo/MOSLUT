@@ -474,8 +474,9 @@ def scale_to_width(device, quantity):
     if quantity in _LENGTH_SCALED:
         raise ValueError(
             f"'{quantity}' scales with the device LENGTH, not its "
-            f"width -- cgbo is CGBO * L_eff. Width-scaling it would "
-            f"be wrong. Read it from the LUT at the length you want."
+            f"width, as cgbo is CGBO * L_eff, so scaling it with the "
+            f"width would be wrong. Read it from the LUT at the length "
+            f"you want."
         )
 
     if quantity in _ALREADY_SCALED:
