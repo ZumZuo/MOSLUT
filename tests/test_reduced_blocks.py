@@ -420,11 +420,13 @@ MATRIX = tuple(
 ) + ("cgdo", "cgso", "capbd", "capbs")
 
 # The cases with a node that a table of totals can give only as the sum
-# of its terminal totals.
+# of its terminal totals, or, for the follower, whose gate's coupling to
+# its output it gives only as cgs_tot.
 TOTALS_NODES = {
     "common_source_resistive",
     "common_source_current_source",
     "common_source_diode",
+    "source_follower",
     "source_follower_bulk_to_source",
     "source_follower_mos_tail",
     "cascode_stage",
@@ -449,16 +451,23 @@ def test_block_on_the_totals_table_matches_the_extended_table(
     # The totals table has no matrix, so its nodes add up the terminal
     # totals, and we compare it with the extended table's devices with
     # their matrix and parts taken away, which gives the same totals.
-    node_capacitance = blocks.node_capacitance
+    def without_matrix(helper):
+        def bare(device, *nodes, **options):
+            return helper(
+                {
+                    key: value for key, value in device.items()
+                    if key not in MATRIX
+                },
+                *nodes,
+                **options,
+            )
 
-    def without_matrix(device, node, **options):
-        bare = {
-            key: value for key, value in device.items() if key not in MATRIX
-        }
+        return bare
 
-        return node_capacitance(bare, node, **options)
-
-    monkeypatch.setattr(blocks, "node_capacitance", without_matrix)
+    for helper in ("node_capacitance", "node_coupling"):
+        monkeypatch.setattr(
+            blocks, helper, without_matrix(getattr(blocks, helper)),
+        )
 
     full_result = run(extended_kit, device)
 

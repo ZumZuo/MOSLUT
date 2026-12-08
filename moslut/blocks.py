@@ -21,8 +21,10 @@ The capacitance of each node comes from
 moslut.design.node_capacitance(), which takes the node's own entries
 of the charge matrix with the overlap and junction terms to the other
 nodes, while a gate that carries the signal is handled by the block
-itself (the Miller term of C_in, or a follower's gate that follows its
-output). On a table without the matrix a node adds up the terminal
+itself (the Miller term of C_in, or a follower's gate, which follows its
+output for C_out and carries the input onto it, through
+moslut.design.node_coupling(), for the zero of f_3db). On a table
+without the matrix a node adds up the terminal
 totals that moslut.design.cap() gives instead, which is an upper
 estimate, and the block warns. On a table with only the intrinsic
 terms the bandwidths are optimistic unless kit.cgdo_* or the
@@ -52,6 +54,7 @@ from .design import (
     diode_bias,
     new_result,
     node_capacitance,
+    node_coupling,
     pelgrom_unit_note,
     sigma_id_rel,
     sigma_vth,
@@ -233,15 +236,20 @@ _NODE_ARRAYS = tuple(
 class _Nodes:
     """
     The capacitance that a block's devices put on its nodes, through
-    design.node_capacitance(), which keeps what each table lacked where
-    a node fell back on the terminal totals, so that the block can say
-    so once.
+    design.node_capacitance() and design.node_coupling(), which keeps
+    what each table lacked where a node fell back on the terminal
+    totals, so that the block can say so once.
     """
 
     def __init__(self, kit):
         self.kit = kit
         self.tables = {}
         self.metrics = []
+
+        # Which of the two helpers fell back, as each says why in its
+        # own words.
+        self.summed = False
+        self.coupled = False
 
     def __call__(self, which, device, node, fallback, metrics, follows=""):
         """
@@ -258,7 +266,37 @@ class _Nodes:
             overlap=_overlap(self.kit, which, device["W"]),
         )
 
-        if lacking:
+        self.summed |= bool(lacking and metrics)
+
+        return self._keep(which, value, lacking, metrics)
+
+    def coupling(self, which, device, node, other, fallback, metrics):
+        """
+        The capacitance through which the terminals `other` of `device`
+        carry a signal onto a node, as for node_coupling(), with
+        `metrics` as above.
+        """
+
+        value, lacking = node_coupling(
+            device,
+            node,
+            other,
+            fallback=fallback,
+            overlap=_overlap(self.kit, which, device["W"]),
+        )
+
+        self.coupled |= bool(lacking and metrics)
+
+        return self._keep(which, value, lacking, metrics)
+
+    def _keep(self, which, value, lacking, metrics):
+        """
+        Keep what a node lacked, unless no metric rests on it, as for a
+        node whose totals are not an upper estimate, and give its value
+        back.
+        """
+
+        if lacking and metrics:
             _, arrays = self.tables.setdefault(
                 self.kit._normalise(which),
                 (self.kit.device(which).label, []),
@@ -303,13 +341,28 @@ class _Nodes:
             for arrays, labels in clauses.items()
         )
 
+        reasons = []
+
+        if self.summed:
+            reasons.append(
+                "the nodes add up terminal totals, which can't separate a "
+                "drain's own capacitance from its transcapacitance to the "
+                "bulk"
+            )
+
+        if self.coupled:
+            reasons.append(
+                "the gate carries the input onto the output through "
+                "cgs_tot, which is the gate row's C_gs rather than the "
+                "smaller C_sg of the source row"
+            )
+
         warn(
             result,
             f"{_spoken_list(names)} "
             f"{'rests' if len(names) == 1 else 'rest'} on an upper estimate "
-            f"of the capacitance, as {tables}, so the nodes add up terminal "
-            f"totals, which can't separate a drain's own capacitance from "
-            f"its transcapacitance to the bulk",
+            f"of the capacitance, as {tables}, so "
+            + ", and ".join(reasons),
         )
 
 
@@ -1536,27 +1589,24 @@ def source_follower(
 
     # The follower puts its source on the output, or with the bulk tied
     # to the source its drain junction, and the tail, whose gate is held
-    # by its bias, puts its own drain there, with the terminal totals
-    # cdb_tot and cgd_tot (and the kit's overlap stand-in) in its place
-    # on a table without the matrix.
+    # by its bias, puts its own drain there. The gate carries the input
+    # onto the output through its gate-source capacitance (and its
+    # gate-bulk capacitance when the bulk is tied), which f_3db needs as
+    # well, as it gives the response a zero. The pairs are the terminal
+    # totals that a table without the matrix gives in their place, with
+    # the kit's overlap stand-in for the tail's cgd.
     pairs = ("cdb",) if bulk_to_source else ("csb",)
 
     if mos_tail:
         pairs += tuple(pair for pair in ("cdb", "cgd") if pair not in pairs)
 
+    gate = ("cgs", "cgb") if bulk_to_source else ("cgs",)
+
     capacitance = _capacitance_groups(
         kit,
         {
-            "output": (
-                ("C_out", "f_3db"),
-                [
-                    (
-                        device,
-                        pairs,
-                        mos_tail,
-                    ),
-                ],
-            ),
+            "output": (("C_out",), [(device, pairs, mos_tail)]),
+            "pole": (("f_3db",), [(device, pairs + gate, mos_tail)]),
         },
     )
 
@@ -1569,7 +1619,7 @@ def source_follower(
             "the follower's",
             (
                 "Av and Rout come out high and f_3db low"
-                if _given(capacitance, "output")
+                if _given(capacitance, "pole")
                 else "Av and Rout come out high"
             )
             + ", and gmb, gmb_gm and body_effect_loss are not given",
@@ -1649,39 +1699,76 @@ def source_follower(
     bandwidth = {}
     nodes = _Nodes(kit)
 
+    # The follower's own node is its source, with the bulk when that is
+    # tied to it.
+    node = "sb" if bulk_to_source else "s"
+
     if _given(capacitance, "output"):
-        # The gate follows the output, so the follower puts there what
-        # its source row gives with the gate moving too, which is
-        # C_ss + C_sg = -(C_sd + C_sb), and C_sd vanishes in saturation,
-        # so with the source junction it is csb_tot on any table, as
-        # before. The gate-source capacitance carries little current, as
-        # the gate is bootstrapped, so it is left out. With the bulk tied
-        # to the source there is no voltage across csb, and the bulk
-        # joins the node, so what reaches the held drain is the drain
-        # junction (with the bulk row's C_bd, which is about zero in
-        # saturation), which a table of totals gives only within
+        output = ("C_out", "f_3db")
+
+        # C_out takes the gate as following the output, so the follower
+        # puts there what its node gives with the gate moving too. With
+        # the bulk at the rail that is C_ss + C_sg = -(C_sd + C_sb) with
+        # the source junction, which is about csb_tot, as C_sd vanishes
+        # in saturation, so on a table of totals csb_tot is not an upper
+        # estimate and no metric is said to rest on it. With the bulk
+        # tied to the source there is no voltage across csb, and the
+        # bulk joins the node, so what reaches the held drain is the
+        # drain junction (with the bulk row's C_bd, which is about zero
+        # in saturation), which a table of totals gives only within
         # cdb_tot.
-        if bulk_to_source:
-            own = nodes(
-                device, m1, "sb", ("cdb",), ("C_out", "f_3db"), follows="g",
-            )
-        else:
-            own = cap(m1, "csb")
+        own = nodes(
+            device,
+            m1,
+            node,
+            ("cdb",) if bulk_to_source else ("csb",),
+            output if bulk_to_source else (),
+            follows="g",
+        )
 
         C_out = (
             CL
             + own
             + C_out_extra
             + (
-                nodes(device, m_tail, "d", ("cdb", "cgd"), ("C_out", "f_3db"))
+                nodes(device, m_tail, "d", ("cdb", "cgd"), output)
                 if m_tail is not None else 0.0
             )
         )
 
-        bandwidth = {
-            "C_out": float(C_out),
-            "f_3db": float(1.0 / (TWO_PI * Rout * C_out)),
-        }
+        bandwidth = {"C_out": float(C_out)}
+
+    if _given(capacitance, "pole"):
+        # The gate does not follow the output exactly, as it carries the
+        # input, which it puts onto the output through C_gs, its
+        # coupling to the node (-C_sg + cgso, with -C_bg + cgbo when the
+        # bulk is tied). KCL at the output then gives
+        #
+        #     v_out / v_in = (gm + s C_gs) / (G_out + s (C_out + C_gs))
+        #
+        # where C_out + C_gs is the output with the gate held, so the
+        # pole is lower than G_out / (2 pi C_out), and the zero is not
+        # far above it for a wide device (C_gs is 263 fF on the 158 um
+        # PFET at the interface's defaults, with a C_out of 1211 fF).
+        # f_3db is where the magnitude falls 3 dB below its DC value,
+        # which it never does when the gain at high frequency,
+        # C_gs / (C_out + C_gs), is above Av / sqrt(2).
+        C_gs = nodes.coupling(device, m1, node, "g", gate, ("f_3db",))
+
+        radicand = (m1["gm"] * (C_out + C_gs)) ** 2 - 2.0 * (G_out * C_gs) ** 2
+
+        if radicand > 0.0:
+            bandwidth["f_3db"] = float(
+                m1["gm"] * G_out / (TWO_PI * np.sqrt(radicand))
+            )
+
+        else:
+            warn(
+                result,
+                "f_3db is left out, as the gate-source capacitance "
+                "carries so much of the input onto the output that the "
+                "gain never falls 3 dB below its DC value",
+            )
 
     # With the bulk tied to the source there is no body effect to leave
     # out, so only the device's own gmb/gm is missing then.
@@ -1739,12 +1826,26 @@ def source_follower(
 
     check_saturation(result, m1, VDS, "M1")
 
-    _note_capacitance_source(result, kit, capacitance, ("C_out", "f_3db"))
+    # An f_3db that the zero left out is not named in the notes.
+    _note_capacitance_source(
+        result,
+        kit,
+        capacitance,
+        ("C_out", "f_3db")
+        if "f_3db" in bandwidth or not _given(capacitance, "pole")
+        else ("C_out",),
+    )
 
     nodes.note(result, ("C_out", "f_3db"))
 
-    if bandwidth:
-        _single_pole_note(result)
+    if "f_3db" in bandwidth:
+        assume(
+            result,
+            "output pole and gate-source zero:  V_out / V_in = "
+            "(g_m + s\u00b7C_gs) / (1/R_out + s\u00b7(C_out + C_gs)),  "
+            "where C_out takes the gate as following the output and "
+            "C_gs carries the input onto it",
+        )
 
     return result
 

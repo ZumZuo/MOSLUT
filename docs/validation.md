@@ -89,9 +89,10 @@ voltage with a source, hold the node itself at its DC voltage through a
 C = Im(Y)/ω from its admittance Y. This is the definition that the
 blocks use, which is the derivative of the node's charge with every
 other node at AC ground ([DESIGN.md §12.6](../DESIGN.md#126-node-capacitance)).
-The follower's gate is made to follow its output exactly with a
-voltage-controlled source, as the block takes it to. For the
-bandwidths we run an AC analysis of the whole circuit from its input,
+For the C<sub>out</sub> of the follower, its gate is made to follow its
+output exactly with a voltage-controlled source, as the block takes it
+to for that node. For the bandwidths we run an AC analysis of the whole
+circuit from its input (an ideal source on the gate of the follower),
 with an output whose DC would otherwise drift (behind a current-source
 load, for example) held through a large inductor, and take the −3 dB
 frequency, the unity-gain frequency and the phase there, as in Section
@@ -197,8 +198,11 @@ Tables 4 and 5 give what the blocks predict for each node and each
 bandwidth, before and after each node was taken from its own entries of
 the charge matrix ([DESIGN.md §12.6](../DESIGN.md#126-node-capacitance)),
 against ngspice, where the error is that of the prediction after. Before
-this, the blocks added up terminal capacitances at each node, and the
-cascode took C<sub>L</sub> alone for its f<sub>3dB</sub>.
+this, the blocks added up terminal capacitances at each node, the
+cascode took C<sub>L</sub> alone for its f<sub>3dB</sub>, and the
+follower took its f<sub>3dB</sub> from the pole of C<sub>out</sub>
+alone, which now has the zero of the gate's coupling to the output as
+well.
 
 Table 4: the blocks with an nfet input device, error in %.
 
@@ -214,13 +218,13 @@ Table 4: the blocks with an nfet input device, error in %.
 | common source, resistive load | f<sub>3dB</sub> | MHz | 4.870 | 4.923 | 4.926 | −0.1 |
 | common source, resistive load | GBW | MHz | 91.61 | 92.62 | 95.69 | −3.2 |
 | follower, bulk at the rail, ideal tail | C<sub>out</sub> | fF | 1045 | 1045 | 1044 | +0.1 |
-| follower, bulk at the rail, ideal tail | f<sub>3dB</sub> | MHz | 120.8 | 120.8 | 119.2 | +1.3 |
+| follower, bulk at the rail, ideal tail | f<sub>3dB</sub> | MHz | 120.8 | 115.6 | 119.2 | −3.0 |
 | follower, bulk at the rail, MOS tail | C<sub>out</sub> | fF | 1125 | 1099 | 1096 | +0.2 |
-| follower, bulk at the rail, MOS tail | f<sub>3dB</sub> | MHz | 112.4 | 115.1 | 114.0 | +1.0 |
+| follower, bulk at the rail, MOS tail | f<sub>3dB</sub> | MHz | 112.4 | 110.5 | 114.0 | −3.1 |
 | follower, bulk tied to source, ideal tail | C<sub>out</sub> | fF | 1053 | 1026 | 1025 | +0.1 |
-| follower, bulk tied to source, ideal tail | f<sub>3dB</sub> | MHz | 90.97 | 93.31 | 90.65 | +2.9 |
+| follower, bulk tied to source, ideal tail | f<sub>3dB</sub> | MHz | 90.97 | 87.66 | 90.65 | −3.3 |
 | follower, bulk tied to source, MOS tail | C<sub>out</sub> | fF | 1132 | 1080 | 1078 | +0.2 |
-| follower, bulk tied to source, MOS tail | f<sub>3dB</sub> | MHz | 84.80 | 88.95 | 86.74 | +2.5 |
+| follower, bulk tied to source, MOS tail | f<sub>3dB</sub> | MHz | 84.80 | 83.81 | 86.74 | −3.4 |
 | cascode | C<sub>x</sub> | fF | 66.64 | 54.15 | 53.19 | +1.8 |
 | cascode | f<sub>p2</sub> | MHz | 756.1 | 930.3 | 976.1 | −4.7 |
 | cascode | C<sub>out</sub> | fF | – | 213.2 | 212.9 | +0.1 |
@@ -251,13 +255,13 @@ Table 5: the blocks with a pfet input device, error in %.
 | common source, resistive load | f<sub>3dB</sub> | MHz | 4.124 | 4.409 | 4.413 | −0.1 |
 | common source, resistive load | GBW | MHz | 79.44 | 84.93 | 86.82 | −2.2 |
 | follower, bulk at the rail, ideal tail | C<sub>out</sub> | fF | 1211 | 1211 | 1209 | +0.1 |
-| follower, bulk at the rail, ideal tail | f<sub>3dB</sub> | MHz | 109.8 | 109.8 | 98.49 | +11.5 |
+| follower, bulk at the rail, ideal tail | f<sub>3dB</sub> | MHz | 109.8 | 96.32 | 98.49 | −2.2 |
 | follower, bulk at the rail, MOS tail | C<sub>out</sub> | fF | 1597 | 1417 | 1413 | +0.3 |
-| follower, bulk at the rail, MOS tail | f<sub>3dB</sub> | MHz | 83.40 | 93.97 | 85.34 | +10.1 |
+| follower, bulk at the rail, MOS tail | f<sub>3dB</sub> | MHz | 83.40 | 83.33 | 85.34 | −2.4 |
 | follower, bulk tied to source, ideal tail | C<sub>out</sub> | fF | 1248 | 1103 | 1101 | +0.2 |
-| follower, bulk tied to source, ideal tail | f<sub>3dB</sub> | MHz | 76.66 | 86.67 | 71.12 | +21.9 |
+| follower, bulk tied to source, ideal tail | f<sub>3dB</sub> | MHz | 76.66 | 69.63 | 71.12 | −2.1 |
 | follower, bulk tied to source, MOS tail | C<sub>out</sub> | fF | 1633 | 1310 | 1305 | +0.4 |
-| follower, bulk tied to source, MOS tail | f<sub>3dB</sub> | MHz | 58.70 | 73.21 | 61.63 | +18.8 |
+| follower, bulk tied to source, MOS tail | f<sub>3dB</sub> | MHz | 58.70 | 60.25 | 61.63 | −2.2 |
 | cascode | C<sub>x</sub> | fF | 335.6 | 251.9 | 251.1 | +0.3 |
 | cascode | f<sub>p2</sub> | MHz | 158.3 | 210.9 | 216.3 | −2.5 |
 | cascode | C<sub>out</sub> | fF | – | 251.6 | 250.9 | +0.3 |
@@ -366,17 +370,29 @@ input devices are biased by a gate voltage from the table and so carry
 a few percent more current in the simulation (Section 4.3), while the
 capacitances agree.
 
-Three metrics are further off, for reasons other than the capacitance.
-The f<sub>3dB</sub> of the source follower is up to 22 % high, for the
-pfet with its bulk tied to its source, as the block takes its gate to
-follow the output and leaves the gate-source capacitance out of the
-pole, while the follower also has a zero at g<sub>m</sub>/C<sub>gs</sub>,
-so its response is not single-pole. Its C<sub>gs</sub> is about 420 fF
-for the 158 µm pfet, a large part of the node, and with the pole and
-the zero of the gate-source capacitance the f<sub>3dB</sub> comes out at
-96.3 MHz for the pfet with its bulk at the rail, which is within 2.2 %
-of the simulated one, so the node itself is right. The
-f<sub>3dB</sub> of the cascode is 14 % high for the nfet, as its output
+The source follower is not single-pole. Its C<sub>out</sub> takes the
+gate as following the output, which is how we simulated its node, but
+the gate carries the input, which it puts onto the output through the
+source row's coupling to the gate, −C<sub>sg</sub> + C<sub>gs,ovl</sub>
+(with the bulk row's when the bulk is tied to the source). This puts
+the pole at G<sub>out</sub> over 2π times the node with the gate held
+and adds a zero at g<sub>m</sub> over 2π times the coupling
+([DESIGN.md §12.6](../DESIGN.md#126-node-capacitance)). The coupling is
+263 fF for the 158 µm pfet with its bulk at the rail (the gate row's
+C<sub>gs</sub> is 420 fF, but the matrix is not symmetric), which is a
+large part of the 474 fF that the device puts on its node with the gate
+held, and the pole of C<sub>out</sub> alone would put the
+f<sub>3dB</sub> of the pfet up to 22 % high. With the pole and the zero,
+the f<sub>3dB</sub> of all eight followers is between 2.1 % and 3.4 %
+low, which is about as low as their g<sub>m</sub> and G<sub>out</sub>,
+as their gain agrees to within 0.1 % (at L = 1 µm the tables give a
+g<sub>m</sub> up to about 3 % below the simulation, as in Tables 1 and
+2). Before, the follower's f<sub>3dB</sub> was between 4.8 % low and
+11.5 % high, as the terminal totals overstated the node by more than
+the missing coupling in some of the cases and by less in others.
+
+Two metrics are further off, for reasons other than the capacitance.
+The f<sub>3dB</sub> of the cascode is 14 % high for the nfet, as its output
 resistance is about 13 % lower than the simulated one, while its node
 agrees. Finally, the
 f<sub>3dB</sub> of the telescopic OTA is about 20 times the simulated

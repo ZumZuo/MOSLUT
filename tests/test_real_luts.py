@@ -403,6 +403,57 @@ def test_node_capacitances_match_ngspice(case, real_kit):
     )
 
 
+# The f_3db of the source follower at the interface's defaults, in MHz,
+# which we simulated in ngspice 46 in the same way, from an ideal source
+# on the gate, with its bulk at the rail (VSB = 0.4 V) or tied to its
+# source, and with an ideal tail or a MOS tail of gm/ID 10 1/V at 2 um
+# with VDS 0.4 V. The pole and the zero of the gate's coupling to the
+# output give each to within 3.5 %, where the pole of C_out alone gave
+# them up to 22 % high once the node was right.
+NGSPICE_FOLLOWER_F3DB = {
+    ("n", "rail", "ideal"): 119.23,
+    ("n", "rail", "mos"): 114.01,
+    ("n", "tied", "ideal"): 90.65,
+    ("n", "tied", "mos"): 86.74,
+    ("p", "rail", "ideal"): 98.49,
+    ("p", "rail", "mos"): 85.34,
+    ("p", "tied", "ideal"): 71.12,
+    ("p", "tied", "mos"): 61.63,
+}
+
+
+def _follower(kit, device, bulk, tail, CL=1e-12):
+    return source_follower(
+        kit, device=device, ID=50e-6, gm_id=12.0, L=1e-6, VDS=1.5, CL=CL,
+        bulk_to_source=bulk == "tied", VSB=0.0 if bulk == "tied" else 0.4,
+        **(
+            dict(gm_id_tail=10.0, L_tail=2e-6, VDS_tail=0.4)
+            if tail == "mos" else {}
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    "case", sorted(NGSPICE_FOLLOWER_F3DB), ids="-".join,
+)
+def test_follower_f_3db_matches_ngspice(case, real_kit):
+    result = _follower(real_kit, *case)
+
+    assert result["f_3db"] / 1e6 == pytest.approx(
+        NGSPICE_FOLLOWER_F3DB[case], rel=0.035,
+    )
+
+
+def test_follower_without_a_load_on_gf180_has_no_f_3db(real_kit):
+    # The 158 um pfet carries 263 fF from its gate onto a node of 211 fF,
+    # so with no load the gain stays within 3 dB of its DC value.
+    result = _follower(real_kit, "p", "rail", "ideal", CL=0.0)
+
+    assert "C_out" in result
+    assert "f_3db" not in result
+    assert any(w.startswith("f_3db is left out") for w in result["warnings"])
+
+
 def test_reference_ota_offset_with_the_gf180_coefficients(real_kit):
     """
     The rebuilt tables record the Pelgrom coefficients of the gf180mcu

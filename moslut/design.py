@@ -11,6 +11,8 @@ topologies, and it provides:
                        from the matrix and its overlap terms
     node_capacitance   what a device puts on one node of a circuit,
                        from the node's own rows of the matrix
+    node_coupling      what carries a terminal that moves with a signal
+                       onto a node, such as a follower's gate
     diode_bias         self-consistent VGS of a diode-connected device
     sigma_*            Pelgrom mismatch
     thermal_noise_*    input-referred thermal noise
@@ -678,6 +680,29 @@ def _node_terms(node, follows=""):
     return entries, terms
 
 
+def _coupling_terms(node, other):
+    """
+    The matrix entries and the overlap and junction terms through which
+    the terminals `other` carry their voltage onto the terminals `node`,
+    as (entries, terms).
+    """
+
+    entries = tuple(
+        f"c{row}{column}"
+        for row in "gdsb" if row in node
+        for column in "gdsb" if column in other
+    )
+
+    terms = tuple(
+        name
+        for first, second, name in _EXTRINSIC
+        if (first in node and second in other)
+        or (second in node and first in other)
+    )
+
+    return entries, terms
+
+
 def _gate_bulk_overlap(device):
     """
     cgbo of a sized device, in F, which is CGBO * L_eff and so is read
@@ -752,10 +777,56 @@ def node_capacitance(device, node, *, fallback, follows="", overlap=0.0):
         empty otherwise.
     """
 
-    node = str(node).lower()
-    follows = str(follows).lower()
+    entries, terms = _node_terms(str(node).lower(), str(follows).lower())
 
-    entries, terms = _node_terms(node, follows)
+    return _matrix_or_totals(device, entries, terms, fallback, overlap, 1.0)
+
+
+def node_coupling(device, node, other, *, fallback, overlap=0.0):
+    """
+    The capacitance through which the terminals of a sized device that
+    move with a signal carry it onto a node, in F, with what its table
+    lacked for it.
+
+    When the terminals `other` move by v while the node is held, the
+    charge on the terminals of `node` changes by the sum of the entries
+    C_tu over the terminals t on the node and u in `other`, less the
+    overlap and junction capacitances between the two, so the signal
+    drives a current into the node as a capacitance C to it would, with
+    C minus that sum, which is the same as
+
+        node_capacitance(device, node)
+            - node_capacitance(device, node, follows=other)
+
+    For the source of a follower, whose gate carries the input, this is
+    -C_sg + cgso, which sets the zero of the follower, and with its bulk
+    tied to its source it is -(C_sg + C_bg) + cgso + cgbo. The matrix is
+    not symmetric, so this is not the gate row's C_gs (on the 158 um
+    GF180MCU PFET of a follower at 50 uA, -C_sg + cgso is 263 fF, while
+    cgs_tot is 420 fF).
+
+    A table that can't give the matrix form adds up the terminal
+    capacitances of `fallback` instead, as node_capacitance() does, such
+    as cgs_tot for the follower, which is an upper estimate.
+
+    Returns
+    -------
+    (float, tuple)
+        As for node_capacitance().
+    """
+
+    entries, terms = _coupling_terms(str(node).lower(), str(other).lower())
+
+    return _matrix_or_totals(device, entries, terms, fallback, overlap, -1.0)
+
+
+def _matrix_or_totals(device, entries, terms, fallback, overlap, sign):
+    """
+    `sign` times the sum of the matrix entries `entries` of a sized
+    device, plus its overlap and junction terms `terms`, or the sum of
+    its terminal capacitances `fallback` where the table can't give
+    those, as (value, lacking), as node_capacitance() describes.
+    """
 
     missing_entries = [entry for entry in entries if entry not in device]
     missing_terms = [
@@ -765,7 +836,7 @@ def node_capacitance(device, node, *, fallback, follows="", overlap=0.0):
     totals = all(_physical(device, pair) for pair in fallback)
 
     if not missing_entries and (not missing_terms or not totals):
-        value = sum(scale_to_width(device, entry) for entry in entries)
+        value = sign * sum(scale_to_width(device, entry) for entry in entries)
 
         for term in terms:
             if term == "cgbo":

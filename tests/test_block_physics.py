@@ -22,6 +22,7 @@ from moslut.design import (
     DesignKit,
     cap,
     node_capacitance,
+    node_coupling,
     scale_to_width,
     sigma_id_rel,
 )
@@ -104,6 +105,27 @@ def test_common_source_keeps_c_out_without_the_gate_capacitances(
     # What was kept still has its notes.
     assert any("Miller effect is modelled" in a for a in result["assumptions"])
     assert any("single dominant pole" in a for a in result["assumptions"])
+
+
+@pytest.mark.parametrize(
+    "name", ["source_follower", "source_follower_bulk_to_source"],
+)
+def test_follower_keeps_c_out_without_cgs(name, tmp_path, totals_kit):
+    kit = _kit(tmp_path, _without("CGS_TOT"))
+
+    result = CASES[name][0](kit, "n")
+    full = CASES[name][0](totals_kit, "n")
+
+    # Only f_3db needs the gate's coupling to the output.
+    assert result["C_out"] == pytest.approx(full["C_out"], rel=1e-12, abs=0)
+    assert "f_3db" not in result
+
+    (warning,) = _left_out(result)
+
+    assert warning == (
+        "f_3db is left out, as the synthetic_nfet (typical) table lacks "
+        "cgs_tot, with no intrinsic terms to stand in for them"
+    )
 
 
 def test_common_source_keeps_c_in_when_only_the_load_table_is_minimal(
@@ -560,6 +582,50 @@ def test_node_capacitance_is_the_node_rows_of_the_matrix(device, extended_kit):
 
 
 @pytest.mark.parametrize("device", ["n", "p"])
+def test_node_coupling_is_the_gate_column_of_the_node(device, extended_kit):
+    lut = extended_kit.device(device)
+    m = lut.size(ID=50e-6, gm_id=12.0, L=lut.L[1], VDS=1.5)
+
+    # A gate that moves carries its voltage onto a held node through the
+    # node rows' gate column, with the overlaps between the two, and the
+    # source row's C_sg is not the gate row's C_gs.
+    expected = {
+        "s": -_scaled(m, "csg") + _scaled(m, "cgso"),
+        "sb": -_scaled(m, "csg", "cbg") + _scaled(m, "cgso") + _cgbo(m),
+        "d": -_scaled(m, "cdg") + _scaled(m, "cgdo"),
+    }
+
+    for node, value in expected.items():
+        given, lacking = node_coupling(m, node, "g", fallback=("cgs",))
+
+        assert lacking == ()
+        assert given == pytest.approx(value, rel=1e-12, abs=0), node
+
+        # It is what the node loses when the gate follows it.
+        held, _ = node_capacitance(m, node, fallback=("cgs",))
+        follows, _ = node_capacitance(
+            m, node, fallback=("cgs",), follows="g",
+        )
+
+        assert given == pytest.approx(held - follows, rel=1e-12), node
+
+    assert expected["s"] != pytest.approx(cap(m, "cgs"), rel=1e-3, abs=0)
+
+
+def test_node_coupling_on_a_table_of_totals(totals_kit):
+    lut = totals_kit.device("n")
+    m = lut.size(ID=50e-6, gm_id=12.0, L=lut.L[1], VDS=1.5)
+
+    given, lacking = node_coupling(m, "sb", "g", fallback=("cgs", "cgb"))
+
+    assert given == pytest.approx(
+        scale_to_width(m, "cgs_tot") + scale_to_width(m, "cgb_tot"),
+        rel=1e-12, abs=0,
+    )
+    assert lacking == ("csg", "cbg", "cgso")
+
+
+@pytest.mark.parametrize("device", ["n", "p"])
 def test_common_source_output_capacitance_by_hand(device, extended_kit):
     # The driver's gate is held by the input and a current source's gate
     # by its bias, so each puts its held drain on the output, while a
@@ -660,6 +726,25 @@ def test_telescopic_output_by_hand(device, extended_kit):
     )
 
 
+def _follows(m, tied):
+    """The source of a follower, with the bulk on it when `tied`, whose
+    gate follows it."""
+
+    if tied:
+        return _scaled(m, "csg", "css", "csb", "cbg", "cbs", "cbb", "capbd")
+
+    return _scaled(m, "csg", "css", "capbs")
+
+
+def _gate_coupling(m, tied):
+    """What the gate of a follower carries onto its source."""
+
+    if tied:
+        return -_scaled(m, "csg", "cbg") + _scaled(m, "cgso") + _cgbo(m)
+
+    return -_scaled(m, "csg") + _scaled(m, "cgso")
+
+
 @pytest.mark.parametrize("device", ["n", "p"])
 def test_follower_tail_puts_its_held_drain_on_the_output(device, extended_kit):
     result = CASES["source_follower_mos_tail"][0](extended_kit, device)
@@ -670,8 +755,92 @@ def test_follower_tail_puts_its_held_drain_on_the_output(device, extended_kit):
     # The tail's gate is held by its bias, so its gate-drain overlap
     # loads the output, as a current-source load's does.
     assert result["C_out"] == pytest.approx(
-        1e-12 + cap(m1, "csb") + _held_drain(tail), rel=1e-12, abs=0,
+        1e-12 + _follows(m1, False) + _held_drain(tail), rel=1e-12, abs=0,
     )
+
+
+def _follower_gain(result, coupling, f):
+    """|v_out / v_in| of a follower at f, with its pole and zero."""
+
+    s = 1j * TWO_PI * f
+
+    return abs(
+        (result["gm"] + s * coupling)
+        / (result["G_out"] + s * (result["C_out"] + coupling))
+    )
+
+
+@pytest.mark.parametrize("device", ["n", "p"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "source_follower",
+        "source_follower_bulk_to_source",
+        "source_follower_mos_tail",
+    ],
+)
+def test_follower_f_3db_has_the_pole_and_zero_of_its_gate(
+    name, device, extended_kit,
+):
+    result = CASES[name][0](extended_kit, device)
+
+    m1 = result["devices"]["M1"]
+    tied = name.endswith("bulk_to_source")
+    coupling = _gate_coupling(m1, tied)
+
+    # C_out takes the gate as following the output, and with the gate
+    # held the node is C_out with the coupling added.
+    expected = 1e-12 + _follows(m1, tied)
+
+    if "MTAIL" in result["devices"]:
+        expected += _held_drain(result["devices"]["MTAIL"])
+
+    assert result["C_out"] == pytest.approx(expected, rel=1e-12, abs=0)
+
+    held, _ = node_capacitance(m1, "sb" if tied else "s", fallback=("csb",))
+
+    assert result["C_out"] + coupling == pytest.approx(
+        expected - _follows(m1, tied) + held, rel=1e-12,
+    )
+
+    # The gain is 3 dB below its DC value at f_3db, which is below the
+    # pole that C_out alone would give.
+    dc = result["gm"] / result["G_out"]
+
+    assert _follower_gain(result, coupling, result["f_3db"]) == pytest.approx(
+        dc / np.sqrt(2.0), rel=1e-9,
+    )
+    assert result["f_3db"] < result["G_out"] / (TWO_PI * result["C_out"])
+
+    assert any("gate-source zero" in a for a in result["assumptions"])
+    assert not any("single dominant pole" in a for a in result["assumptions"])
+
+
+@pytest.mark.parametrize("device", ["n", "p"])
+def test_follower_without_a_load_can_have_no_f_3db(device, extended_kit):
+    lut = extended_kit.device(device)
+
+    # In strong inversion and with no load, the gate carries so much of
+    # the input onto the output that the gain at high frequency stays
+    # within 3 dB of its DC value.
+    result = blocks.source_follower(
+        extended_kit, device=device, ID=50e-6, gm_id=5.0, L=lut.L[1],
+        VDS=1.5, CL=0.0, VSB=0.3,
+    )
+
+    m1 = result["devices"]["M1"]
+    coupling = _gate_coupling(m1, False)
+
+    assert coupling / (result["C_out"] + coupling) > result["Av"] / np.sqrt(2)
+
+    assert "C_out" in result
+    assert "f_3db" not in result
+    assert (
+        "f_3db is left out, as the gate-source capacitance carries so much "
+        "of the input onto the output that the gain never falls 3 dB below "
+        "its DC value"
+    ) in result["warnings"]
+    assert not any("gate-source zero" in a for a in result["assumptions"])
 
 
 @pytest.mark.parametrize("device", ["n", "p"])
@@ -701,9 +870,16 @@ def test_follower_with_its_bulk_tied_on_a_table_of_totals(totals_kit):
     m1 = result["devices"]["M1"]
 
     # A total can't separate the drain junction from the transcapacitance
-    # to the bulk, so the output takes cdb_tot and says so.
+    # to the bulk, so the output takes cdb_tot and says so, and the gate
+    # carries the input onto it through cgs_tot and cgb_tot.
     assert result["C_out"] == pytest.approx(
         1e-12 + scale_to_width(m1, "cdb_tot"), rel=1e-12, abs=0,
+    )
+
+    coupling = scale_to_width(m1, "cgs_tot") + scale_to_width(m1, "cgb_tot")
+
+    assert _follower_gain(result, coupling, result["f_3db"]) == pytest.approx(
+        result["gm"] / result["G_out"] / np.sqrt(2.0), rel=1e-9,
     )
 
     (warning,) = [w for w in result["warnings"] if "upper estimate" in w]
@@ -711,7 +887,34 @@ def test_follower_with_its_bulk_tied_on_a_table_of_totals(totals_kit):
     assert warning.startswith(
         "C_out and f_3db rest on an upper estimate of the capacitance, as "
         "the synthetic_nfet (typical) table lacks csg, css, csb, cbg, cbs, "
-        "cbb and capbd,"
+        "cbb, cgso and capbd,"
+    )
+
+
+def test_follower_on_a_table_of_totals(totals_kit):
+    result = CASES["source_follower"][0](totals_kit, "n")
+    m1 = result["devices"]["M1"]
+
+    # With the bulk at the rail, csb_tot is the follower's own node, so
+    # C_out is not an upper estimate, while the gate's coupling to the
+    # output is cgs_tot, which is.
+    assert result["C_out"] == pytest.approx(
+        1e-12 + scale_to_width(m1, "csb_tot"), rel=1e-12, abs=0,
+    )
+
+    coupling = scale_to_width(m1, "cgs_tot")
+
+    assert _follower_gain(result, coupling, result["f_3db"]) == pytest.approx(
+        result["gm"] / result["G_out"] / np.sqrt(2.0), rel=1e-9,
+    )
+
+    (warning,) = [w for w in result["warnings"] if "upper estimate" in w]
+
+    assert warning == (
+        "f_3db rests on an upper estimate of the capacitance, as the "
+        "synthetic_nfet (typical) table lacks csg and cgso, so the gate "
+        "carries the input onto the output through cgs_tot, which is the "
+        "gate row's C_gs rather than the smaller C_sg of the source row"
     )
 
 

@@ -1083,22 +1083,61 @@ C<sub>in</sub> = C<sub>gs</sub> + C<sub>gb</sub> + C<sub>gd</sub>(1 + |A<sub>v</
 so the gate-drain term carries the Miller effect (§6.2), while for the
 output node the input holds the driver's gate, so the driver puts its
 held drain there and its gate-drain overlap is not counted a second
-time. The gate of a source follower follows its output, so the follower
-puts on the output what its source row gives with the gate moving too,
-which is C<sub>ss</sub> + C<sub>sg</sub> = −(C<sub>sd</sub> + C<sub>sb</sub>),
+time. For the C<sub>out</sub> of a source follower we take its gate as
+following its output, so the follower puts on the output what its source
+row gives with the gate moving too, which is
+C<sub>ss</sub> + C<sub>sg</sub> = −(C<sub>sd</sub> + C<sub>sb</sub>),
 and as C<sub>sd</sub> is about zero in saturation this is
-|C<sub>sb</sub>| + C<sub>sb,junc</sub>, while its gate-source
-capacitance is left out. With its bulk tied to its source, the source
-and the bulk are one node, so C<sub>sb</sub> has no voltage across it
-and the drain junction loads the output instead, which is
-C<sub>db,junc</sub> − C<sub>sd</sub> − C<sub>bd</sub>, and so about
-C<sub>db,junc</sub> in saturation (on the GF180MCU tables at the
+|C<sub>sb</sub>| + C<sub>sb,junc</sub>. With its bulk tied to its
+source, the source and the bulk are one node, so C<sub>sb</sub> has no
+voltage across it and the drain junction loads the output instead,
+which is C<sub>db,junc</sub> − C<sub>sd</sub> − C<sub>bd</sub>, and so
+about C<sub>db,junc</sub> in saturation (on the GF180MCU tables at the
 interface's defaults the NFET's output goes from 1052.6 fF to 1026.2 fF,
 where ngspice gives 1025.4 fF). The well's own capacitance to the
-substrate also loads the output then, and it is not modelled. The mirror node of the 5T OTA carries the diode
-M3, the gate of M4 and the drain of M1, where we take M4's drain as
-held, as near the mirror pole C<sub>L</sub> holds the output down, so
-its gate-drain capacitance is not Miller-multiplied.
+substrate also loads the output then, and it is not modelled.
+
+The gate of the follower carries the input, however, which it puts onto
+the output through its coupling to the node,
+C<sub>gs</sub> = −C<sub>sg</sub> + C<sub>gs,ovl</sub> (with
+−C<sub>bg</sub> + C<sub>gb,ovl</sub> added when the bulk is tied to the
+source), which `design.node_coupling()` gives, and the currents into
+the output then give
+
+```
+v_out / v_in = (g_m + s C_gs) / (G_out + s (C_out + C_gs))
+```
+
+where C<sub>out</sub> + C<sub>gs</sub> is the output with the gate held.
+The response has a pole below G<sub>out</sub>/2πC<sub>out</sub> and a
+zero at g<sub>m</sub>/2πC<sub>gs</sub>, and we take its f<sub>3dB</sub>
+as the frequency at which it falls 3 dB below its DC value,
+
+```
+f_3dB = g_m G_out / (2π sqrt(g_m² (C_out + C_gs)² − 2 G_out² C_gs²))
+```
+
+When the radicand is not positive, the gain at high frequency,
+C<sub>gs</sub>/(C<sub>out</sub> + C<sub>gs</sub>), is within 3 dB of
+A<sub>v</sub>, so the gain never falls by 3 dB and the block leaves
+f<sub>3dB</sub> out with a warning, which happens for a wide device with
+little load (the 158 µm PFET at the interface's defaults with no
+C<sub>L</sub>, for example). The matrix is not symmetric, so the
+coupling is not the gate row's C<sub>gs</sub>, and on that PFET it is
+263 fF where the gate row gives 420 fF, which is a large part of the
+474 fF that the device puts on its node with the gate held. Taking the pole of C<sub>out</sub>
+alone would put f<sub>3dB</sub> up to 22 % above ngspice (for the PFET
+with its bulk tied to its source), while with the pole and the zero it
+is within 3.4 % of it for each of the eight followers we simulated
+([docs/validation.md §4.4](docs/validation.md#44-the-nodes-of-the-blocks)).
+On a table of totals the coupling is cgs<sub>tot</sub> (with
+cgb<sub>tot</sub> when the bulk is tied), which is an upper estimate,
+and the block says so in its warning.
+
+The mirror node of the 5T OTA carries the diode M3, the gate of M4 and
+the drain of M1, where we take M4's drain as held, as near the mirror
+pole C<sub>L</sub> holds the output down, so its gate-drain capacitance
+is not Miller-multiplied.
 
 A table of totals, such as one from the Spectre path or a CSV import,
 has no matrix, so on such a table a node adds up the terminal totals as
@@ -1302,10 +1341,12 @@ Each block records the assumptions that applied in `result["assumptions"]`.
 
 ### 16.1 Approximations in the analysis
 
-1. Single dominant pole for f<sub>3dB</sub> and GBW. Each node takes
-   its capacitance from its own entries of the charge matrix, with the
-   source follower's gate taken as following its output and the drain
-   of M4 as held at the mirror node of the 5T OTA (§12.6). The 5T OTA's
+1. Single dominant pole for f<sub>3dB</sub> and GBW, except in the
+   source follower, whose f<sub>3dB</sub> also has the zero of its
+   gate's coupling to the output. Each node takes its capacitance from
+   its own entries of the charge matrix, with the source follower's gate
+   taken as following its output for C<sub>out</sub> and the drain of
+   M4 as held at the mirror node of the 5T OTA (§12.6). The 5T OTA's
    phase margin includes the mirror pole only.
 2. V* = 2/(g<sub>m</sub>/I<sub>D</sub>) as the headroom metric, which
    is optimistic in strong inversion and pessimistic in weak inversion,
