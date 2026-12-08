@@ -23,6 +23,7 @@ from moslut.design import (
     cap,
     node_capacitance,
     scale_to_width,
+    sigma_id_rel,
 )
 
 from test_design_layer import GF180_NFET, GF180_PFET, with_pelgrom
@@ -201,6 +202,42 @@ def test_mirror_says_it_leaves_out_vov(minimal_kit):
         "vov is left out, as the synthetic_nfet (typical) table carries "
         "no vov",
     ]
+
+
+# ----------------------------------------------------------------------
+# The mirror's copy error adds its two devices' spreads in power
+# ----------------------------------------------------------------------
+
+@pytest.mark.parametrize("device", ["n", "p"])
+@pytest.mark.parametrize("ratio", [0.5, 1.0, 2.0])
+def test_mirror_spread_is_that_of_both_devices(ratio, device, extended_kit):
+    kit = with_pelgrom(extended_kit)
+    L = kit.device(device).L[1]
+
+    result = blocks.current_mirror(
+        kit, device=device, ID_in=20e-6, gm_id=10.0, L=L, ratio=ratio,
+    )
+
+    def spread(W):
+        return sigma_id_rel(kit, device=device, gm_id=10.0, W=W, L=L)
+
+    one = spread(result["W_in"])
+
+    assert result["sigma_id_rel"] == pytest.approx(
+        np.hypot(one, spread(result["W_out"])), rel=1e-12, abs=0,
+    )
+
+    # Only at a ratio of one is the pair sqrt(2) worse than one device,
+    # and a wider output matches better, while a narrower one matches
+    # worse.
+    pair = np.sqrt(2.0) * one
+
+    if ratio == 1.0:
+        assert result["sigma_id_rel"] == pytest.approx(pair, rel=1e-9)
+    elif ratio > 1.0:
+        assert result["sigma_id_rel"] < 0.9 * pair
+    else:
+        assert result["sigma_id_rel"] > 1.1 * pair
 
 
 # ----------------------------------------------------------------------

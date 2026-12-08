@@ -831,8 +831,18 @@ often applied.
 
 The factor 0.7071 is 1/√2, as the model's par_vth is the coefficient
 for the difference between two devices. `sigma_vth()` returns the
-single-device value, and `current_mirror()` and `differential_pair()`
-apply √2 for the pair.
+single-device value, and `differential_pair()` applies √2 for its two
+equal devices. The copy error of `current_mirror()` comes from its
+input and output devices, so it is
+√(σ<sub>in</sub>² + σ<sub>out</sub>²) of their relative current
+spreads, where the output is the ratio times wider (or that many unit
+devices, which have the same area up to the width offset of §10.2), so
+the mirror matches better than √2 times one device when the ratio is
+above one and worse when it is below. Before this was corrected the
+mirror applied √2 to its input device at any ratio, and on the GF180MCU
+tables at the interface's defaults (a ratio of 2) this gave a
+σ(I<sub>D</sub>)/I<sub>D</sub> of 2.54 % rather than 2.20 % for the
+NFET.
 
 ### 10.4 Use
 

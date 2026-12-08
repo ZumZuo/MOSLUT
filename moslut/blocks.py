@@ -963,7 +963,19 @@ def current_mirror(
         m_in["vstar"],
     )
 
-    # Two independent devices, so the pair is sqrt(2) worse than one.
+    # The copy's error comes from two independent devices, so their
+    # relative current spreads add in power. The output is ratio times
+    # wider than the input, so it matches better than the input when the
+    # ratio is above one and worse below it, and only at a ratio of one
+    # is the pair sqrt(2) worse than one device. Built from m unit
+    # devices, the output has the same area as one device of W_out up
+    # to the width offset of the mismatch area.
+    def copy_spread():
+        return np.hypot(
+            sigma_id_rel(kit, device=device, gm_id=gm_id, W=m_in["W"], L=L),
+            sigma_id_rel(kit, device=device, gm_id=gm_id, W=W_out, L=L),
+        )
+
     mismatch = _mismatch(
         result,
         {
@@ -973,9 +985,7 @@ def current_mirror(
             "sigma_vth_out": lambda: sigma_vth(
                 kit, device=device, W=W_out, L=L
             ),
-            "sigma_id_rel": lambda: np.sqrt(2.0) * sigma_id_rel(
-                kit, device=device, gm_id=gm_id, W=m_in["W"], L=L
-            ),
+            "sigma_id_rel": copy_spread,
         },
     )
 
