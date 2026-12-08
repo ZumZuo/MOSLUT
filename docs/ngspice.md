@@ -206,13 +206,13 @@ long the PDK takes to load:
 A table that was already simulated can be rebuilt from its RAW file,
 without running ngspice again, with the `--from-raw RAW` form of the
 command, which keeps the build options that `moslut-characterise` took
-before (`moslut characterise --help` lists them). With `--profile` it
-also needs `--device` and `--corner`, as the RAW file doesn't record
-the corner it was simulated at. Without `--profile` it needs the device
-type, `--model`, `--technology` and `--width` instead, as the RAW file
-doesn't record which PDK or width it was simulated with either, and
-`--device-path` when ngspice reported the device at another name than
-`m.xm1.m0`.
+before (`moslut characterise --from-raw --help` lists them). With
+`--profile` it also needs `--device` and `--corner`, as the RAW file
+doesn't record the corner it was simulated at. Without `--profile` it
+needs the device type, `--model`, `--technology` and `--width` instead,
+as the RAW file doesn't record which PDK or width it was simulated with
+either, and `--device-path` when ngspice reported the device at another
+name than `m.xm1.m0`.
 
 The corners are the names in the profile's `[defaults]` (or in a
 device's own table), and the `[ngspice] corners` table maps each of
@@ -453,8 +453,11 @@ to do about each, are:
   a section that the library file doesn't define, and the probe lists
   the sections it looked for.
 - The device is somewhere else. The probe gives the path to use.
-- The scale doesn't match the library's. The probe gives the scale to
-  use.
+- The scale doesn't match the library's. When the netlist loads, the
+  probe gives the scale to use from the `.option scale` that the
+  library sets. When the scale is so far off that the netlist doesn't
+  load, the probe can only say that the scale may be wrong, and the
+  `grep` of section 6 answers it.
 - The longest length didn't simulate. The grid goes past the last
   model bin, so the `stop` of L should come down. ngspice doesn't stop
   in this case during a sweep but carries on with the previous length,
