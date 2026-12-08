@@ -4,14 +4,29 @@
 
 In this release moslut stops being tied to GF180MCU and ngspice, so a
 table can now come from any Process Design Kit (PDK), with ngspice, with
-Spectre or from another tool's export. We describe below what changed
-since 0.1.0 in the order a user would meet it. The changes that can
-move a number or stop a script of 0.1.0 from running are the Pelgrom
+Spectre or from another tool's export, and the browser interface, which
+now calls the tool the CMOS sizing assistant, has a guide of its own.
+We describe below what changed since 0.1.0 in the order a user would
+meet it. The changes that can move a number or stop a script of 0.1.0
+from running are the options that `--from-raw` now needs, the Pelgrom
 coefficients that `DesignKit` no longer assumes, the corrected circuit
 blocks and the -ise spelling of the identifiers.
 
 moslut now runs on Python 3.9 and 3.10 as well as on 3.11 and later,
 since an older Cadence server may have no newer Python.
+
+### The moslut command
+
+A single `moslut` command now covers everything, with `moslut info`
+and `moslut check` to describe a table and say what looks wrong with
+it (a damaged or unreadable table is named), `moslut characterise`,
+`moslut pdk`, `moslut spectre`, `moslut import csv` and `moslut ui`.
+The commands `moslut-characterise` and `moslut-ui` are still there and
+take the same options as `moslut characterise` and `moslut ui`.
+`moslut characterise` now takes a profile, and a RAW file that has
+already been simulated is still built into a table with `--from-raw`
+(or `--raw`), although with other options than in 0.1.0, which the
+section on ngspice below describes.
 
 ### The table format and tables with fewer arrays
 
@@ -23,7 +38,9 @@ the plots, the blocks and the interface all work on a reduced table,
 and anything that needs an array the table lacks is refused with the
 array and the table named (as `MissingQuantity` in Python). In
 addition, a table now says itself how it gives each terminal
-capacitance and what its saturation boundary is. The tables of 0.1.0
+capacitance and what its saturation boundary is, and it records the
+date and the time of day it was written (`created`), so that of two
+copies of one table the newer can be told apart. The tables of 0.1.0
 are read as they are, as first-generation tables, so nothing has to be
 rebuilt.
 
@@ -41,6 +58,47 @@ PDK with a short ngspice run (`moslut pdk probe`) and prints a starter
 profile for another PDK (`moslut pdk template`), and docs/ngspice.md
 describes all of it.
 
+`moslut characterise` and `moslut pdk probe` find ngspice in the same
+way, from `--ngspice`, else `MOSLUT_NGSPICE`, else the PATH, and a
+relative PDK folder works, as `--pdk-root` and PDK_ROOT are taken from
+the current folder and a profile's `pdk_root` from the profile's
+folder. A profile with an unknown key, a model for a device it doesn't
+have or a device with nf above 1 whose instance line has no `{nf}` is
+refused before ngspice runs, and so is a PDK folder with a space in its
+path, which ngspice can't read a library line from. A device that
+reports ID, gm and gds is enough for a table, where whatever else it
+lacks is listed as not recorded, and an optional array that is 0 at
+every point, such as QINV on SKY130, is left out rather than stored.
+A table is built in a work folder and moved to its name only once it
+passes its checks, so a refused table no longer replaces a good one,
+and a run stopped by Ctrl-C, SIGTERM or SIGHUP stops its ngspice
+processes and removes its work folder, while a folder without the
+space for the run is warned of before it starts. The VGS and VDS axes
+of a table built from a profile are the profile's own grid, without the
+rounding noise of the sweep.
+
+The `--from-raw` form needs other options than in 0.1.0, so a script of
+0.1.0 that relied on its GF180MCU defaults breaks. With `--profile` it
+needs `--device` and `--corner`, as the RAW file doesn't record its
+corner, and it reads the device at the profile's device path, so a
+SKY130 RAW file can be rebuilt as well as a GF180MCU one. Without
+`--profile` it needs `--model`, `--technology` and `--width`, which it
+used to take from GF180MCU, and `--device-path` names a device that
+isn't at `m.xm1.m0`. Therefore, a RAW file of the decks of 0.1.0 is now
+built into a table with
+
+```bash
+moslut characterise --from-raw raw/nfet_all.raw nfet \
+    --model nfet_03v3 --technology gf180mcu --width 2.8e-6 \
+    --corner typical --float32 --out data/gf180_nfet_3v3_typical.npz
+```
+
+or with `--profile gf180mcu --device nfet_03v3 --corner typical` in
+place of the device type and the three options, and
+`moslut characterise --from-raw --help` lists the options. An error in
+this form is reported in one line with exit status 1, as it is for a
+profile, rather than as a Python traceback.
+
 ### The Spectre path
 
 With Spectre, `moslut spectre deck` writes a deck and a run script that
@@ -48,11 +106,29 @@ need only Spectre and a POSIX shell on the server, and
 `moslut spectre read` reads the nutbin files it leaves into a table, so
 Spectre and moslut can be on different machines. When both are on the
 same machine, `moslut characterise --simulator spectre` does all three
-steps. This path has not been tested against a live Spectre yet, as we
-don't have one, and it was written from the manuals and tested on files
-in the same format that we make ourselves. Therefore, the first table
-built this way is worth a careful look, which docs/spectre.md says how
-to do.
+steps and runs the Spectre that `SPECTRE` names. This path has not been
+tested against a live Spectre yet, as we don't have one, and it was
+written from the manuals and tested on files in the same format that we
+make ourselves. Therefore, the first table built this way is worth a
+careful look, which docs/spectre.md says how to do.
+
+The deck, its manifest and its results are checked against each other at
+each step, so results run from other netlists are not taken for a new
+deck's. The deck and the manifest carry a hash of the netlists, which
+`moslut spectre deck`, `run.sh` and the reader all check, the reader
+also checks the manifest's corner and the title of each file, and a kept
+deck that has changed is run again. `run.sh` counts a length whose
+compression fails as failed, stops after the first length when the
+results lack the device's name and says how many of the lengths are
+done. The reader refuses a length that `run.sh` says has failed and a
+result cut short by a copy that didn't finish, and it names every saved
+quantity that a result lacks, with a warning when the gate totals may
+lack the overlap (as with PSP). A NaN in the results is reported as
+such, with the quantity and the bias of the first point, the PDK folder
+is written into the deck as it is given, so `~` is left for Spectre to
+expand on the server, and the deck's lines end in `\n` when it is
+written on Windows as well. A table from this path stores the six
+terminal totals, and `CGB_TOT` is the magnitude of cgb.
 
 ### The CSV importer
 
@@ -64,60 +140,144 @@ columns, scales and signs that it can't work out itself. A large file is
 held as numbers, so a million rows take about 380 MB, and
 docs/importing.md has a worked example.
 
-### Finding tables, the Pelgrom constants and the demonstration
+### Finding tables, the Pelgrom constants and the supply
 
 The interface and the corners module now find the tables in a folder by
-what they record (the device, the technology and the corner) rather
-than by their file names, and the interface takes VDD, the defaults of
-its forms and its header from the tables. `DesignKit` takes each
-device's Pelgrom coefficients and the supply from its tables as well,
-where `moslut characterise` records them from the profile, and a value
-given to `DesignKit` still wins over the table's. `moslut ui --demo`
-opens the interface on a synthetic pair of devices (the law is in
-`moslut.synthetic`), so it can be tried without building a table.
+what they record (the technology, the device and the corner) rather
+than by their file names, so a table keeps the name that
+`moslut characterise` gives it, and a table that records no corner
+takes one from its file name only when the name ends in a corner we
+know. Only another table of the same device at the same corner is set
+aside, the older of the two, with a note, while tables of two devices of
+one kind, such as the 3.3 V and the 6 V NFET, are both kept, and
+`devices=` chooses between them. `CornerSet.load` finds its tables in
+this way when no `pattern=` is given, takes its corners from the tables
+it finds rather than from GF180MCU's names (so a SKY130 `tt` corner is
+no longer dropped), says which corners it left out and finds the
+nominal corner under any case and under typical's aliases (`TT`,
+`nom`, `typ`). The supply is taken from the tables unless it is given,
+by both constructors of `CornerSet`, by `DesignKit` and by the
+interface, and `DesignKit` now also takes the paths of its tables in
+place of `MOSLUT` objects.
 
-In 0.1.0 the Pelgrom coefficients of `DesignKit` defaulted to the
-GF180MCU values. A kit whose tables record none and which is given
-none now has no mismatch data, so every `sigma_*` raises
-`MissingQuantity` and the blocks leave their offset and mismatch
+`DesignKit` takes each device's Pelgrom coefficients from its tables,
+where `moslut characterise` records them from the profile, and a value
+given to `DesignKit` still wins over the table's. In 0.1.0 they
+defaulted to the GF180MCU values, while a kit whose tables record none
+and which is given none now has no mismatch data, so every `sigma_*`
+raises `MissingQuantity` and the blocks leave their offset and mismatch
 metrics out with a warning. The tables of 0.1.0 record none, so a
-script that used them with the old defaults should pass the GF180MCU
-coefficients itself, as examples/ota_5t.py and
-examples/current_mirror.py now do, to keep the numbers it had.
+script that used them with the old defaults should either pass the
+coefficients of moslut/pdks/gf180mcu.toml itself (as `avt_n`, `avt_p`,
+`abeta_n` and `abeta_p`) or read tables built again with
+`moslut characterise gf180mcu`, which record them, as the examples now
+do. The coefficients are in SI units, so `DesignKit` warns when one is
+so far outside the range of a real process that it was most likely
+given in mV·µm or %·µm, a block that reports mismatch repeats the
+warning, and a negative coefficient is refused, while zero is still the
+way to leave a term out.
+
+### The browser interface
+
+The page now calls the tool the CMOS sizing assistant, while the package
+and the command stay moslut, and docs/user-guide.md goes through it one
+tab at a time with a worked example for each. `moslut ui --demo` opens
+it on a synthetic pair of devices (the law is in `moslut.synthetic`,
+with a triode region and a PFET that carries 0.4 times the NFET's
+current), so it can be tried without building a table. The page takes
+the supply, the defaults of its forms and its header from the tables,
+and the header and the footer give the length and drain ranges, the
+temperature, the width and the number format of each device when its two
+tables differ. The operating point and the first chart start at a length
+that both tables hold, the tail node of the OTA forms starts at no less
+than the tail's V* plus 50 mV, so at a 1.8 V supply the 5T OTA no longer
+starts with its tail out of saturation, and a chart held at a bias
+outside its tables is refused with the calculator's message. The
+Matching panel, which needs the Pelgrom constants, says that they have
+to be in the tables when they are missing, as the page has no other way
+to take them.
 
 ### The corrected circuit blocks
 
-We corrected three things in the blocks, and the numbers below are for
-GF180MCU at the interface's default bias of 50 µA, with the
-common-source stage at gm/ID of 12 and L of 1 µm, its load at gm/ID of
-10 and L of 2 µm and a load capacitance of 1 pF, and the OTA pair at
-gm/ID of 15 and L of 1 µm.
+We corrected several things in the blocks, so a number they gave in
+0.1.0 can be different now. The numbers below are for the GF180MCU
+tables at the defaults of the interface's forms, which are 50 µA for
+the common-source stage (at g<sub>m</sub>/I<sub>D</sub> of 12 and L of
+1 µm, with its load at g<sub>m</sub>/I<sub>D</sub> of 10 and L of 2 µm
+and a load capacitance of 1 pF), the diode load and the source
+follower, 20 µA for the mirror and the cascode, and a 20 µA tail with a
+2 pF load for the two OTAs, whose pair is at
+g<sub>m</sub>/I<sub>D</sub> of 15 and L of 1 µm. docs/validation.md
+compares them with ngspice.
 
 First, a diode-connected device with its source on a rail no longer
 counts gmb in its conductance, as its source and bulk are both at AC
-ground. The conductance of an NFET diode load (at gm/ID of 10 and L of
-1 µm) goes from 692.5 µS to 501.7 µS, the gain of the common-source
-stage with a diode load from -0.806 to -1.195 and the mirror pole of
-the five-transistor OTA with an NFET pair from 161.9 MHz to 109.9 MHz,
-with its phase margin from 85.9° to 83.9°.
+ground. The conductance of an NFET diode load (at 50 µA,
+g<sub>m</sub>/I<sub>D</sub> of 10 and L of 1 µm) goes from 692.5 µS to
+501.7 µS, and the gain of the common-source stage with a diode load
+from -0.806 to -1.195.
 
-Then the common-source C_out now includes the load's own capacitance on
-the output node, which is its cgd for a current source and its cgs and
-cgb for a diode. This moves the NFET stage with a current-source load
-only a little (C_out from 1396 fF to 1427 fF and GBW from 68.4 MHz to
-66.9 MHz), but with a diode load C_out goes from 1406 fF to 2784 fF and
-GBW from 67.9 MHz to 34.3 MHz.
+Then the blocks take the capacitance of each node from the entries of
+the charge matrix that belong to it, with the overlap and junction
+capacitances between a terminal on the node and one off it, as the
+capacitance of a node is the derivative of the charge on the terminals
+tied to it with respect to its own voltage, with every other node held.
+In 0.1.0 a node added up the terminal totals of the devices on it,
+which counted a drain's transcapacitance to the bulk and left out a
+diode's negative C<sub>dg</sub>, and the common-source stage left the
+capacitance of its load off its output altogether. DESIGN.md §12.6
+gives the rule for each node, and every node of the blocks is now
+within 2 % of the same node in ngspice. For the NFET common-source
+stage with a current-source load, C_out goes from 1396 fF to 1200 fF
+(ngspice gives 1197 fF) and GBW from 68.41 MHz to 79.55 MHz, and with a
+diode load C_out goes from 1406 fF to 2125 fF (ngspice gives 2126 fF)
+and GBW from 67.90 MHz to 44.95 MHz. In the five-transistor OTA with an
+NFET pair, the mirror node goes from 144.9 fF to 140.4 fF, which with
+the gmb correction above moves the mirror pole from 161.9 MHz to
+113.3 MHz and the phase margin from 85.9° to 84.1°, while GBW goes from
+11.69 MHz to 11.77 MHz. The middle node of the NFET cascode stage goes
+from 66.64 fF to 54.15 fF (53.19 fF in ngspice) and its second pole
+from 756.1 MHz to 930.3 MHz, and given a load capacitance, the cascode
+now reports its output node as the load and its own drain (213.2 fF
+with a 0.2 pF load, where ngspice gives 212.9 fF) and takes its f_3db
+from it. A table that holds only the totals, as a Spectre table or an
+imported one may, adds up the terminal totals at each node, which
+overstates a drain in saturation, with one warning per block that they
+are an upper estimate, and a table with only the intrinsic matrix gives
+bandwidths that the blocks call optimistic, even with the kit's
+`cgdo_n` or `cgdo_p` set, as that stands in for the gate-drain overlap
+alone and not for the junctions.
 
-Last, the fT that a block reports as `ft_in` now divides gm by the
-total gate capacitance, overlaps included, on every table that can give
-it, rather than by the intrinsic cgg, which lowers it by about 9 % to
-16 %. For the common-source NFET it goes from 1.042 GHz to 0.915 GHz,
-and for the NFET pair of the five-transistor OTA from 757.3 MHz to
-653.6 MHz. A table with only the intrinsic cgg gives `ft_est` with a
-warning that it is optimistic, and the device comparison takes the
-total gate capacitance in the same way.
+The source follower takes its f_3db from the pole and the zero that its
+gate's coupling to the output gives, as the gate carries the input,
+rather than from the pole of C_out alone, which moves the NFET follower
+from 120.8 MHz to 115.6 MHz (ngspice gives 119.2 MHz), and an f_3db
+that would lie above the device's f<sub>T</sub> is left out with a
+warning. A follower with its bulk tied to its source leaves csb out of
+C_out and puts its drain junction there instead (1053 fF to 1026 fF for
+the NFET, against 1025 fF in ngspice), and its output now stays at the
+level that VSB gave above its rail, where it was reported on the rail
+itself. The drain of a MOS tail on the follower's output now counts
+its gate-drain overlap as well.
 
-In addition, each capacitance metric in the blocks now needs only the
+The input-referred noise of the telescopic OTA now counts the channel
+noise of its load pair, as the 5T OTA counts its mirror's, which takes
+it from 12.14 nV/√Hz to 15.67 nV/√Hz. The current mirror's
+`sigma_id_rel` adds the relative current spreads of its input and its
+output device in power, where the output is ratio times wider, rather
+than taking √2 times the input's at any ratio, so at a ratio of 2 the
+NFET's figure goes from 2.537 % to 2.200 % and at a ratio of 0.5 from
+2.537 % to 3.094 %.
+
+Last, the f<sub>T</sub> that a block reports as `ft_in` now divides gm
+by the total gate capacitance, overlaps included, on every table that
+can give it, rather than by the intrinsic cgg, which lowers it by about
+9 % to 16 %. For the common-source NFET it goes from 1.042 GHz to
+0.915 GHz, and for the NFET pair of the five-transistor OTA from
+757.3 MHz to 653.6 MHz. A table with only the intrinsic cgg gives
+`ft_est` with a warning that it is optimistic, and the device
+comparison takes the total gate capacitance in the same way. In
+addition, each capacitance metric in the blocks needs only the
 capacitances it reads, so a table without some of them still gives the
 rest.
 
@@ -131,17 +291,19 @@ old names are not kept, so a script that uses them has to be changed.
 Names that belong to other projects, such as `scipy.optimize`, keep
 their own spelling.
 
-### The moslut command
+### Documentation and testing
 
-A single `moslut` command now covers everything, with `moslut info`
-and `moslut check` to describe a table and say what looks wrong with
-it (a damaged or unreadable table is named), `moslut characterise`,
-`moslut pdk`, `moslut spectre`, `moslut import csv` and `moslut ui`.
-The commands `moslut-characterise` and `moslut-ui` are still there and
-take the same options as `moslut characterise` and `moslut ui`.
-`moslut characterise` now takes a profile, while a RAW file that has
-already been simulated is still built into a table as in 0.1.0, with
-`--raw` (or `--from-raw`) and the new name of the command.
+docs/validation.md compares the tables with ngspice, for single devices,
+for the 5T OTA of the README and for every node and bandwidth of the
+blocks, and `examples/validate_against_spice.py` repeats it, while
+docs/user-guide.md is the guide to the interface. The examples read the
+tables that `moslut characterise gf180mcu --out data` writes and take
+the Pelgrom constants from them. The continuous integration runs the
+tests on Python 3.9 to 3.14 on Linux, with the oldest supported NumPy,
+SciPy and Matplotlib as well, and on macOS and Windows, where on
+Windows the tests that run the Spectre run script are skipped, as it
+needs a POSIX system, and it runs ruff on the package, the tests and the
+examples with a configuration that looks for errors rather than style.
 
 ## 0.1.0
 
