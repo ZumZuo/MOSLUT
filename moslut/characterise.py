@@ -1392,51 +1392,62 @@ def _from_raw_main(argv, prog):
     if missing:
         parser.error(f"no RAW file at {', '.join(missing)}")
 
+    try:
+        vsb = [float(v) for v in args.vsb.split(",")] if args.vsb else None
+
+    except ValueError:
+        parser.error(f"--vsb takes numbers separated by commas, got {args.vsb}")
+
     options = dict(
         raw_file=args.raw,
         output_file=args.out,
         dtype="float32" if args.float32 else "float64",
         verbose=not args.quiet,
-        VSB_values=(
-            [float(v) for v in args.vsb.split(",")]
-            if args.vsb
-            else None
-        ),
+        VSB_values=vsb,
     )
 
-    if args.profile:
-        from . import pdk as _pdk
+    if args.profile and not args.device:
+        parser.error("--profile needs --device")
 
-        if not args.device:
-            parser.error("--profile needs --device")
+    if not args.profile and args.device_type is None:
+        parser.error("give the device type (nfet or pfet) or --profile")
 
-        profile = _pdk.load(args.profile)
-        device = profile.device(args.device)
-        corner = args.corner or device.corners[0]
+    try:
+        if args.profile:
+            from . import pdk as _pdk
 
-        built = build_lut(
-            device_type=device.type,
-            device_path=profile.simulator("ngspice").device_path(device),
-            L=device.L,
-            meta=profile.table_meta(device, corner, "ngspice"),
-            **{**options, "VSB_values": options["VSB_values"] or device.VSB},
-        )
+            profile = _pdk.load(args.profile)
+            device = profile.device(args.device)
+            corner = args.corner or device.corners[0]
 
-    else:
-        if args.device_type is None:
-            parser.error("give the device type (nfet or pfet) or --profile")
+            built = build_lut(
+                device_type=device.type,
+                device_path=profile.simulator("ngspice").device_path(device),
+                L=device.L,
+                meta=profile.table_meta(device, corner, "ngspice"),
+                **{
+                    **options,
+                    "VSB_values": options["VSB_values"] or device.VSB,
+                },
+            )
 
-        built = build_lut(
-            device_type=args.device_type,
-            model=args.model or f"{args.device_type}_03v3",
-            technology=args.technology,
-            W_char=args.width,
-            L_min=args.l_min,
-            L_max=args.l_max,
-            L_multiplier=args.l_multiplier,
-            corner=args.corner,
-            **options,
-        )
+        else:
+            built = build_lut(
+                device_type=args.device_type,
+                model=args.model or f"{args.device_type}_03v3",
+                technology=args.technology,
+                W_char=args.width,
+                L_min=args.l_min,
+                L_max=args.l_max,
+                L_multiplier=args.l_multiplier,
+                corner=args.corner,
+                **options,
+            )
+
+    except (ValueError, RuntimeError) as error:
+        print(f"{parser.prog}: {error}", file=sys.stderr)
+
+        return 1
 
     if args.plot:
         import matplotlib.pyplot as plt

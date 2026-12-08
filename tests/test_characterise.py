@@ -920,7 +920,7 @@ def test_profile_description_goes_into_the_table(tmp_path):
     assert lut.provenance["simulator"].startswith("ngspice-46")
 
 
-def test_from_raw_with_a_profile(tmp_path):
+def test_from_raw_with_a_profile(tmp_path, capsys):
     raw = write_sweep(
         tmp_path / "sweep.raw",
         lengths=SMALL_LENGTHS,
@@ -932,12 +932,47 @@ def test_from_raw_with_a_profile(tmp_path):
     out = tmp_path / "t.npz"
 
     # The plots are placed on the profile's grid, which is not the one
-    # in this file, so they are refused.
-    with pytest.raises(ValueError, match="not a point of the grid"):
-        main([
-            "--from-raw", str(raw), "--profile", "gf180mcu",
-            "--device", "pfet_03v3", "--out", str(out), "--quiet",
-        ])
+    # in this file, so they are refused, with a message rather than a
+    # traceback.
+    assert main([
+        "--from-raw", str(raw), "--profile", "gf180mcu",
+        "--device", "pfet_03v3", "--out", str(out), "--quiet",
+    ], prog="moslut characterise") == 1
+
+    err = capsys.readouterr().err
+
+    assert err.startswith("moslut characterise")
+    assert ": Plot 0 of sweep.raw is for L = 1e-06 m" in err
+    assert "Traceback" not in err and not out.exists()
+
+
+@pytest.mark.parametrize(
+    "arguments, message",
+    [
+        (["nfet"], "Read as nfet, "),
+        (["--profile", "gf180mcu", "--device", "nope"], "no device 'nope'"),
+        (["--profile", "nowhere.toml", "--device", "x"], "No profile file"),
+    ],
+)
+def test_from_raw_reports_an_error_in_one_line(
+    tmp_path, capsys, arguments, message
+):
+    raw = write_sweep(
+        tmp_path / "sweep.raw",
+        lengths=SMALL_LENGTHS,
+        vsb_values=SMALL_VSB,
+        device_type="pfet",
+    )
+
+    assert main(
+        ["--from-raw", str(raw), "--out", str(tmp_path / "t.npz"), *arguments],
+        prog="moslut characterise",
+    ) == 1
+
+    err = capsys.readouterr().err
+
+    assert err.startswith("moslut characterise")
+    assert message in err and "Traceback" not in err
 
 
 def _small_profile(tmp_path, device="m.xm1.m{model}", instance=None):
