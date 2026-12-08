@@ -618,9 +618,11 @@ _PROSE_SYMBOLS = (
     "V_DS", "V_GS", "V_SB", "V_TH", "V_D", "V_G", "V_S", "V_B",
     "V_tail", "V_out", "V_in", "V_diff,lin", "V_dsat", "V_ov",
     "VSB_in", "VSB_cas", "VDS_in", "VDS_out",
-    "C_out", "C_in", "C_gd", "C_gs", "C_gg", "C_db", "C_sb",
+    "C_out", "C_in", "C_gd", "C_gs", "C_gg", "C_db", "C_sb", "C_sg",
+    "C_x", "C_mirror",
     "R_out", "G_m", "g_m", "g_ds", "g_mb", "r_o",
-    "I_D", "I_out", "I_in", "I_tail", "f_3dB", "f_T", "A_mis",
+    "I_D", "I_out", "I_in", "I_tail", "f_3dB", "f_3db", "f_T", "ft_in",
+    "f_p2", "f_p_mirror", "A_mis",
     "W_eff", "L_eff", "A_VT", "PM_est", "SR",
 )
 
@@ -679,6 +681,12 @@ def typeset(text):
 
     def replace(match):
         symbol = match.group(1)
+
+        # A quantity of the result tables is set as the tables set it,
+        # so that a warning about f_p_mirror shows f with "p,mirror"
+        # below it, as its row does, rather than "p_mirror".
+        if symbol in LABELS:
+            return LABELS[symbol]
 
         if "_" not in symbol:
             return symbol

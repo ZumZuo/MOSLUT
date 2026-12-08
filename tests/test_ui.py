@@ -1225,6 +1225,41 @@ def test_prose_symbols_are_typeset_but_identifiers_are_not():
         assert typeset(text) == text
 
 
+def test_the_node_warnings_name_the_quantities_as_the_result_rows_do(tmp_path):
+    from conftest import TOTALS_ARRAYS, write_reduced_lut
+
+    from moslut.ui import LABELS, typeset
+
+    # Tables of totals, as the Spectre path builds them, where the node
+    # rule warns that the nodes rest on an upper estimate.
+    for device in ("nfet", "pfet"):
+        write_reduced_lut(
+            tmp_path / f"t_{device}.npz", keep=TOTALS_ARRAYS,
+            device_type=device,
+        )
+
+    api = Api(Session(tmp_path))
+    form = api.state({})["block_forms"]["ota_5t"]
+    result = api.block(
+        {
+            "block": "ota_5t",
+            "values": {field["name"]: field["default"] for field in form},
+        }
+    )
+
+    (warning,) = [
+        text for text in result["warnings"] if "upper estimate" in text
+    ]
+
+    for key in ("C_out", "f_3db", "C_mirror", "f_p_mirror", "PM_est"):
+        assert key not in warning
+        assert LABELS[key] in warning
+
+    assert typeset("C_x and f_p2") == f"{LABELS['C_x']} and {LABELS['f_p2']}"
+    assert typeset("the smaller C_sg") == "the smaller C<sub>sg</sub>"
+    assert typeset("ft_in divides gm") == f"{LABELS['ft_in']} divides gm"
+
+
 def test_block_prose_reaches_the_page_typeset(api):
     lut = api.session.lut("nfet")
 
