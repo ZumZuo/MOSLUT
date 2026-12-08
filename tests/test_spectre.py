@@ -631,8 +631,10 @@ def test_the_deck_has_unix_line_endings_when_written_on_windows(profile, tmp_pat
     for path in folder.iterdir():
         assert b"\r" not in path.read_bytes(), path.name
 
-    if shutil.which("sh"):
-        subprocess.run(["sh", "-n", str(folder / "run.sh")], check=True)
+    shell = shutil.which("sh")
+
+    if shell:
+        subprocess.run([shell, "-n", str(folder / "run.sh")], check=True)
 
 
 @pytest.mark.parametrize("root", ["~/pdks", "$HOME/pdks", "/srv/my pdks", "pdks"])
@@ -769,20 +771,25 @@ def fake_spectre(tmp_path):
     return environment, expected, tmp_path / "calls.log"
 
 
-SHELLS = [
-    shell for shell in (["sh"], ["dash"], ["bash", "--posix"], ["busybox", "sh"])
+# Each shell is run by its full path, as Windows looks for a program in
+# its own folders before those on PATH, and the bash.exe there, where
+# there is one, is the bash of WSL rather than the one from Git for
+# Windows that shutil.which() finds.
+SHELLS = {
+    " ".join(shell): [shutil.which(shell[0]), *shell[1:]]
+    for shell in (["sh"], ["dash"], ["bash", "--posix"], ["busybox", "sh"])
     if shutil.which(shell[0])
-]
+}
 
 
-@pytest.mark.parametrize("shell", SHELLS, ids=[" ".join(s) for s in SHELLS])
+@pytest.mark.parametrize("shell", list(SHELLS.values()), ids=list(SHELLS))
 def test_the_run_script_is_valid_sh(profile, tmp_path, shell):
     folder = _deck(profile, tmp_path / "deck")
 
     subprocess.run([*shell, "-n", str(folder / "run.sh")], check=True)
 
 
-@pytest.mark.parametrize("shell", SHELLS, ids=[" ".join(s) for s in SHELLS])
+@pytest.mark.parametrize("shell", list(SHELLS.values()), ids=list(SHELLS))
 def test_the_run_script_stops_when_the_first_result_lacks_the_device(profile, tmp_path, fake_spectre, shell):
     environment, _, calls = fake_spectre
     wrong = _edited(tmp_path, 'device = "M1"', 'device = "X1.M0"')
@@ -812,7 +819,7 @@ def test_the_run_script_stops_when_the_first_result_lacks_the_device(profile, tm
     assert len(runs) == 1
 
 
-@pytest.mark.parametrize("shell", SHELLS, ids=[" ".join(s) for s in SHELLS])
+@pytest.mark.parametrize("shell", list(SHELLS.values()), ids=list(SHELLS))
 @pytest.mark.parametrize("device, written", [("M1", "M1"), ("XM1.m0", "XM1/m0"), ("XM1.m0", "xm1.M0")])
 def test_the_run_script_finds_the_device_in_either_spelling(tmp_path, fake_spectre, shell, device, written):
     environment, _, _ = fake_spectre
@@ -828,6 +835,7 @@ def test_the_run_script_finds_the_device_in_either_spelling(tmp_path, fake_spect
     assert "Copy results/ and manifest.txt back to where moslut is." in run.stdout
 
 
+@pytest.mark.skipif(shutil.which("grep") is None, reason="needs grep")
 def test_the_name_check_matches_a_whole_name():
     # M1 must not be found inside XM1:ids, and the dots of a path are
     # not "any character".
@@ -838,7 +846,7 @@ def test_the_name_check_matches_a_whole_name():
     assert spectre._pattern("X1.m0/a") == "[[:space:]]X1[./]m0[./]a"
 
     found = subprocess.run(
-        ["grep", "-qi", "-e", pattern + ":ids"], input=variables, text=True
+        [shutil.which("grep"), "-qi", "-e", pattern + ":ids"], input=variables, text=True
     )
     assert found.returncode == 1
 
@@ -855,7 +863,7 @@ def test_the_version_comes_from_a_log_without_a_manifest(tmp_path):
     assert spectre.spectre_version(tmp_path / "nothing") == "spectre"
 
 
-@pytest.mark.parametrize("shell", SHELLS, ids=[" ".join(s) for s in SHELLS])
+@pytest.mark.parametrize("shell", list(SHELLS.values()), ids=list(SHELLS))
 def test_the_run_script_resumes_and_compresses(profile, tmp_path, fake_spectre, shell):
     environment, expected, calls = fake_spectre
     folder = _deck(profile, tmp_path / "deck")
@@ -897,7 +905,7 @@ def test_the_run_script_resumes_and_compresses(profile, tmp_path, fake_spectre, 
     _assert_table(path, expected, "nfet")
 
 
-@pytest.mark.parametrize("shell", SHELLS, ids=[" ".join(s) for s in SHELLS])
+@pytest.mark.parametrize("shell", list(SHELLS.values()), ids=list(SHELLS))
 def test_the_run_script_says_how_many_lengths_are_done(profile, tmp_path, fake_spectre, shell):
     environment, _, _ = fake_spectre
     folder = _deck(profile, tmp_path / "deck")
@@ -920,7 +928,7 @@ def test_the_run_script_says_how_many_lengths_are_done(profile, tmp_path, fake_s
     assert "Every length is done" in second.stdout
 
 
-@pytest.mark.parametrize("shell", SHELLS, ids=[" ".join(s) for s in SHELLS])
+@pytest.mark.parametrize("shell", list(SHELLS.values()), ids=list(SHELLS))
 def test_a_length_that_run_sh_says_failed_is_not_read(profile, tmp_path, fake_spectre, shell):
     environment, expected, _ = fake_spectre
     folder = _deck(profile, tmp_path / "deck")
@@ -1049,7 +1057,7 @@ def test_a_deck_is_not_written_over_results_of_other_netlists(profile, tmp_path,
     assert "are from another deck" in run.stderr
 
 
-@pytest.mark.parametrize("shell", SHELLS, ids=[" ".join(s) for s in SHELLS])
+@pytest.mark.parametrize("shell", list(SHELLS.values()), ids=list(SHELLS))
 def test_the_run_script_stops_on_results_of_another_deck(profile, tmp_path, fake_spectre, shell):
     environment, _, calls = fake_spectre
     old = _deck(profile, tmp_path / "old")
