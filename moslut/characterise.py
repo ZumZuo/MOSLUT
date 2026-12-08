@@ -59,6 +59,12 @@ from .ngspice_raw import iter_raw_plots, raw_format
 # The charge-conservation check lives with the table format.
 from .database import check_capacitance_rows
 
+# The arrays a table can't do without, which are the ones the table
+# format requires. Every other array is read when the device reports
+# it and left out otherwise, as older models such as BSIM3 have no
+# vgsteff and lack several of the capacitances under BSIM4's names.
+REQUIRED_ARRAYS = ("ID", "GM", "GDS")
+
 # LUT array name -> ngspice vector name.
 DEVICE_VECTORS = {
     "ID": "i(@m.xm1.m0[id])",
@@ -646,25 +652,20 @@ def build_lut(
     unreported = set(first_plot.get("unreported", ()))
     available = set(vectors) - unreported
 
-    wanted = dict(device_vectors)
-
-    for name, vector_name in optional_device_vectors.items():
-        if vector_name in available:
-            wanted[name] = vector_name
-
-    for name, parameter in OPTIONAL_INSTANCE_PARAMETERS.items():
-        vector_name = f"@{path}[{parameter}]"
-
-        if vector_name in available:
-            wanted[name] = vector_name
-
-    for name, parameter in INSTANCE_PARAMETERS.items():
-        wanted[name] = f"@{path}[{parameter}]"
+    candidates = {
+        **device_vectors,
+        **optional_device_vectors,
+        **{
+            name: f"@{path}[{parameter}]"
+            for group in (OPTIONAL_INSTANCE_PARAMETERS, INSTANCE_PARAMETERS)
+            for name, parameter in group.items()
+        },
+    }
 
     absent = sorted(
         name
-        for name, vector_name in wanted.items()
-        if vector_name not in available
+        for name in REQUIRED_ARRAYS
+        if candidates[name] not in available
     )
 
     if absent:
@@ -675,14 +676,13 @@ def build_lut(
             f"profile's [ngspice] device, or --device-path of --from-raw."
         )
 
-    missing = [
-        name
-        for name in sorted(
-            set(OPTIONAL_DEVICE_VECTORS)
-            | set(OPTIONAL_INSTANCE_PARAMETERS)
-        )
-        if name not in wanted
-    ]
+    wanted = {
+        name: vector_name
+        for name, vector_name in candidates.items()
+        if vector_name in available
+    }
+
+    missing = sorted(name for name in candidates if name not in wanted)
 
     arrays = {
         name: np.empty(shape, dtype=storage)

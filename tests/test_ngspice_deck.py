@@ -510,3 +510,105 @@ def test_length_outside_the_bins_stops_the_run(tmp_path):
         )
 
     assert not (tmp_path / "out" / "gf180mcu_nfet_03v3_typical.npz").exists()
+
+
+# ----------------------------------------------------------------------
+# End to end through ngspice, on a toy PDK of plain model cards
+# ----------------------------------------------------------------------
+
+# A PDK of the kind someone may write a profile for, with plain .model
+# cards rather than subcircuits, so the device is M1 and ngspice reports
+# it as m1. The cards are BSIM3 (level 8), which has no vgsteff and
+# lacks several of BSIM4's capacitances, and a BSIM4 (level 14) pair is
+# in the section b4.
+TOY_LIBRARY = """\
+* A toy PDK of plain model cards, with a section per corner.
+.lib tt
+.model nch nmos level=8 version=3.3.0 tox=4e-9 vth0=0.45 u0=400
+.model pch pmos level=8 version=3.3.0 tox=4e-9 vth0=-0.45 u0=150
+.endl tt
+.lib b4
+.model nch nmos level=14 version=4.8 toxe=4e-9 vth0=0.45 u0=0.04
+.model pch pmos level=14 version=4.8 toxe=4e-9 vth0=-0.45 u0=0.015
+.endl b4
+"""
+
+TOY_PROFILE = """
+[pdk]
+name = "toy"
+
+[defaults]
+corners = ["tt", "b4"]
+
+[devices.nch]
+type = "nfet"
+vdd = 1.8
+W = 2e-6
+L = [0.5e-6, 2e-6]
+VGS = { start = 0.0, stop = 1.8, step = 0.3 }
+VDS = { start = 0.1, stop = 1.8, step = 0.85 }
+VSB = [0.0, 0.4]
+
+[devices.pch]
+type = "pfet"
+vdd = 1.8
+W = 2e-6
+L = [0.5e-6, 2e-6]
+VGS = { start = 0.0, stop = 1.8, step = 0.3 }
+VDS = { start = 0.1, stop = 1.8, step = 0.85 }
+VSB = [0.0, 0.4]
+
+[ngspice]
+library = '.lib "{pdk_root}/toy.lib" {section}'
+corners = { tt = "tt", b4 = "b4" }
+instance = "M1 d g s b {model} L={L} W={W}"
+device = "m1"
+"""
+
+needs_only_ngspice = pytest.mark.skipif(
+    shutil.which(os.environ.get("MOSLUT_NGSPICE", "ngspice")) is None,
+    reason="needs ngspice",
+)
+
+
+def _toy(tmp_path, library=TOY_LIBRARY, **changes):
+    """
+    The toy PDK in tmp_path/pdk and its profile, with each of `changes`
+    replacing a line of the profile that starts with its key.
+    """
+
+    (tmp_path / "pdk").mkdir(exist_ok=True)
+    (tmp_path / "pdk" / "toy.lib").write_text(library)
+
+    text = TOY_PROFILE
+
+    for key, line in changes.items():
+        text = re.sub(rf"(?m)^{key} = .*$", line, text)
+
+    path = tmp_path / "toy.toml"
+    path.write_text(text)
+
+    return pdk.load(path)
+
+
+@needs_only_ngspice
+@pytest.mark.parametrize("device", ["nch", "pch"])
+def test_a_bsim3_device_gives_a_table_without_what_it_lacks(tmp_path, device):
+    # The probe calls everything apart from id, gm and gds optional, and
+    # so does the table format, so a BSIM3 device gives a table too.
+    profile = _toy(tmp_path)
+
+    table = characterise(
+        profile, device, "tt", pdk_root=tmp_path / "pdk",
+        out_dir=tmp_path / "out", verbose=False,
+    )
+
+    assert not database.check(table).errors
+
+    lut = MOSLUT(table)
+
+    assert {"id", "gm", "gds", "vth", "cgg"} <= set(lut.primitives)
+    assert not {"vov", "cgb", "qs"} & set(lut.primitives)
+
+    with np.load(table) as data:
+        assert np.all(data["ID"][:, 0, -1, -1] > 0)

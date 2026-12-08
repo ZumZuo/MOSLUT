@@ -877,6 +877,46 @@ def test_vectors_ngspice_could_not_find_are_not_data(tmp_path):
         _build(tmp_path, raw, VSB_values=SMALL_VSB, **SMALL)
 
 
+def test_a_device_with_only_the_current_and_conductances_gives_a_table(
+    tmp_path, capsys
+):
+    # The table format needs only ID, GM and GDS, and a BSIM3 device,
+    # for example, has no vgsteff and lacks several capacitances, which
+    # ngspice writes as columns flagged dims=0.
+    names = _vector_names()
+    others = {
+        vector for name, vector in names.items()
+        if name not in ("ID", "GM", "GDS")
+    }
+
+    raw = write_sweep(
+        tmp_path / "sweep.raw",
+        lengths=SMALL_LENGTHS,
+        vsb_values=SMALL_VSB,
+        flagged=others,
+    )
+
+    built = _build(
+        tmp_path, raw, VSB_values=SMALL_VSB, W_char=W_DRAWN, verbose=True,
+        **SMALL,
+    )
+
+    assert set(built["arrays"]) == {"ID", "GM", "GDS"}
+
+    recorded = re.search(r"Not recorded by this deck: (.*)", capsys.readouterr().out)
+
+    assert recorded and set(recorded.group(1).split(", ")) == (
+        set(names) - {"ID", "GM", "GDS"}
+    )
+
+    report = database.check(built["output_file"])
+
+    assert not report.errors
+    assert MOSLUT(built["output_file"]).lookup(
+        "GM", L=SMALL_LENGTHS[1], VSB=0.0, VDS=0.2, VGS=0.5
+    ) == pytest.approx(_marker(list(names).index("GM"), 1, 0, 2, 3)[1, 1])
+
+
 def test_another_device_path_is_read(tmp_path):
     raw = write_sweep(
         tmp_path / "sweep.raw",
