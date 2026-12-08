@@ -470,7 +470,9 @@ ngspice fills with its name, version and build date, and as `source`
 the profile it wrote the deck from, such as "ngspice deck written by
 moslut from the profile gf180mcu.toml", with the name and the SHA-256
 of the profile in `profile` and `profile_sha256`, so a table can be
-traced back to the exact profile that built it. A table built from a
+traced back to the exact profile that built it. The hash is taken with
+the lines of the profile ended in `\n`, so that a copy with the line
+endings of Windows (`\r\n`) gives the same one. A table built from a
 RAW file alone records the name of the RAW file with the title of its
 first plot as `source`, where any directory in the title is left out,
 and the Spectre path records Spectre's version line as `simulator` and

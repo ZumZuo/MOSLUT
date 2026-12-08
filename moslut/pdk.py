@@ -621,11 +621,14 @@ def load(name_or_path):
                 f"{', '.join(devices)}."
             )
 
+    # The hash is taken with the lines ended in "\n", so that a copy of
+    # the profile checked out or edited on Windows, where they end in
+    # "\r\n", has the same hash as it has on Linux.
     return Profile(
         name=str(pdk.get("name", path.stem)),
         description=str(pdk.get("description", "")),
         path=path,
-        sha256=hashlib.sha256(raw).hexdigest(),
+        sha256=hashlib.sha256(raw.replace(b"\r\n", b"\n")).hexdigest(),
         devices=devices,
         simulators=simulators,
         pdk_root=pdk.get("pdk_root"),

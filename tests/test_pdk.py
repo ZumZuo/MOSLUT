@@ -2,6 +2,7 @@
 The PDK profile: reading it, the grids it describes and its refusals.
 """
 
+import hashlib
 from pathlib import Path
 
 import pytest
@@ -86,6 +87,19 @@ def test_a_profile_reads_its_devices_and_simulators(tmp_path):
     assert pfet.VSB == (0.0,)
     assert pfet.temperature == 85.0
     assert len(pfet.VGS) == 34
+
+
+def test_a_profile_has_the_same_hash_with_the_line_endings_of_windows(tmp_path):
+    # Git on Windows checks a profile out with "\r\n" at the end of each
+    # line, as the editors there save it, and its hash has to be the one
+    # that a table built from it on Linux records.
+    unix = tmp_path / "unix.toml"
+    unix.write_bytes(PROFILE.encode("utf-8"))
+    windows = tmp_path / "windows.toml"
+    windows.write_bytes(PROFILE.replace("\n", "\r\n").encode("utf-8"))
+
+    assert pdk.load(windows).sha256 == pdk.load(unix).sha256
+    assert pdk.load(unix).sha256 == hashlib.sha256(unix.read_bytes()).hexdigest()
 
 
 def test_a_simulator_fills_in_the_library_and_names_the_model(tmp_path):
