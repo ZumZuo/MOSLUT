@@ -9,6 +9,7 @@ import gzip
 import os
 import pathlib
 import re
+import shlex
 import shutil
 import subprocess
 import warnings
@@ -1247,6 +1248,38 @@ def test_the_commands_write_a_deck_and_read_it(profile, tmp_path, capsys):
     assert status == 0
     assert "Wrote" in capsys.readouterr().out
     _assert_table(table, expected, "nfet")
+
+
+def test_the_read_command_in_the_readme_works_from_the_deck(tmp_path, monkeypatch, capsys):
+    # The layout of the README's recipe, where the profile is next to the
+    # deck's folder, and the folder has a space in its name.
+    (tmp_path / "my pdks").mkdir()
+    (tmp_path / "my pdks" / "mypdk.toml").write_text(_profile_text())
+    monkeypatch.chdir(tmp_path / "my pdks")
+
+    assert cli.main(
+        ["spectre", "deck", "mypdk.toml", "--device", "nfet_03v3", "--pdk-root",
+         "/pdk", "-o", "deck"]
+    ) == 0
+
+    folder = tmp_path / "my pdks" / "deck"
+    values, expected = _spectre_values("nfet")
+    _fabricate(folder, values, "nfet")
+
+    readme = (folder / "README.txt").read_text()
+    command = next(
+        line.strip() for line in readme.splitlines()
+        if line.strip().startswith("moslut spectre read")
+    )
+    arguments = shlex.split(command)
+
+    assert arguments[arguments.index("--profile") + 1] == str(tmp_path / "my pdks" / "mypdk.toml")
+
+    monkeypatch.chdir(folder)
+    capsys.readouterr()
+
+    assert cli.main(arguments[1:] + ["--dtype", "float64"]) == 0, capsys.readouterr().err
+    _assert_table(folder / "demo_nfet_03v3_typical.npz", expected, "nfet")
 
 
 def test_the_read_command_reports_a_problem_plainly(profile, tmp_path, capsys):

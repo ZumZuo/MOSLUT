@@ -581,10 +581,16 @@ def write_deck(profile, device, corner=None, pdk_root=None):
 
     files["run.sh"] = run
 
+    # The read command runs in the deck's folder on this machine, so it
+    # names the profile by its full path here rather than as it was
+    # given, which was relative to where this ran.
     files["README.txt"] = _README.format(
         device=device.name,
         profile=profile.name,
-        profile_arg=profile.path if profile.path else profile.name,
+        profile_arg=(
+            shlex.quote(str(Path(profile.path).resolve()))
+            if profile.path else profile.name
+        ),
         corner=corner,
         version=__version__,
         libraries="\n".join(
