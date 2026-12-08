@@ -1,0 +1,576 @@
+"""
+The rows of the Operating point and Matching tabs, with the bias in
+fields of its own, the line under the rows that says what each fact
+sets, and Also report, through the JSON API and the page's own source.
+
+These run against the synthetic databases, so they need no simulation
+data.
+"""
+
+import itertools
+import re
+
+import pytest
+
+from conftest import MINIMAL_ARRAYS, PELGROM, write_lut, write_reduced_lut
+
+from moslut import ui
+from moslut.calculator import ConstraintError
+from moslut.lut import MissingQuantity
+from moslut.ui import Api, Session, format_value
+from moslut.ui_page import PAGE
+
+
+def _api(directory, nfet="extended", pfet="extended"):
+    """
+    A session over one corner, where "extended" is a table that carries
+    everything and "minimal" one that carries only ID, gm and gds.
+    """
+
+    directory.mkdir(parents=True, exist_ok=True)
+
+    for device, kind in (("nfet", nfet), ("pfet", pfet)):
+        path = directory / f"gf180_{device}_3v3_typical.npz"
+
+        if kind == "extended":
+            write_lut(
+                path,
+                device_type=device,
+                model=f"synthetic_{device}",
+                extended=True,
+                constants=PELGROM[device],
+            )
+        else:
+            write_reduced_lut(
+                path, keep=MINIMAL_ARRAYS, device_type=device,
+                meta=PELGROM[device],
+            )
+
+    return Api(Session(directory, VDD=3.3))
+
+
+@pytest.fixture
+def api(tmp_path):
+    return _api(tmp_path / "tables")
+
+
+@pytest.fixture
+def mixed_api(tmp_path):
+    # The PFET table can't give gmb or any capacitance.
+    return _api(tmp_path / "mixed", "extended", "minimal")
+
+
+def _rows(lut, *facts, VDS=None, VSB="0"):
+    """The rows the page sends: the bias fields first, then the facts."""
+
+    bias = [
+        {"var": "VDS", "value": f"{lut.VDS[2]:.6g}" if VDS is None else VDS},
+        {"var": "VSB", "value": VSB},
+    ]
+
+    return bias + [{"var": var, "value": value} for var, value in facts]
+
+
+def _default(lut):
+    """The facts the Operating point tab opens with, and its spare row."""
+
+    return [
+        ("gm/ID", "15"), ("L", f"{lut.L[1]:.6g}"), ("ID", "100u"), ("", ""),
+    ]
+
+
+# ----------------------------------------------------------------------
+# The plan against the solver
+# ----------------------------------------------------------------------
+
+def _plan_agrees(api, payload):
+    """
+    Whether the line says what Calculate does: the line is "ok" when
+    Calculate gives a result or finds a value out of reach, and when it
+    isn't, what Calculate refuses with is in the line.
+    """
+
+    planned = api.plan(payload)
+
+    try:
+        api.calculate(payload)
+
+    except (ConstraintError, MissingQuantity) as error:
+        return not planned["ok"] and str(error) in planned["text"]
+
+    except ValueError as error:
+        if not planned["ok"]:
+            return str(error) in planned["text"]
+
+        # A value out of reach is the solve's to find, while anything
+        # wrong with a row is the line's to say.
+        kit = api.session.kit()
+
+        for _, lut in ui._devices_for(kit, payload.get("device") or "nfet"):
+            ui._given_from_rows(payload["rows"], lut)
+
+        return True
+
+    return planned["ok"]
+
+
+def test_the_line_says_what_calculate_does_with_any_rows(api):
+    lut = api.session.lut("nfet")
+    L = f"{lut.L[1]:.6g}"
+
+    pool = [
+        ("gm/ID", "12"), ("V*", "200m"), ("VGS", "1"), ("L", L),
+        ("gm_gds", "30"), ("ID", "20u"), ("W", "5u"),
+    ]
+
+    disagree = []
+    texts = set()
+
+    for size in range(1, 5):
+        for facts in itertools.combinations(pool, size):
+            payload = {"rows": _rows(lut, *facts)}
+
+            if not _plan_agrees(api, payload):
+                disagree.append([name for name, _ in facts])
+
+            texts.add(api.plan(payload)["text"].split(",")[0])
+
+    assert disagree == []
+    assert len(texts) > 10
+
+
+@pytest.mark.parametrize(
+    "facts",
+    [
+        # A comma list in one row, or in VDS or VSB, is one column per
+        # value, and the line reads its first.
+        [("gm/ID", "12"), ("L", "{L1}, {L2}"), ("ID", "20u")],
+        [("gm/ID", "10, 12, 14"), ("L", "{L1}"), ("ID", "20u")],
+        [("gm/ID", "12"), ("L", "{L1}"), ("ID", "10u, 20u")],
+        [("ID", "10u, 20u"), ("W", "5u"), ("L", "{L1}")],
+        [("gm/ID", "12"), ("ID", "10u, 20u")],
+        # Two lists are refused, as are a fact too many with a list.
+        [("gm/ID", "12"), ("L", "{L1}, {L2}"), ("ID", "10u, 20u")],
+        [("gm/ID", "12"), ("VGS", "1, 1.2"), ("L", "{L1}")],
+    ],
+)
+def test_the_line_reads_a_comma_list_as_calculate_does(api, facts):
+    lut = api.session.lut("nfet")
+    L1, L2 = (f"{value:.6g}" for value in lut.L[1:3])
+
+    facts = [
+        (name, value.format(L1=L1, L2=L2)) for name, value in facts
+    ]
+
+    assert _plan_agrees(api, {"rows": _rows(lut, *facts)})
+
+    # A list in the VDS field is one too.
+    payload = {"rows": _rows(lut, *facts, VDS="1, 1.5")}
+
+    assert _plan_agrees(api, payload)
+
+
+def test_the_line_names_a_quantity_the_table_lacks(mixed_api):
+    lut = mixed_api.session.lut("nfet")
+    pfet = mixed_api.session.lut("pfet")
+
+    payload = {
+        "device": "both",
+        "rows": _rows(lut, ("gm/ID", "12"), ("L", f"{lut.L[1]:.6g}"),
+                      ("gmb", "10u")),
+    }
+
+    planned = mixed_api.plan(payload)
+
+    # The PFET table can't give gmb, which the line says, along with
+    # what the facts set, as the NFET table can give it.
+    assert not planned["ok"]
+    assert planned["text"].startswith(
+        f"The {pfet.label} table does not carry gmb."
+    )
+    assert "gm/ID sets the gate, L the length and gmb the width." in (
+        planned["text"]
+    )
+    assert _plan_agrees(mixed_api, payload)
+
+    # On the NFET alone it is right.
+    assert mixed_api.plan({**payload, "device": "nfet"})["ok"]
+
+    for size in range(1, 4):
+        for facts in itertools.combinations(
+            [("gm/ID", "12"), ("L", f"{lut.L[1]:.6g}"), ("ID", "20u"),
+             ("gmb", "10u"), ("cgg", "50f")],
+            size,
+        ):
+            for device in ("nfet", "pfet", "both"):
+                assert _plan_agrees(
+                    mixed_api,
+                    {"device": device, "rows": _rows(lut, *facts)},
+                ), (device, facts)
+
+
+# ----------------------------------------------------------------------
+# What the line says
+# ----------------------------------------------------------------------
+
+@pytest.mark.parametrize(
+    "change, text",
+    [
+        # The rows the tab opens with, and the user's case, where the
+        # spare row is set to VGS and left empty.
+        ({}, "gm/ID sets the gate, L the length and ID the width."),
+        ({3: ("VGS", "")},
+         "gm/ID sets the gate, L the length and ID the width."),
+        # Another quantity in place of one of them.
+        ({0: ("V*", "150m")},
+         "V* sets the gate, L the length and ID the width."),
+        ({1: ("gm_gds", "30")},
+         "gm/ID sets the gate, gm_gds the length and ID the width."),
+        ({2: ("cgg", "50f")},
+         "gm/ID sets the gate, L the length and cgg the width."),
+        # A fact too many.
+        ({3: ("VGS", "1")},
+         "gm/ID and VGS both set the gate, so one of them should be left "
+         "empty."),
+        ({3: ("gm_gds", "30")},
+         "L and gm_gds both set the length, so one of them should be left "
+         "empty."),
+        ({3: ("V*", "150m")},
+         "gm/ID and V* both set the gate, so one of them should be left "
+         "empty."),
+        # A fact too few.
+        ({1: ("L", "")},
+         "gm/ID sets the gate and ID the width, while the length needs L "
+         "or a second quantity that doesn't depend on the width."),
+        ({0: ("", "")},
+         "L sets the length and ID the width, while the gate needs gm/ID, "
+         "V*, VGS or a quantity that doesn't depend on the width."),
+        # Two size facts are a ratio, which sets the gate.
+        # The first size fact sets the width, and the ratio is named in
+        # the order the two were typed.
+        ({0: ("W", "5u")},
+         "W with ID (a current density) sets the gate, L the length and "
+         "W the width."),
+        ({0: ("gm", "1m")},
+         "gm with ID (which is gm/ID) sets the gate, L the length and gm "
+         "the width."),
+    ],
+)
+def test_the_line_says_what_each_fact_sets(api, change, text):
+    lut = api.session.lut("nfet")
+    facts = _default(lut)
+
+    for index, fact in change.items():
+        facts[index] = fact
+
+    planned = api.plan({"rows": _rows(lut, *facts)})
+
+    assert planned["text"] == text
+    assert planned["ok"] == ("both" not in text and "needs" not in text)
+
+
+def test_the_line_says_the_width_is_the_characterised_one(api):
+    lut = api.session.lut("nfet")
+    facts = _default(lut)[:2]
+
+    planned = api.plan({"rows": _rows(lut, *facts)})
+    width = format_value("W", lut.W)
+
+    assert planned["ok"]
+    assert planned["text"] == (
+        f"gm/ID sets the gate and L the length. Nothing sets the width, so "
+        f"the currents and capacitances will be those of the characterised "
+        f"width, {width}."
+    )
+
+
+def test_an_empty_vsb_field_is_said_in_the_line_and_refused(api):
+    lut = api.session.lut("nfet")
+    payload = {"rows": _rows(lut, *_default(lut), VSB="")}
+
+    planned = api.plan(payload)
+
+    assert not planned["ok"]
+    assert planned["text"].startswith("VSB needs a value. gm/ID sets")
+
+    with pytest.raises(ConstraintError, match="^VSB needs a value.$"):
+        api.calculate(payload)
+
+
+def test_calculate_refuses_a_fact_too_many_as_the_line_says_it(api):
+    lut = api.session.lut("nfet")
+    facts = _default(lut)
+    facts[3] = ("VGS", "1")
+    payload = {"rows": _rows(lut, *facts)}
+
+    with pytest.raises(ConstraintError) as caught:
+        api.calculate(payload)
+
+    assert str(caught.value) == api.plan(payload)["text"]
+
+
+def test_the_bias_fields_give_the_numbers_the_bias_rows_did(api):
+    # The page sends the bias fields as two rows ahead of the facts,
+    # which is what a Python caller sends as well, so the result is the
+    # same whichever order they come in.
+    lut = api.session.lut("nfet")
+    facts = [{"var": v, "value": x} for v, x in _default(lut)]
+    bias = _rows(lut)
+
+    first = api.calculate({"rows": bias + facts})
+    old = api.calculate({"rows": facts[:2] + bias + facts[2:]})
+
+    assert first == old
+
+
+# ----------------------------------------------------------------------
+# Also report
+# ----------------------------------------------------------------------
+
+@pytest.mark.parametrize(
+    "entry, where",
+    [
+        ("2*ID/gm = 5",
+         "A quantity is set by choosing it in a row of What is known, "
+         "which for 2*ID/gm is V*."),
+        ("gm/gds=200",
+         "A quantity is set by choosing it in a row of What is known, "
+         "which for gm/gds is gm_gds."),
+        ("ID/W_eff >= 1",
+         "A quantity is set by choosing it in a row of What is known, "
+         "which for ID/W_eff is id_w."),
+        ("gm/ID = 15",
+         "A quantity is set by choosing it in a row of What is known."),
+        ("ft = 1G",
+         "A quantity is set by choosing it in a row of What is known."),
+        ("gm/cgd_tot = 1e10",
+         "A quantity is set by choosing it in a row of What is known."),
+        ("VSB = 0.3", "VSB is set in the Bias line."),
+    ],
+)
+def test_also_report_refuses_an_entry_that_sets_a_value(api, entry, where):
+    lut = api.session.lut("nfet")
+    payload = {
+        "rows": _rows(lut, *_default(lut)),
+        "expressions": f"gm/cgd_tot, {entry}",
+    }
+
+    message = (
+        f"Also report only reports values at the result, so it can't take "
+        f"'{entry}'. {where}"
+    )
+
+    with pytest.raises(ValueError) as caught:
+        api.calculate(payload)
+
+    assert str(caught.value) == message
+
+    # The page shows it under the field as it is typed, while the line
+    # under the rows is about the rows.
+    planned = api.plan(payload)
+
+    assert planned["expressions"] == message
+    assert planned["ok"]
+
+
+def test_also_report_is_refused_before_the_rows_are_solved(api):
+    # The user's case before the bias had fields of its own: VSB left
+    # without a value, and an equation in Also report, which is the
+    # one that was meant to set the point.
+    lut = api.session.lut("nfet")
+    facts = _default(lut)[:3] + [("VGS", "")]
+
+    with pytest.raises(ValueError, match="which for 2\\*ID/gm is V\\*"):
+        api.calculate({
+            "rows": _rows(lut, *facts, VSB=""),
+            "expressions": "2*ID/gm = 5",
+        })
+
+
+def test_also_report_still_reports_expressions(api):
+    lut = api.session.lut("nfet")
+    payload = {
+        "rows": _rows(lut, *_default(lut)),
+        "expressions": "gm/cgd_tot, 2*ID/gm",
+    }
+
+    assert api.plan(payload)["expressions"] is None
+
+    result = api.calculate(payload)
+    reported = result["sections"][0]
+
+    assert reported["title"] == "Expressions"
+    assert [row["label"] for row in reported["rows"]] == [
+        "gm/cgd_tot", "2*ID/gm",
+    ]
+
+
+# ----------------------------------------------------------------------
+# Matching
+# ----------------------------------------------------------------------
+
+def test_matching_has_the_same_line(api):
+    lut = api.session.lut("nfet")
+    rows = _rows(lut, ("gm/ID", "10"), ("ID", "20u"), ("", ""))
+
+    planned = api.plan({"tab": "matching", "device": "nfet", "rows": rows})
+
+    assert planned["ok"]
+    assert planned["text"] == (
+        "gm/ID sets the gate and ID the width at each length."
+    )
+
+    result = api.matching({"device": "nfet", "rows": rows, "target": "50"})
+
+    assert len(result["table"]) == len(lut.L)
+
+
+@pytest.mark.parametrize(
+    "facts, text",
+    [
+        ([("gm/ID", "10"), ("ID", "20u"), ("gm_gds", "30")],
+         "gm/ID and gm_gds both set the gate, as the length is swept, so "
+         "one of them should be left empty."),
+        ([("ID", "20u")],
+         "ID sets the width, while the gate needs gm/ID, V*, VGS or a "
+         "quantity that doesn't depend on the width."),
+    ],
+)
+def test_matching_refuses_a_miscount_as_its_line_says_it(api, facts, text):
+    lut = api.session.lut("nfet")
+    rows = _rows(lut, *facts)
+
+    planned = api.plan({"tab": "matching", "device": "nfet", "rows": rows})
+
+    assert not planned["ok"]
+    assert planned["text"] == text
+
+    with pytest.raises(ConstraintError) as caught:
+        api.matching({"device": "nfet", "rows": rows, "target": "50"})
+
+    assert str(caught.value) == text
+
+
+def test_matching_says_a_length_or_a_list_is_not_its_to_take(api):
+    lut = api.session.lut("nfet")
+
+    for facts, message in (
+        ([("gm/ID", "10"), ("ID", "20u"), ("L", "1u")],
+         "Matching chooses the length itself"),
+        ([("gm/ID", "10, 12"), ("ID", "20u")],
+         "gm/ID holds a list, but matching takes one value per row."),
+    ):
+        rows = _rows(lut, *facts)
+        planned = api.plan({"tab": "matching", "device": "nfet", "rows": rows})
+
+        assert message in planned["text"]
+
+        with pytest.raises(ValueError, match=re.escape(message)):
+            api.matching({"device": "nfet", "rows": rows, "target": "50"})
+
+
+# ----------------------------------------------------------------------
+# The page
+# ----------------------------------------------------------------------
+
+def _function(name):
+    """The text of one function of the page's script."""
+
+    start = PAGE.index(f"function {name}(")
+    end = PAGE.index("\n}\n", start)
+
+    return PAGE[start:end]
+
+
+def test_the_bias_has_fields_of_its_own_and_the_rows_no_longer_offer_it():
+    bias = _function("biasLine")
+
+    assert 'field({name: "VDS"' in bias and 'field({name: "VSB"' in bias
+
+    forms = _function("buildForms")
+
+    assert forms.count("biasLine(d.VDS)") == 2
+    assert '{var: "VDS"' not in forms and '{var: "VSB"' not in forms
+
+    # The rows the tabs open with, and a spare row on each.
+    assert re.search(
+        r'\{var: "gm/ID", value: "15"\},\s*\{var: "L", value: d\.L\},\s*'
+        r'\{var: "ID", value: "100u"\},\s*\{var: "", value: ""\},',
+        forms,
+    )
+    assert re.search(
+        r'\{var: "gm/ID", value: "10"\},\s*\{var: "ID", value: "20u"\},\s*'
+        r'\{var: "", value: ""\},',
+        forms,
+    )
+
+    assert 'const BIAS_FIELDS = ["VDS", "VSB"];' in PAGE
+    assert ".filter(v => !BIAS_FIELDS.includes(v))" in _function("factOptions")
+    assert '<option value=""${current ? "" : " selected"}>spare</option>' in (
+        _function("factOptions")
+    )
+
+
+def test_the_page_sends_the_bias_fields_as_rows():
+    assert (
+        'return [{var: "VDS", value: v.VDS}, {var: "VSB", value: v.VSB}, '
+        "...readRows(box)];" in _function("knownRows")
+    )
+    assert 'rows: knownRows("op-form", "op-rows")' in _function("runOp")
+    assert 'rows: knownRows("match-form", "match-rows")' in (
+        _function("runMatch")
+    )
+
+
+def test_the_page_asks_for_the_line_a_moment_after_a_change():
+    assert "setTimeout(() => showPlan(tab), 250)" in _function("askPlan")
+
+    shown = _function("showPlan")
+
+    assert 'api("plan"' in shown
+    assert "if (asked !== PLAN[tab].asked) return;" in shown
+
+    # The line and the hint are set as text, as they quote what was
+    # typed.
+    assert "line.textContent = r.text;" in shown
+    assert "hint.textContent = r.expressions || EXPRESSIONS_HINT;" in shown
+
+    forms = _function("buildForms")
+
+    assert 'addEventListener("input", () => askPlan(tab))' in forms
+    assert '<p class="plan" id="op-plan"></p>' in forms
+    assert '<p class="plan" id="match-plan"></p>' in forms
+
+
+def test_the_page_keeps_no_rows_from_an_earlier_visit():
+    # Nothing on the page is kept between visits, so no row naming VDS
+    # or VSB can come back from before the bias had fields of its own,
+    # and a row that names one is shown spare.
+    for keeper in ("localStorage", "sessionStorage", "indexedDB",
+                   "document.cookie", "history.", "location.hash",
+                   "location.search"):
+        assert keeper not in PAGE, keeper
+
+    assert "const spare = !row.var || BIAS_FIELDS.includes(row.var);" in (
+        _function("factRows")
+    )
+
+
+def test_the_help_says_how_the_rows_are_used():
+    help_op = PAGE[PAGE.index('<section id="tab-op"'):
+                   PAGE.index('<section id="tab-block"')]
+    help_match = PAGE[PAGE.index('<section id="tab-match"'):
+                      PAGE.index('<section id="tab-corner"')]
+
+    assert "its dropdown chooses the quantity" in help_op
+    assert "Three facts set the gate, the length and the width" in help_op
+    assert "A fact too many is refused" in help_op
+    assert "a row is emptied or changed" in help_op
+    assert "only reports them" in help_op
+    assert "<b>Bias</b>" in help_op and "<b>Bias</b>" in help_match
+    assert "dropdown chooses its quantity" in help_match
+
+    # The hint under Also report.
+    assert 'const EXPRESSIONS_HINT = "Only reported at the result, not set.";' in (
+        PAGE
+    )

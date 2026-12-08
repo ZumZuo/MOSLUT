@@ -2728,6 +2728,26 @@ def _given_from_rows(rows, lut):
     plain ValueError.
     """
 
+    given, varied, problems = _read_rows(rows, lut)
+
+    if problems:
+        raise problems[0][1]
+
+    return given, varied
+
+
+def _read_rows(rows, lut):
+    """
+    _given_from_rows() without the raising, for the plan of the rows.
+
+    Returns (given, varied, problems), where problems is [(name, error)]
+    in the order of the rows, of which _given_from_rows() raises the
+    first. A row whose name is wrong is left out, while a row whose
+    value is wrong (or is a range, or a second list) is kept with the
+    value 1, as what a fact sets doesn't depend on its value, so the
+    plan can still say what it sets.
+    """
+
     known = (
         set(SLOT_VARIABLES) | set(lut.available_quantities) | {"W_eff"}
     )
@@ -2735,11 +2755,21 @@ def _given_from_rows(rows, lut):
 
     given = []
     varied = None
+    problems = []
     seen = set()
 
     for row in rows or []:
         variable = (row.get("var") or "").strip()
-        kind, value = parse_slot(row.get("value"))
+
+        try:
+            kind, value = parse_slot(row.get("value"))
+
+        except ValueError as error:
+            if not variable:
+                continue
+
+            problems.append((variable, error))
+            kind, value = "wrong", 1.0
 
         if not variable or kind == "empty":
             continue
@@ -2755,51 +2785,70 @@ def _given_from_rows(rows, lut):
             )
 
             if problem is not None:
-                raise problem
+                problems.append((variable, problem))
+                continue
 
         elif variable not in known:
             if variable.lower() not in lowered:
                 missing = _missing(lut, variable)
 
-                if missing is not None:
-                    raise missing
-
-                raise ValueError(
-                    f"'{variable}' is not something a row can set."
-                )
+                problems.append((
+                    variable,
+                    missing if missing is not None else ValueError(
+                        f"'{variable}' is not something a row can set."
+                    ),
+                ))
+                continue
 
             variable = lowered[variable.lower()]
 
         if variable in seen:
-            raise ValueError(f"{variable} is set on two rows.")
+            problems.append(
+                (variable, ValueError(f"{variable} is set on two rows."))
+            )
+            continue
 
         seen.add(variable)
 
+        if kind == "wrong":
+            given.append((variable, value))
+            continue
+
         if kind == "range":
-            raise ValueError(
+            problems.append((variable, ValueError(
                 f"{variable} holds a range. A range is a sweep, and "
                 f"sweeps are drawn on the Plots tab. Here give one "
                 f"value, or a comma list for one column per value."
-            )
+            )))
+            given.append((variable, 1.0))
+            continue
 
         values = value if kind == "list" else [value]
 
         if variable in _CHECKED_ROWS:
-            values = [_sane(variable, one) for one in values]
+            try:
+                values = [_sane(variable, one) for one in values]
+
+            except ValueError as error:
+                problems.append((variable, error))
+                given.append((variable, 1.0))
+                continue
 
         if kind == "list":
             if varied is not None:
-                raise ValueError(
+                problems.append((variable, ValueError(
                     f"{varied[0]} and {variable} both hold lists, but "
                     f"only one row can, and each of its values becomes "
                     f"a column."
-                )
+                )))
+                given.append((variable, values[0]))
+                continue
 
             varied = (variable, values)
         else:
             given.append((variable, values[0]))
 
-    return given, varied
+    return given, varied, problems
 
 
 def _row_key(variable):
@@ -2817,8 +2866,14 @@ def _calculate_cases(kit, device, rows, *, use_valid=False):
     devices = _devices_for(kit, device or "nfet")
     cases = []
 
-    for label, lut in devices:
-        given, varied = _given_from_rows(rows, lut)
+    # Every device's rows are read before anything is solved, so a row
+    # that the PFET's table can't give is refused as such, rather than
+    # after the NFET finds a value out of its reach.
+    read = [
+        (label, lut, *_given_from_rows(rows, lut)) for label, lut in devices
+    ]
+
+    for label, lut, given, varied in read:
         values = varied[1] if varied else [None]
 
         for value in values:
@@ -3392,7 +3447,122 @@ def _calculation_report(cases, expressions=()):
     }
 
 
-def _expressions_from(payload):
+# Also report reads quantities off the result and sets nothing, so an
+# entry that sets one, such as "2*ID/gm = 5", is refused, and the
+# message says where it can be set instead. These are the quantities a
+# row offers that an expression may well be written for.
+_ROW_FORMULAS = (
+    ("gm/ID", "gm/ID"),
+    ("V*", "2*ID/gm"),
+    ("gm_gds", "gm/gds"),
+    ("gds_id", "gds/ID"),
+    ("gmb_gm", "gmb/gm"),
+    ("id_w", "ID/W_eff"),
+    ("gm_w", "gm/W_eff"),
+    ("gds_w", "gds/W_eff"),
+    ("cgg_w", "cgg/W_eff"),
+    ("ro", "1/gds"),
+)
+
+_ROW_ALIASES = {"gm_id": "gm/ID", "vstar": "V*"}
+
+_SETS_A_VALUE = re.compile(r"[=<>]")
+
+
+def _same_expression(first, second):
+    """
+    Whether two expressions are the same quantity, which we try at two
+    points rather than by algebra, as depends_on_width() does.
+    """
+
+    names = {name.lower() for name in plotting.expression_names("=" + first)}
+    other = {name.lower() for name in plotting.expression_names("=" + second)}
+
+    if names != other:
+        return False
+
+    for start in (1.3, 2.9):
+        values = {
+            name: start + 0.7 * index
+            for index, name in enumerate(sorted(names))
+        }
+
+        one = plotting.evaluate_expression("=" + first, values)
+        two = plotting.evaluate_expression("=" + second, values)
+
+        if not (
+            np.isfinite(one) and np.isfinite(two)
+            and np.isclose(one, two, rtol=1e-9, atol=0.0)
+        ):
+            return False
+
+    return True
+
+
+def _row_quantity(text, lut=None):
+    """
+    The quantity a row offers that `text` is, such as V* for 2*ID/gm,
+    or None when it is none we know of.
+    """
+
+    lowered = text.lower()
+
+    for name in SLOT_VARIABLES:
+        if lowered == name.lower():
+            return name
+
+    if lowered in _ROW_ALIASES:
+        return _ROW_ALIASES[lowered]
+
+    try:
+        names = plotting.expression_names("=" + text)
+
+    except ValueError:
+        return None
+
+    for name, formula in _ROW_FORMULAS:
+        if _same_expression(text, formula):
+            return name
+
+    if names == [text] and lut is not None and lut.knows(text):
+        return text
+
+    return None
+
+
+def _refuse_a_setting(text, lut=None):
+    """
+    Refuse an entry of Also report that sets a value rather than asks
+    for one, such as "2*ID/gm = 5", saying where it can be set.
+    """
+
+    if not _SETS_A_VALUE.search(text):
+        return
+
+    left = _SETS_A_VALUE.split(text, maxsplit=1)[0].strip()
+    quantity = _row_quantity(left, lut) if left else None
+
+    message = (
+        f"Also report only reports values at the result, so it can't "
+        f"take '{text}'."
+    )
+
+    if quantity in ("VDS", "VSB"):
+        message += f" {quantity} is set in the Bias line."
+    elif quantity is None or quantity.lower() == left.lower():
+        message += (
+            " A quantity is set by choosing it in a row of What is known."
+        )
+    else:
+        message += (
+            f" A quantity is set by choosing it in a row of What is "
+            f"known, which for {left} is {quantity}."
+        )
+
+    raise ValueError(message)
+
+
+def _expressions_from(payload, lut=None):
     raw = payload.get("expressions") or []
 
     if isinstance(raw, str):
@@ -3405,9 +3575,266 @@ def _expressions_from(payload):
     ]
 
     for expression in expressions:
+        _refuse_a_setting(expression, lut)
         plotting.expression_names("=" + expression)
 
     return expressions
+
+
+# ----------------------------------------------------------------------
+# The plan of the rows
+#
+# The line under the rows of the Operating point and Matching tabs says
+# what each fact sets, the gate, the length and the width, or which
+# facts compete and what is missing, as the rows are typed. It takes
+# the calculator's own reading of the facts (calculator.plan), so it
+# says what Calculate would do, and only the wording is the page's.
+# ----------------------------------------------------------------------
+
+_PLAN_NEEDS = {
+    "gate": (
+        "the gate needs gm/ID, V*, VGS or a quantity that doesn't depend "
+        "on the width"
+    ),
+    "length": (
+        "the length needs L or a second quantity that doesn't depend on "
+        "the width"
+    ),
+    "gate and length": (
+        "the gate and the length need two of L, VGS, gm/ID, V* or a "
+        "quantity that doesn't depend on the width"
+    ),
+}
+
+
+def _plan_label(label, planned):
+    """A fact as the line names it, as typed in its row."""
+
+    pair = planned["pairs"].get(label)
+
+    if pair is None:
+        return label
+
+    first, second = pair
+    both = {first, second}
+
+    if both in ({"ID", "W"}, {"ID", "W_eff"}):
+        what = "a current density"
+    elif both == {"gm", "ID"}:
+        what = "which is gm/ID"
+    else:
+        what = "their ratio"
+
+    return f"{first} with {second} ({what})"
+
+
+def _plan_clauses(clauses):
+    """["A sets the gate", "B the length", "C the width"] as one clause."""
+
+    if len(clauses) == 1:
+        return clauses[0]
+
+    # A first clause with "and" in it already takes a comma before the
+    # next "and", so that the two don't run together.
+    last = ", and " if " and " in clauses[0] and len(clauses) == 2 else " and "
+
+    return ", ".join(clauses[:-1]) + last + clauses[-1]
+
+
+def _plan_sentence(planned, matching):
+    """What the facts set, or which compete, as one sentence."""
+
+    def name(label):
+        return _plan_label(label, planned)
+
+    status = planned["status"]
+
+    if status == "too many" and matching:
+        # The length is the sweep's, so every other fact competes for
+        # the gate.
+        competing = [
+            name(label) for label in planned["entries"] if label != "L"
+        ]
+        extra = len(competing) - 1
+        together = "both" if len(competing) == 2 else "all"
+
+        return (
+            f"{_spoken(competing)} {together} set the gate, as the length "
+            f"is swept, so {_counted(extra)} of them should be left empty."
+        )
+
+    if status == "too many":
+        competing = [name(label) for label in planned["competing"]]
+        extra = planned["extra"]
+
+        if planned["slot"] == "gate and length":
+            return (
+                f"{_spoken(competing)} are {_counted(len(competing))} "
+                f"facts for the gate and the length, which take two, so "
+                f"{_counted(extra)} of them should be left empty."
+            )
+
+        together = "both" if len(competing) == 2 else "all"
+
+        return (
+            f"{_spoken(competing)} {together} set the {planned['slot']}, "
+            f"so {_counted(extra)} of them should be left empty."
+        )
+
+    clauses = []
+
+    if planned["together"]:
+        first, second = (name(label) for label in planned["together"])
+        clauses.append(
+            f"{first} and {second} together set the gate and the length"
+        )
+    else:
+        if planned["gate"]:
+            clauses.append(f"{name(planned['gate'][0])} sets the gate")
+
+        if planned["length"] and not matching:
+            verb = " sets" if not clauses else ""
+            clauses.append(f"{name(planned['length'][0])}{verb} the length")
+
+    if planned["width"]:
+        verb = " sets" if not clauses else ""
+        clauses.append(f"{name(planned['width'])}{verb} the width")
+
+    sentence = _plan_clauses(clauses) if clauses else ""
+
+    if matching and sentence and status == "ok":
+        sentence += " at each length"
+
+    if status == "too few":
+        needs = _PLAN_NEEDS[planned["needs"]]
+        sentence = (
+            f"{sentence}, while {needs}" if sentence
+            else needs[0].upper() + needs[1:]
+        )
+
+    return sentence + "." if sentence else ""
+
+
+def _counted(count):
+    return calculator._count_word(count)
+
+
+def _plans(kit, payload, matching):
+    """
+    The calculator's plan of a form's rows for each device, as
+    [(label, lut, plan)], with what is wrong with any row among its
+    problems.
+    """
+
+    plans = []
+
+    for label, lut in _devices_for(kit, payload.get("device") or "nfet"):
+        given, varied, problems = _read_rows(payload.get("rows"), lut)
+
+        if varied is not None:
+            # calculate() puts the listed row last, which matters when
+            # it is the first of two size facts.
+            given.append((varied[0], varied[1][0]))
+
+            if matching:
+                problems.append((varied[0], ValueError(
+                    f"{varied[0]} holds a list, but matching takes one "
+                    f"value per row."
+                )))
+
+        if matching:
+            if any(name == "L" for name, _ in given):
+                problems.append(("L", ValueError(
+                    "Matching chooses the length itself, so leave L out "
+                    "of the rows."
+                )))
+
+            given = [fact for fact in given if fact[0] != "L"]
+            given.append(("L", float(lut.L[0])))
+
+        planned = calculator.plan(lut, given)
+        planned["problems"] = [
+            (name, str(error)) for name, error in problems
+        ] + planned["problems"]
+
+        plans.append((label, lut, planned))
+
+    return plans
+
+
+def _refuse_a_miscount(plans, matching):
+    """
+    Refuse facts that are one too many or too few, in the words of the
+    line under the rows, before anything is solved. Anything else that
+    is wrong is left to the solve, which says it in its own words.
+    """
+
+    for _, _, planned in plans:
+        if not planned["problems"] and planned["status"] != "ok":
+            raise calculator.ConstraintError(
+                _plan_sentence(planned, matching)
+            )
+
+
+def _plan_text(plans, matching):
+    """
+    The line under the rows, from one plan per device, and whether it
+    says that Calculate would go ahead.
+    """
+
+    problems = []
+
+    for _, _, planned in plans:
+        for _, message in planned["problems"]:
+            if message not in problems:
+                problems.append(message)
+
+    sentences = []
+
+    for _, _, planned in plans:
+        sentence = _plan_sentence(planned, matching)
+
+        if sentence and sentence not in sentences:
+            sentences.append(sentence)
+
+    if len(sentences) > 1:
+        sentences = [
+            f"{label}: {_plan_sentence(planned, matching)}"
+            for label, _, planned in plans
+        ]
+
+    parts = problems + sentences
+
+    if all(
+        planned["width"] is None and planned["status"] != "too many"
+        for _, _, planned in plans
+    ):
+        widths = []
+
+        for label, lut, _ in plans:
+            width = format_value("W", float(lut.W))
+
+            if width not in (shown for _, shown in widths):
+                widths.append((label, width))
+
+        if len(widths) == 1:
+            width = widths[0][1]
+        else:
+            width = _spoken(f"{shown} ({label})" for label, shown in widths)
+
+        parts.append(
+            f"Nothing sets the width, so W is the characterised {width} at "
+            f"every length."
+            if matching else
+            f"Nothing sets the width, so the currents and capacitances "
+            f"will be those of the characterised width, {width}."
+        )
+
+    ok = not problems and all(
+        planned["status"] == "ok" for _, _, planned in plans
+    )
+
+    return ok, " ".join(parts)
 
 
 class Api:
@@ -3424,6 +3851,12 @@ class Api:
     def calculate(self, payload):
         kit = self.session.kit(payload.get("corner"))
 
+        # An entry of Also report that sets a value is refused before
+        # the solve, as it is what was meant to set the point, and so is
+        # a fact too many or too few.
+        expressions = _expressions_from(payload, kit.device("nfet"))
+        _refuse_a_miscount(_plans(kit, payload, matching=False), False)
+
         cases = _calculate_cases(
             kit,
             payload.get("device"),
@@ -3431,7 +3864,43 @@ class Api:
             use_valid=bool(payload.get("use_valid")),
         )
 
-        return _calculation_report(cases, _expressions_from(payload))
+        return _calculation_report(cases, expressions)
+
+    def plan(self, payload):
+        """
+        What each row sets, read as the calculator reads it but without
+        solving anything, for the line under the rows, which the page
+        asks for again as the rows change.
+
+        The payload is that of calculate (or of matching, with "tab"
+        set to "matching", where the length is swept). Returns "ok",
+        which is whether Calculate would go ahead as far as the facts
+        go, "text", which is the line, "expressions", which is what is
+        wrong with Also report or None, and "devices", which is the
+        calculator's plan for each device.
+        """
+
+        kit = self.session.kit(payload.get("corner"))
+        matching = payload.get("tab") == "matching"
+        plans = _plans(kit, payload, matching)
+
+        ok, text = _plan_text(plans, matching)
+
+        try:
+            _expressions_from(payload, kit.device("nfet"))
+            expressions = None
+
+        except ValueError as error:
+            expressions = str(error)
+
+        return {
+            "ok": ok,
+            "text": text,
+            "expressions": expressions,
+            "devices": [
+                {"device": label, **planned} for label, _, planned in plans
+            ],
+        }
 
     def block(self, payload):
         name = payload.get("block", "ota_5t")
@@ -3564,6 +4033,13 @@ class Api:
         if not target > 0:
             raise ValueError("The mismatch budget must be positive.")
 
+        # A fact too many or too few is the same at every length, so it
+        # is refused before the sweep, in the words of the line under the
+        # rows, which say that the length is swept.
+        _refuse_a_miscount(
+            _plans(kit, {**payload, "device": device}, matching=True), True
+        )
+
         table = []
         width_given = True
 
@@ -3574,16 +4050,10 @@ class Api:
                     use_valid=bool(payload.get("use_valid")),
                 )
 
-            except MissingQuantity:
+            except (MissingQuantity, calculator.ConstraintError):
                 # The table lacks it at every length, not just this one,
-                # and it is checked before the ConstraintError below, as
-                # calculator.MissingFact is both.
+                # or the facts can't fix a point at any length.
                 raise
-
-            except calculator.ConstraintError as error:
-                raise ValueError(
-                    f"{error} (L is supplied by the sweep.)"
-                ) from error
 
             except ValueError:
                 continue

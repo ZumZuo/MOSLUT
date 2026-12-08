@@ -501,6 +501,26 @@ PAGE = r"""<!doctype html>
 
   .oprow input { flex: 1 1 0; min-width: 0; }
 
+  /* A row with no quantity chosen is spare, and is not used. */
+  .oprow.spare select { color: var(--muted); font-style: italic; }
+  .oprow.spare input { background: #ffffff; }
+
+  /* VDS and VSB, side by side above the facts. */
+  .bias { display: flex; gap: 8px; }
+  .bias label { flex: 1 1 0; min-width: 0; margin-bottom: 4px; }
+
+  /* What each fact sets, under the rows, as the rows change. */
+  .plan {
+    margin: 2px 0 12px;
+    font-size: 13.5px;
+    font-style: italic;
+    line-height: 1.45;
+    color: var(--green-deep);
+  }
+
+  .plan.wrong { color: var(--warn); }
+  label span.hint.wrong { color: var(--warn); }
+
   .qfilter { margin-bottom: 6px; }
 
   .qlist {
@@ -660,13 +680,15 @@ PAGE = r"""<!doctype html>
       <div class="panel">
         <h2>Operating point</h2>
         <details class="help"><summary>How to use this tab</summary><ul>
-          <li>Each row names something known about the device and holds its value, and everything else is worked out. Values take suffixes as in SPICE (<b>10u</b>, <b>817m</b>, <b>1.5Meg</b>), and an empty row is not used.</li>
-          <li><b>VDS</b> and <b>VSB</b> are always needed, and three more facts then fix the gate, the length and the width, such as gm/ID, L and ID, or gm/ID, L and C<sub>gg</sub> to size by capacitance, or ID, W and VGS, where L is solved.</li>
+          <li><b>VDS</b> and <b>VSB</b> are given under <b>Bias</b>, where VSB is 0 for a source tied to the body.</li>
+          <li>Each row of <b>What is known</b> holds one fact about the device, where its dropdown chooses the quantity and the field beside it holds the value, and everything else is worked out. Values take suffixes as in SPICE (<b>10u</b>, <b>817m</b>, <b>1.5Meg</b>), and a row left empty or spare is not used.</li>
+          <li>Three facts set the gate, the length and the width, such as gm/ID, L and ID, or gm/ID, L and C<sub>gg</sub> to size by capacitance, or ID, W and VGS, where L is solved. The line under the rows says what each fact sets as they are typed.</li>
+          <li>A fact too many is refused, as the gate, the length and the width take three, so to use another quantity a row is emptied or changed, for example gm/ID changed to <b>V*</b> or to <b>gm_gds</b>.</li>
           <li>The gate is set by gm/ID, V*, VGS, or any quantity that does not depend on width (gm_gds, ft, id_w, ...). The length is set by L, or by a second such quantity, in which case L is solved (so gm/ID with gm_gds finds the length for an intrinsic gain).</li>
           <li>The width is set by any one quantity that scales with it (ID, W, gm, gds, cgg, ro, ...), and a second one counts as their ratio, which has no width in it, so ID with W fixes the current density and gm with ID is gm/ID.</li>
           <li>If the width is left out, the currents, conductances and capacitances are those of the characterised device, and the result says so.</li>
-          <li>A comma list in one row gives one column per value. Setting the device to <b>both</b> puts the NFET and the PFET side by side with an N/P column, where at the same gm/ID and ID their g<sub>m</sub> is the same and the columns show what differs.</li>
-          <li><b>Also report</b> evaluates expressions at the result, separated by commas (such as <b>gm/cgd_tot</b>, <b>2*ID/gm</b>), and the rows tagged <i>given</i> and <i>solved</i> show what was typed and what was found.</li>
+          <li>A comma list in one row, or in VDS or VSB, gives one column per value. Setting the device to <b>both</b> puts the NFET and the PFET side by side with an N/P column, where at the same gm/ID and ID their g<sub>m</sub> is the same and the columns show what differs.</li>
+          <li><b>Also report</b> evaluates expressions at the result, separated by commas (such as <b>gm/cgd_tot</b>, <b>2*ID/gm</b>), and only reports them, so to set one its quantity is chosen in a row instead (2*ID/gm is V*). The rows of the result tagged <i>given</i> and <i>solved</i> show what was typed and what was found.</li>
           <li>cgd, cgs and the rest of the intrinsic matrix are the charge-model terms, where cgd is about zero in saturation. The <b>_tot</b> quantities include the overlap or junction part and are the physical capacitances.</li>
           <li>When a target is met at two gate voltages or two lengths, the lower gate or the shorter length is used and a note lists the others, so VGS or L can be pinned to choose between them.</li>
         </ul></details>
@@ -744,7 +766,7 @@ PAGE = r"""<!doctype html>
       <div class="panel">
         <h2>Matching</h2>
         <details class="help"><summary>How to use this tab</summary><ul>
-          <li>Describe the device as on <b>Operating point</b> but without L, which is VDS, VSB, the gate (gm/ID, V*, VGS, ...) and the size (ID, W, gm, ...).</li>
+          <li><b>VDS</b> and <b>VSB</b> are given under <b>Bias</b>, and the rows describe the device as on <b>Operating point</b> but without L, which is the gate (gm/ID, V*, VGS, ...) and the size (ID, W, gm, ...), where each row's dropdown chooses its quantity. The line under the rows says what each one sets.</li>
           <li>Every characterised length is tried, with the gate and the width solved at each as the rows say, and the shortest one whose σ(I<sub>D</sub>)/I<sub>D</sub> meets the <b>mismatch budget</b> is chosen, with the whole trade tabulated beneath.</li>
           <li>With the device held at a current and a gm/ID, the width follows the length, so the gate area, and with it the mismatch, depends on L alone.</li>
           <li>The figure is for a single device, and a matched pair is √2 worse.</li>
@@ -820,7 +842,8 @@ async function api(action, payload) {
 
 function field(f) {
   const unit = f.unit ? ` <span class="unit">[${f.unit}]</span>` : "";
-  const hint = f.hint ? `<span class="hint">${f.hint}</span>` : "";
+  const hint = f.hint
+    ? `<span class="hint"${f.hintId ? ` id="${f.hintId}"` : ""}>${f.hint}</span>` : "";
 
   if (f.type === "choice" || f.type === "choices") {
     const chosen = f.type === "choices"
@@ -971,45 +994,68 @@ function deviceDefaults() {
   };
 }
 
+// What the hint under Also report says until there is something wrong
+// with what it holds.
+const EXPRESSIONS_HINT = "Only reported at the result, not set.";
+
+// VDS and VSB have fields of their own, apart from the facts, as every
+// operating point needs both of them and neither is a fact to choose.
+function biasLine(VDS) {
+  return `<h3 class="charts">Bias</h3><div class="bias">` +
+    field({name: "VDS", label: "VDS", unit: "V", type: "text",
+           default: String(VDS), placeholder: "value"}) +
+    field({name: "VSB", label: "VSB", unit: "V", type: "text",
+           default: "0", placeholder: "value"}) + `</div>`;
+}
+
 function buildForms() {
   const d = deviceDefaults();
 
   el("op-form").innerHTML =
     field({name: "device", label: "Device", type: "choice",
            options: ["nfet", "pfet", "both"]}) +
+    biasLine(d.VDS) +
     `<h3 class="charts">What is known</h3>
      <div id="op-rows">` + factRows([
       {var: "gm/ID", value: "15"},
       {var: "L", value: d.L},
-      {var: "VDS", value: String(d.VDS)},
-      {var: "VSB", value: "0"},
       {var: "ID", value: "100u"},
-    ]) + `</div>` +
+      {var: "", value: ""},
+    ]) + `</div><p class="plan" id="op-plan"></p>` +
     field({name: "expressions", label: "Also report", type: "text",
-           placeholder: "gm/cgd_tot, 2*ID/gm"}) +
+           placeholder: "gm/cgd_tot, 2*ID/gm", hint: EXPRESSIONS_HINT,
+           hintId: "op-expressions-hint"}) +
     field({name: "use_valid", label: "Restrict to valid region", type: "choice",
            options: ["no", "yes"]}) + cornerField();
 
   el("match-form").innerHTML =
     field({name: "device", label: "Device", type: "choice", options: ["nfet", "pfet"]}) +
+    biasLine(d.VDS) +
     `<h3 class="charts">The device, less its length</h3>
      <div id="match-rows">` + factRows([
       {var: "gm/ID", value: "10"},
       {var: "ID", value: "20u"},
-      {var: "VDS", value: String(d.VDS)},
-      {var: "VSB", value: "0"},
-    ]) + `</div>` +
+      {var: "", value: ""},
+    ]) + `</div><p class="plan" id="match-plan"></p>` +
     field({name: "target", label: "Mismatch budget", type: "number", unit: "%", default: 2}) +
     cornerField();
 
   // A form offers what its own device's tables carry, so choosing the
-  // other device builds its rows again with that device's list.
-  [["op-form", "op-rows"], ["match-form", "match-rows"]].forEach(([f, box]) => {
-    el(f).addEventListener("change", event => {
-      if (!event.target.closest('[data-name="device"]')) return;
-      el(box).innerHTML = factRows(readRows(box), event.target.value);
+  // other device builds its rows again with that device's list. Any
+  // change asks for the line under the rows again.
+  [["op-form", "op-rows", "op"], ["match-form", "match-rows", "match"]].forEach(
+    ([f, box, tab]) => {
+      el(f).addEventListener("change", event => {
+        if (event.target.closest('[data-name="device"]')) {
+          el(box).innerHTML = factRows(readRows(box), event.target.value);
+        } else if (event.target.matches("[data-var]")) {
+          spareOrNot(event.target);
+        }
+        askPlan(tab);
+      });
+      el(f).addEventListener("input", () => askPlan(tab));
+      askPlan(tab);
     });
-  });
 
   initPlotTab(STATE.slot_variables || [], d, {
     nfet: STATE.devices.nfet.ranges, pfet: STATE.devices.pfet.ranges,
@@ -1060,12 +1106,17 @@ function quantitiesFor(device) {
   return either;
 }
 
+// The bias has fields of its own on these tabs, so a row offers
+// everything else, and its first choice leaves it spare.
+const BIAS_FIELDS = ["VDS", "VSB"];
+
 function factOptions(current, device) {
-  const slots = STATE.slot_variables && STATE.slot_variables.length
+  const slots = (STATE.slot_variables && STATE.slot_variables.length
     ? STATE.slot_variables
-    : ["gm/ID", "V*", "VGS", "ID", "W", "L", "VDS", "VSB"];
+    : ["gm/ID", "V*", "VGS", "ID", "W", "L", "VDS", "VSB"]
+  ).filter(v => !BIAS_FIELDS.includes(v));
   const others = quantitiesFor(device || "nfet").filter(
-    q => !slots.includes(q) && q !== "W_eff");
+    q => !slots.includes(q) && !BIAS_FIELDS.includes(q) && q !== "W_eff");
   // A row keeps what it names when the device changes, and the server
   // says if the new device's table lacks it.
   if (current && !slots.includes(current) && !others.includes(current)) {
@@ -1073,18 +1124,82 @@ function factOptions(current, device) {
   }
   const option = v => `<option${v === current ? " selected" : ""}>${v}</option>`;
 
-  return `<optgroup label="bias and size">` + slots.map(option).join("") +
+  return `<option value=""${current ? "" : " selected"}>spare</option>` +
+    `<optgroup label="gate, length and size">` + slots.map(option).join("") +
     `</optgroup><optgroup label="any quantity">` +
     others.map(option).join("") + `</optgroup>`;
 }
 
+const VALUE_PLACEHOLDER = "value, or a comma list";
+
+// A row with no quantity chosen is spare, and its field waits for one.
+// A row that named VDS or VSB comes back spare, as those have fields of
+// their own.
 function factRows(list, device) {
-  return list.map((row, i) =>
-    `<div class="oprow">
-      <select data-var="${i}">${factOptions(row.var, device)}</select>
+  return list.map((row, i) => {
+    const spare = !row.var || BIAS_FIELDS.includes(row.var);
+    return `<div class="oprow${spare ? " spare" : ""}">
+      <select data-var="${i}">${factOptions(spare ? "" : row.var, device)}</select>
       <input type="text" data-val="${i}" value="${escapeHtml(row.value)}"
-        placeholder="value, or a comma list">
-    </div>`).join("");
+        placeholder="${spare ? "spare" : VALUE_PLACEHOLDER}"${spare ? " disabled" : ""}>
+    </div>`;
+  }).join("");
+}
+
+function spareOrNot(select) {
+  const row = select.closest(".oprow");
+  const input = row.querySelector("input");
+  const spare = !select.value;
+  row.classList.toggle("spare", spare);
+  input.disabled = spare;
+  input.placeholder = spare ? "spare" : VALUE_PLACEHOLDER;
+}
+
+// What a request carries: the bias fields as two rows ahead of the
+// facts, which is how the server and Python callers take them.
+function knownRows(form, box) {
+  const v = readForm(form);
+  return [{var: "VDS", value: v.VDS}, {var: "VSB", value: v.VSB}, ...readRows(box)];
+}
+
+// The line under the rows says what each fact sets, as the server's
+// calculator reads them, and is asked for again a moment after the
+// form stops changing. A slow answer to an earlier request is not shown
+// over a newer one.
+const PLAN = {op: {timer: null, asked: 0}, match: {timer: null, asked: 0}};
+
+function askPlan(tab) {
+  clearTimeout(PLAN[tab].timer);
+  PLAN[tab].timer = setTimeout(() => showPlan(tab), 250);
+}
+
+async function showPlan(tab) {
+  const [form, box] = tab === "op" ? ["op-form", "op-rows"] : ["match-form", "match-rows"];
+  const asked = ++PLAN[tab].asked;
+  const v = readForm(form);
+  let r;
+
+  try {
+    r = await api("plan", {
+      tab: tab === "op" ? "op" : "matching",
+      device: v.device, corner: v.corner,
+      rows: knownRows(form, box), expressions: v.expressions || "",
+    });
+  } catch (e) {
+    r = {ok: false, text: e.message, expressions: null};
+  }
+
+  if (asked !== PLAN[tab].asked) return;
+
+  const line = el(tab + "-plan");
+  line.textContent = r.text;
+  line.className = "plan" + (r.ok ? "" : " wrong");
+
+  if (tab === "op") {
+    const hint = el("op-expressions-hint");
+    hint.textContent = r.expressions || EXPRESSIONS_HINT;
+    hint.className = "hint" + (r.expressions ? " wrong" : "");
+  }
 }
 
 function readRows(container) {
@@ -1137,7 +1252,7 @@ async function runOp() {
       corner: v.corner,
       use_valid: v.use_valid === "yes",
       expressions: v.expressions,
-      rows: readRows("op-rows"),
+      rows: knownRows("op-form", "op-rows"),
     });
     el("op-out").innerHTML = report(r);
   } catch (e) { fail("op-out", e); }
@@ -2244,8 +2359,11 @@ async function runPlot() {
 async function runMatch() {
   busy("match-out");
   try {
-    const r = await api("matching",
-      {...readForm("match-form"), rows: readRows("match-rows")});
+    const v = readForm("match-form");
+    const r = await api("matching", {
+      device: v.device, corner: v.corner, target: v.target,
+      rows: knownRows("match-form", "match-rows"),
+    });
     const head = r.columns.map(c =>
       `<th>${c.label}${c.unit ? ` <span class="unit">[${c.unit}]</span>` : ""}` +
       `${c.note ? ` <span class="at">${c.note}</span>` : ""}</th>`).join("");
