@@ -134,8 +134,6 @@ def _in_the_locale_encoding(call):
     if name in ("read_text", "write_text"):
         return True
 
-    # Only the built-in open(), as the open() of a zip archive or of the
-    # web browser takes no encoding.
     if name == "open" and isinstance(call.func, ast.Name):
         mode = call.args[1] if len(call.args) > 1 else keywords.get("mode")
 
@@ -145,7 +143,48 @@ def _in_the_locale_encoding(call):
             and "b" in mode.value
         )
 
+    # The open() of a Path takes its mode first, while the open() of a
+    # zip archive takes the name of an entry and that of the web browser
+    # a URL, so a call is only taken to open text when it is given a
+    # mode, and one without "b".
+    if name == "open":
+        mode = call.args[0] if call.args else keywords.get("mode")
+
+        return (
+            isinstance(mode, ast.Constant)
+            and isinstance(mode.value, str)
+            and set(mode.value) <= set("rwxat+")
+        )
+
     return "text" in keywords or "universal_newlines" in keywords
+
+
+@pytest.mark.parametrize(
+    "source, flagged",
+    [
+        ("open(path)", True),
+        ("open(path, 'w')", True),
+        ("open(path, 'rb')", False),
+        ("open(path, 'w', encoding='utf-8')", False),
+        ("Path(path).open('w')", True),
+        ("path.open(mode='r')", True),
+        ("path.open('rb')", False),
+        ("path.open(mode='wb')", False),
+        ("path.open('w', encoding='utf-8')", False),
+        ("archive.open(entry)", False),
+        ("archive.open('README.txt')", False),
+        ("webbrowser.open(url)", False),
+        ("path.read_text()", True),
+        ("path.write_text(text, encoding='utf-8')", False),
+        ("subprocess.run(command, text=True)", True),
+    ],
+)
+def test_the_check_of_the_encoding_finds_text_opened_without_one(
+    source, flagged,
+):
+    call = ast.parse(source, mode="eval").body
+
+    assert _in_the_locale_encoding(call) == flagged
 
 
 @pytest.mark.parametrize(
