@@ -122,7 +122,7 @@ def post(base, action, payload=None):
 def test_format_value_uses_engineering_units():
     assert format_value("gm", 1.5e-3) == "1.5 mS"
     assert format_value("ro", 1.6e6) == "1.6 M\u03a9"
-    assert format_value("C_out", 2.04e-12) == "2040 fF"
+    assert format_value("C_out", 2.04e-12) == "2.04 pF"
     assert format_value("GBW", 1.169e7) == "11.69 MHz"
     assert format_value("VGS", 0.8419) == "0.8419 V"
     assert format_value("SR", 9.79e6) == "9.79 V/µs"
@@ -144,38 +144,29 @@ def test_normalised_quantities_get_readable_units():
     assert format_value("gm_gds", 355.22) == "355.22"
 
 
-def test_widths_keep_enough_digits_to_separate_drawn_from_effective():
+def test_widths_take_four_figures_as_everything_else():
+    # The user, 2026-12-09, chose four significant figures for the widths
+    # as well, where the drawn and effective widths of a wide device may
+    # then read the same.
+    assert format_value("W", 1.48687e-4) == "148.7 µm"
+    assert format_value("W_eff", 8.78318e-6) == "8.783 µm"
+    assert format_value("W_offset", 2e-8) == "20 nm"
+
+
+def test_a_value_takes_the_larger_prefix_from_three_tenths_of_it():
     """
-    The two differ by tens of nanometres on a device tens of microns
-    wide; four significant figures would hide that entirely.
-    """
-
-    drawn = format_value("W", 1.48687e-4)
-    effective = format_value("W_eff", 1.48667e-4)
-
-    assert drawn == "148.687 µm"
-    assert effective == "148.667 µm"
-    assert drawn != effective
-
-    assert format_value("W_offset", 2e-8) == "0.020 µm"
-
-
-def test_each_kind_of_quantity_keeps_one_unit():
-    """
-    Lengths are always in µm, capacitances in fF, currents in µA and
-    charges in fC, so that a table never mixes 948.2 nm with 8.803 µm or
-    2.028 pF with 140.4 fF, apart from values so small that the unit
-    would show nothing but zeros.
+    Every result steps up to the larger prefix at 0.3 of it, so 300 fF
+    is 0.3 pF and 948.2 nm is 0.9482 µm, while 299 fF and 280 nm keep
+    the smaller one, and a table never has 948.2 nm beside 8.803 µm.
     """
 
-    assert format_value("L", 948.2e-9) == "0.948 µm"
-    assert format_value("L_in", 2e-6) == "2.000 µm"
-    assert format_value("C_out", 2.0284e-12) == "2028 fF"
-    assert format_value("C_mirror", 140.4e-15) == "140.4 fF"
+    assert format_value("cgg_tot", 300e-15) == "0.3 pF"
+    assert format_value("cgg_tot", 299e-15) == "299 fF"
+    assert format_value("L", 948.2e-9) == "0.9482 µm"
+    assert format_value("L", 280e-9) == "280 nm"
+    assert format_value("C_out", 2.0284e-12) == "2.028 pF"
+    assert format_value("G_out", 604.8e-9) == "0.6048 µS"
     assert format_value("ID", 1e-4) == "100 µA"
-    assert format_value("ID", 1.2345e-8) == "0.01235 µA"
-    assert format_value("qg", 3e-15) == "3 fC"
-    assert format_value("isub", 1e-15) == "1 fA"
 
 
 def test_very_small_capacitances_still_get_a_prefix():
@@ -186,12 +177,12 @@ def test_very_small_capacitances_still_get_a_prefix():
 def test_format_value_handles_labelled_keys():
     """Headline tables use keys like 'W (drawn)'."""
 
-    assert format_value("W (drawn)", 1.48687e-4) == "148.687 µm"
-    assert format_value("cgg (sized)", 3.3e-13) == "330 fF"
+    assert format_value("W (drawn)", 1.48687e-4) == "148.7 µm"
+    assert format_value("cgg (sized)", 3.3e-13) == "0.33 pF"
 
     # The comparison summary labels this way so the unit still resolves.
-    assert format_value("W (nfet, drawn)", 2.3161e-5) == "23.161 µm"
-    assert format_value("gm (shared)", 5e-4) == "500 µS"
+    assert format_value("W (nfet, drawn)", 2.3161e-5) == "23.16 µm"
+    assert format_value("gm (shared)", 5e-4) == "0.5 mS"
 
 
 def test_format_value_survives_awkward_input():

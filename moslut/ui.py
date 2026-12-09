@@ -1264,8 +1264,18 @@ _DENSITY_UNITS = {
     "sfl": "A\u00b2/Hz",
 }
 
+# A value takes the larger of two prefixes from 0.3 of it upwards, so 300 fF
+# is 0.3 pF and 948.2 nm is 0.9482 µm, while 299 fF and 280 nm keep the
+# smaller prefix. Every result has the same boundary, so a table never has
+# 948.2 nm beside 8.803 µm.
+PREFIX_STEP_UP = 0.3
+
+
 def _engineering(value, unit, digits=4):
-    """Format a number with an SI prefix."""
+    """
+    Format a number with an SI prefix, which is the largest whose scale
+    times PREFIX_STEP_UP the number reaches.
+    """
 
     if value is None:
         return "-"
@@ -1288,53 +1298,10 @@ def _engineering(value, unit, digits=4):
     magnitude = abs(value)
 
     for scale, prefix in prefixes:
-        if magnitude >= scale:
+        if magnitude >= scale * PREFIX_STEP_UP:
             return f"{value / scale:.{digits}g} {prefix}{unit}".strip()
 
     return f"{value:.{digits}g} {unit}".strip()
-
-
-# Lengths, capacitances, currents and charges are each shown in the one
-# unit a designer reads them in, whatever their size, so that a table
-# never mixes 948.2 nm with 8.803 µm, or 2.028 pF with 140.4 fF. Lengths
-# take three decimals, which is a step of a nanometre, so the drawn and
-# effective widths (tens of nanometres apart) still read apart. Each
-# entry is (scale, unit, decimals), where decimals of None keeps four
-# significant figures instead.
-_FIXED_UNITS = {
-    "m": (1e-6, "\u00b5m", 3),
-    "F": (1e-15, "fF", None),
-    "A": (1e-6, "\u00b5A", None),
-    "C": (1e-15, "fC", None),
-}
-
-
-def _fixed(value, unit):
-    """
-    A value in the one unit its kind is shown in (see _FIXED_UNITS), or
-    with an SI prefix of its own when it is so small that the fixed unit
-    would show it as nothing but zeros, such as a leakage current.
-    """
-
-    scale, label, decimals = _FIXED_UNITS[unit]
-    shown = value / scale
-
-    if shown != 0.0 and abs(shown) < 1e-3:
-        return _engineering(value, unit)
-
-    if decimals is not None:
-        return f"{shown:.{decimals}f} {label}"
-
-    # Four significant figures, without the trailing zeros that .4g
-    # also drops, but never in exponent form (2028 fF, not 2.028e+03).
-    size = abs(shown)
-    decimals = 0 if size == 0.0 else max(0, 3 - int(np.floor(np.log10(size))))
-    text = f"{shown:.{decimals}f}"
-
-    if "." in text:
-        text = text.rstrip("0").rstrip(".")
-
-    return f"{text} {label}"
 
 
 def format_value(key, value):
@@ -1390,9 +1357,6 @@ def format_value(key, value):
 
     if unit == "m2":
         return f"{value * 1e12:.3f} \u00b5m\u00b2"
-
-    if unit in _FIXED_UNITS:
-        return _fixed(value, unit)
 
     if unit:
         return _engineering(value, unit)
@@ -5526,19 +5490,18 @@ class Api:
                 f"No length reaches \u03c3(ID)/ID \u2264 "
                 f"{target * 100:.4g} %. The best available is "
                 f"{best['sigma_id_rel'] * 100:.4g} % at L = "
-                f"{best['L'] * 1e6:.3f} \u00b5m. Loosen the budget, "
+                f"{best['L'] * 1e6:.4f} \u00b5m. Loosen the budget, "
                 f"raise ID, or lower gm/ID."
             )
 
         rows = [
             {
-                # In the units and decimals of the rest of the page.
-                "L": f"{row['L'] * 1e6:.3f}",
+                "L": f"{row['L'] * 1e6:.4f}",
                 "W": f"{row['W'] * 1e6:.3f}",
                 "gm_id": f"{row['gm_id']:.3g}",
                 "sigma": f"{row['sigma_id_rel'] * 100:.3f}",
                 "gain": f"{row['gm_gds']:.0f}",
-                "area": f"{row['area'] * 1e12:.3f}",
+                "area": f"{row['area'] * 1e12:.2f}",
                 # The length chosen, which the page marks in the table.
                 "chosen": row is chosen,
             }
