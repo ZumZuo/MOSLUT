@@ -586,6 +586,24 @@ PAGE = r"""<!doctype html>
 
   /* The formulas of the starred quantities that the rows name. */
   .formulas { margin: 10px 0 0; font-size: 13px; color: var(--muted); }
+  /* The drawing of the device or the block under each form. */
+  .schematic { margin: 18px 0 0; text-align: center; }
+  .schematic:empty { display: none; }
+  .schematic img { width: 100%; height: auto; max-height: 560px; object-fit: contain; }
+  .schematic .device img { width: 60%; }
+  .schematic .pair { display: flex; gap: 8px; justify-content: center; }
+  .schematic .pair img { max-width: 48%; }
+  .schematic img { cursor: zoom-in; }
+  #schematic-big {
+    position: fixed; inset: 0; z-index: 40; display: flex;
+    align-items: center; justify-content: center;
+    background: rgba(31, 74, 56, 0.35); cursor: zoom-out;
+  }
+  #schematic-big img {
+    max-width: 92vw; max-height: 90vh; background: #ffffff;
+    border: 1px solid var(--mint-mid); border-radius: 3px; padding: 18px;
+  }
+  .schematic figcaption { font-size: 13px; font-style: italic; color: var(--muted); margin-top: 4px; }
   .gloss .written { display: block; font-size: 12.5px; color: var(--muted); }
   .katex { font-size: 1.08em; }
   .formulas span { display: block; }
@@ -977,6 +995,7 @@ PAGE = r"""<!doctype html>
         <p class="lead">Give what is known about one device, three facts for its gate, length and width, and the rest is worked out. <a href="#guide-op">More in the Guide</a></p>
         <div id="op-form"></div>
         <button class="run" onclick="runOp()">Calculate</button>
+        <figure class="schematic" id="op-schematic" aria-live="polite"></figure>
       </div>
       <div class="panel">
         <h2>Result</h2>
@@ -995,6 +1014,7 @@ PAGE = r"""<!doctype html>
         </div>
         <div id="block-form"></div>
         <button class="run" onclick="runBlock()">Analyse</button>
+        <figure class="schematic" id="block-schematic" aria-live="polite"></figure>
       </div>
       <div class="panel">
         <h2>Analysis</h2>
@@ -1020,6 +1040,7 @@ PAGE = r"""<!doctype html>
             <button class="drop" onclick="addExpression()">Plot</button></div></div>
         <div id="figure-form"></div>
         <button class="run" onclick="runPlot()">Draw</button>
+        <figure class="schematic" id="plot-schematic" aria-live="polite"></figure>
       </div>
       <div class="panel">
         <h2>Figure</h2>
@@ -1035,6 +1056,7 @@ PAGE = r"""<!doctype html>
         <p class="lead">The shortest length whose current mismatch meets the budget, with the gate and the width solved at each length. <a href="#guide-match">More in the Guide</a></p>
         <div id="match-form"></div>
         <button class="run" onclick="runMatch()">Choose a length</button>
+        <figure class="schematic" id="match-schematic" aria-live="polite"></figure>
       </div>
       <div class="panel">
         <h2>Length trade</h2>
@@ -1053,6 +1075,7 @@ PAGE = r"""<!doctype html>
         </div>
         <div id="corner-form"></div>
         <button class="run" onclick="runCorners()">Sweep corners</button>
+        <figure class="schematic" id="corner-schematic" aria-live="polite"></figure>
       </div>
       <div class="panel">
         <h2>Envelope</h2>
@@ -1742,6 +1765,7 @@ function renderBlockForm() {
   el("block-form").innerHTML = blockFields(name) + cornerField();
   showWhen("block-form");
   readAll("block-form");
+  showBlock("block");
 }
 
 function renderCornerForm() {
@@ -1750,6 +1774,7 @@ function renderCornerForm() {
   el("corner-form").innerHTML = blockFields(name);
   showWhen("corner-form");
   readAll("corner-form");
+  showBlock("corner");
 }
 
 /* ---------------------------------------------------------------- */
@@ -2844,6 +2869,7 @@ function traceName(quantity) {
 function renderPlotTab() {
   renderChartTabs();
   renderChartForm();
+  showDevice("plot", chart().device);
   renderTraces();
   renderQuantityTable();
 }
@@ -4236,6 +4262,7 @@ function runExample(tab, id) {
       x.form.device, matching);
     readAll(tab + "-form");
     showFormulas(tab + "-form");
+    showDevice(tab, readForm(tab + "-form").device);
 
     showTab(tab);
     window.scrollTo(0, 0);
@@ -4301,6 +4328,99 @@ function mismatchText(c) {
 function perDevice(nText, pText) {
   if (nText === pText) return nText;
   return `${nText || "not recorded"} (N), ${pText || "not recorded"} (P)`;
+}
+
+// ----------------------------------------------------------------------
+// The drawings
+//
+// Under each form is a drawing of what it sizes: the device, with its
+// terminals named, on Operating point, Plots and Matching, and the block
+// with its devices and nodes named, as its result names them, on Circuit
+// blocks and Corners. They are drawn by tools/draw_schematics.py and the
+// package carries them in moslut/static/schematics.
+// ----------------------------------------------------------------------
+
+const DEVICE_NAMES = {nfet: "an NFET", pfet: "a PFET"};
+
+function schematicFile(name) {
+  return `static/schematics/${name}.svg`;
+}
+
+function showDevice(tab, device) {
+  const box = el(tab + "-schematic");
+  if (!box) return;
+  const devices = device === "both" ? ["nfet", "pfet"] : [device || "nfet"];
+  box.innerHTML = `<div class="device${devices.length > 1 ? " pair" : ""}">` +
+    devices.map(d => `<img tabindex="0" src="${schematicFile("device_" + d)}" ` +
+      `alt="The symbol of ${DEVICE_NAMES[d]}, with its gate G, drain D, source S and bulk B">`).join("") +
+    `</div><figcaption>${devices.map(d => d.toUpperCase()).join(" and ")}, ` +
+    `with its terminals</figcaption>`;
+}
+
+// The drawing of a block, of its input device's type, and for the
+// common-source stage its load and for the source follower its bulk.
+function blockSchematic(form, name) {
+  const v = readForm(form);
+  const device = (v.input_device || v.device || "nfet") === "pfet" ? "pfet" : "nfet";
+  let file = name;
+  if (name === "common_source") file += "_" + (v.load || "current_source");
+  if (name === "source_follower") file += v.bulk_to_source === "yes" ? "_tied" : "_rail";
+  return schematicFile(`${file}_${device}`);
+}
+
+function showBlock(tab) {
+  const box = el(tab + "-schematic");
+  const pick = el(tab === "block" ? "block-pick" : "corner-pick");
+  if (!box || !pick || !pick.value) { if (box) box.innerHTML = ""; return; }
+  const title = ((STATE && STATE.block_names) || {})[pick.value] || pick.value;
+  box.innerHTML = `<img tabindex="0" src="${blockSchematic(tab + "-form", pick.value)}" ` +
+    `alt="The schematic of the ${escapeHtml(title)}, with its devices and nodes named">` +
+    `<figcaption>${escapeHtml(title)}, larger with a click</figcaption>`;
+}
+
+// A drawing is small in its card, so a click opens it over the page,
+// and a click or Escape closes it again.
+function enlargeSchematic(img) {
+  const big = document.createElement("div");
+  big.id = "schematic-big";
+  big.setAttribute("role", "dialog");
+  big.setAttribute("aria-label", img.alt);
+  big.tabIndex = -1;
+  big.innerHTML = `<img src="${img.getAttribute("src")}" alt="${escapeHtml(img.alt)}">`;
+  const close = () => { big.remove(); img.focus(); };
+  big.addEventListener("click", close);
+  big.addEventListener("keydown", event => { if (event.key === "Escape") close(); });
+  document.body.appendChild(big);
+  big.focus();
+}
+
+function initSchematics() {
+  document.addEventListener("click", event => {
+    const img = event.target.closest(".schematic img");
+    if (img) enlargeSchematic(img);
+  });
+  document.addEventListener("keydown", event => {
+    const img = event.target.closest && event.target.closest(".schematic img");
+    if (img && (event.key === "Enter" || event.key === " ")) {
+      event.preventDefault();
+      enlargeSchematic(img);
+    }
+  });
+  const device = form => (readForm(form).device || "nfet");
+  showDevice("op", device("op-form"));
+  showDevice("match", device("match-form"));
+  showDevice("plot", chart().device);
+  showBlock("block");
+  showBlock("corner");
+
+  [["op-form", "op"], ["match-form", "match"], ["chart-form", "plot"]].forEach(([form, tab]) =>
+    el(form).addEventListener("change", event => {
+      if (event.target.closest('[data-name="device"]')) showDevice(tab, event.target.value);
+    }));
+  [["block-form", "block"], ["corner-form", "corner"]].forEach(([form, tab]) =>
+    el(form).addEventListener("change", () => showBlock(tab)));
+  el("block-pick").addEventListener("change", () => showBlock("block"));
+  el("corner-pick").addEventListener("change", () => showBlock("corner"));
 }
 
 async function boot() {
@@ -4436,6 +4556,7 @@ async function boot() {
       `<a href="#guide-corner-fill">Corners in the Guide</a>.</p>`;
 
   buildForms();
+  initSchematics();
   if (HELP) buildGuide();
 
   // A page loaded again opens at the step it was at, and an address

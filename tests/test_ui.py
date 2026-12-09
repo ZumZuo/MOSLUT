@@ -2506,3 +2506,40 @@ def test_an_equation_is_one_piece_of_latex():
     assert ui._as_equations({"a": ["$g_{m}$/$I_{D}$", 2]}) == {
         "a": ["$g_{m}/I_{D}$", 2],
     }
+
+
+def test_every_block_and_device_has_its_drawing():
+    """
+    Under each form is a drawing, which the page names from the block,
+    its input device and, for the common-source stage and the source
+    follower, the load and the bulk, so every one of those has a file,
+    drawn by tools/draw_schematics.py.
+    """
+
+    drawings = ui.STATIC / "schematics"
+
+    for device in ("nfet", "pfet"):
+        assert (drawings / f"device_{device}.svg").is_file()
+
+        for block in ui.BLOCK_FORMS:
+            if block == "common_source":
+                names = [f"common_source_{load}" for load in ui.LOAD_LABELS]
+            elif block == "source_follower":
+                names = ["source_follower_rail", "source_follower_tied"]
+            else:
+                names = [block]
+
+            for name in names:
+                path = drawings / f"{name}_{device}.svg"
+                assert path.is_file(), path.name
+                # Without the time it was drawn, so a file only changes
+                # when its drawing does.
+                assert "<metadata>" not in path.read_text()
+
+    assert ui._static_file("schematics/ota_5t_nfet.svg") is not None
+
+    for function in ("showDevice", "showBlock", "blockSchematic", "enlargeSchematic"):
+        assert f"function {function}(" in PAGE, function
+
+    for tab in ("op", "block", "plot", "match", "corner"):
+        assert f'<figure class="schematic" id="{tab}-schematic"' in PAGE, tab
