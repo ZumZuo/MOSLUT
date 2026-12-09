@@ -5526,18 +5526,19 @@ class Api:
                 f"No length reaches \u03c3(ID)/ID \u2264 "
                 f"{target * 100:.4g} %. The best available is "
                 f"{best['sigma_id_rel'] * 100:.4g} % at L = "
-                f"{best['L'] * 1e6:.4f} \u00b5m. Loosen the budget, "
+                f"{best['L'] * 1e6:.3f} \u00b5m. Loosen the budget, "
                 f"raise ID, or lower gm/ID."
             )
 
         rows = [
             {
-                "L": f"{row['L'] * 1e6:.4f}",
+                # In the units and decimals of the rest of the page.
+                "L": f"{row['L'] * 1e6:.3f}",
                 "W": f"{row['W'] * 1e6:.3f}",
                 "gm_id": f"{row['gm_id']:.3g}",
                 "sigma": f"{row['sigma_id_rel'] * 100:.3f}",
                 "gain": f"{row['gm_gds']:.0f}",
-                "area": f"{row['area'] * 1e12:.2f}",
+                "area": f"{row['area'] * 1e12:.3f}",
                 # The length chosen, which the page marks in the table.
                 "chosen": row is chosen,
             }
