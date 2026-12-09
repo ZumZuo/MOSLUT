@@ -455,6 +455,68 @@ def test_also_report_still_reports_expressions(api):
     ]
 
 
+def test_an_expression_that_is_a_quantity_reads_as_that_quantity(api):
+    """
+    gm/iD is gm/ID written another way, so its row is tagged given as
+    gm/ID's is, shows 1/V and has gm/ID's help, while 2*ID/gm is V*.
+    """
+
+    lut = api.session.lut("nfet")
+    result = api.calculate({
+        "rows": _rows(lut, *_default(lut)),
+        "expressions": "gm/iD, 2*ID/gm",
+    })
+    gm_id, vstar = result["sections"][0]["rows"]
+
+    assert gm_id["at"] == "given"
+    assert gm_id["values"] == ["15 1/V"]
+    assert "<code>gm/iD</code> is g<sub>m</sub>/I<sub>D</sub>." in gm_id["help"]["what"]
+    assert gm_id["help"]["how"] == "Given in a row of What is known."
+
+    assert vstar["at"] == ""
+    assert vstar["values"][0].endswith(" V")
+    assert "Also report" not in vstar["help"]["what"]
+
+
+def test_an_expression_takes_the_unit_its_quantities_give(api):
+    """
+    cgg/W is a capacitance per width, so it is in fF/µm as cgg_w is, and
+    it is close to cgg_w, which divides by W_eff rather than the drawn
+    W. gm/cgd_tot is in 1/s, an angular frequency, which is left without
+    a unit rather than shown in Hz, and so is a sum of unlike units.
+    """
+
+    lut = api.session.lut("nfet")
+    result = api.calculate({
+        "rows": _rows(lut, *_default(lut)),
+        "expressions": "Cgg/W, gm/cgd_tot, VGS + ID",
+    })
+    per_width, angular, mixed = result["sections"][0]["rows"]
+
+    assert per_width["values"][0].endswith(" fF/µm")
+    assert "close to <code>cgg_w</code>" in per_width["help"]["what"]
+    assert "Its unit follows from those of its quantities" in per_width["help"]["how"]
+
+    for row in (angular, mixed):
+        assert not row["values"][0].endswith(("Hz", "V", "A"))
+        assert "shown without a unit" in row["help"]["how"]
+
+
+def test_the_unit_of_an_expression_is_worked_out_from_its_parts():
+    def unit_of(name):
+        return {"cgg": "F", "W": "m", "ID": "A", "gm": "S", "vth": "V"}[name]
+
+    powers = ui._expression_powers
+
+    assert powers("cgg/W", unit_of) == (1, -1, -1, 1)
+    assert powers("ID/gm", unit_of) == (0, 1, 0, 0)
+    assert powers("sqrt(ID*ID)", unit_of) == (1, 0, 0, 0)
+    assert powers("W**2", unit_of) == (0, 0, 2, 0)
+    assert powers("2*ID/gm - vth", unit_of) == (0, 1, 0, 0)
+    assert powers("ID + vth", unit_of) is None
+    assert powers("sqrt(W)", unit_of) is None
+
+
 # ----------------------------------------------------------------------
 # Matching
 # ----------------------------------------------------------------------

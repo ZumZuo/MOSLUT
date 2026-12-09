@@ -20,6 +20,7 @@ life of the process.
 """
 
 import argparse
+import ast
 import base64
 import errno
 import html
@@ -1205,16 +1206,6 @@ _DENSITY_UNITS = {
     "sfl": "A\u00b2/Hz",
 }
 
-# Widths are given more digits, as the drawn and effective widths
-# differ by tens of nanometres on a device tens of microns wide, and
-# rounding them to four figures makes the distinction invisible.
-_WIDE_PRECISION = {
-    "W", "W_eff", "W_char", "W_char_eff", "W_in", "W_out", "W_unit",
-    "W_load", "W_tail", "W_cas", "W_in_eff", "W_out_eff", "W_offset",
-    "W_load_cas",
-}
-
-
 def _engineering(value, unit, digits=4):
     """Format a number with an SI prefix."""
 
@@ -1243,6 +1234,49 @@ def _engineering(value, unit, digits=4):
             return f"{value / scale:.{digits}g} {prefix}{unit}".strip()
 
     return f"{value:.{digits}g} {unit}".strip()
+
+
+# Lengths, capacitances, currents and charges are each shown in the one
+# unit a designer reads them in, whatever their size, so that a table
+# never mixes 948.2 nm with 8.803 µm, or 2.028 pF with 140.4 fF. Lengths
+# take three decimals, which is a step of a nanometre, so the drawn and
+# effective widths (tens of nanometres apart) still read apart. Each
+# entry is (scale, unit, decimals), where decimals of None keeps four
+# significant figures instead.
+_FIXED_UNITS = {
+    "m": (1e-6, "\u00b5m", 3),
+    "F": (1e-15, "fF", None),
+    "A": (1e-6, "\u00b5A", None),
+    "C": (1e-15, "fC", None),
+}
+
+
+def _fixed(value, unit):
+    """
+    A value in the one unit its kind is shown in (see _FIXED_UNITS), or
+    with an SI prefix of its own when it is so small that the fixed unit
+    would show it as nothing but zeros, such as a leakage current.
+    """
+
+    scale, label, decimals = _FIXED_UNITS[unit]
+    shown = value / scale
+
+    if shown != 0.0 and abs(shown) < 1e-3:
+        return _engineering(value, unit)
+
+    if decimals is not None:
+        return f"{shown:.{decimals}f} {label}"
+
+    # Four significant figures, without the trailing zeros that .4g
+    # also drops, but never in exponent form (2028 fF, not 2.028e+03).
+    size = abs(shown)
+    decimals = 0 if size == 0.0 else max(0, 3 - int(np.floor(np.log10(size))))
+    text = f"{shown:.{decimals}f}"
+
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+
+    return f"{text} {label}"
 
 
 def format_value(key, value):
@@ -1299,12 +1333,11 @@ def format_value(key, value):
     if unit == "m2":
         return f"{value * 1e12:.3f} \u00b5m\u00b2"
 
+    if unit in _FIXED_UNITS:
+        return _fixed(value, unit)
+
     if unit:
-        return _engineering(
-            value,
-            unit,
-            digits=6 if base in _WIDE_PRECISION else 4,
-        )
+        return _engineering(value, unit)
 
     return f"{value:.5g}"
 
@@ -4303,13 +4336,19 @@ def _calculation_report(cases, expressions=()):
 
         return op.get(key)
 
-    def row(key, section="", label=None, values=None):
+    def row(key, section="", label=None, values=None, shown=None):
+        # An expression's row has its own label, and `shown` is the
+        # expression as _expression_shown() reads it, which gives the
+        # quantity it is (or is shown as) and its unit.
         if values is None:
             values = [value_of(op, key, section) for op in ops]
 
+        like = shown["like"] if shown else None
+        same = shown["same"] if shown else None
+
         formatted = [
-            format_value(key, value)
-            if label is None
+            format_value(like or key, value)
+            if label is None or like
             else (
                 _engineering(value, "")
                 if isinstance(value, float) and np.isfinite(value)
@@ -4318,13 +4357,16 @@ def _calculation_report(cases, expressions=()):
             for value in values
         ]
 
+        tagged = same or key
+
         entry = {
             "key": key,
             "label": label or display_label(key),
             "at": (
-                "given" if key in given
-                and not (section == "Capacitance" and key[-4:] != "_tot")
-                else "solved" if key in solved
+                "given" if tagged in given
+                and not (section == "Capacitance" and tagged[-4:] != "_tot")
+                and (label is None or same)
+                else "solved" if tagged in solved and (label is None or same)
                 else ""
             ),
             "values": formatted,
@@ -4336,10 +4378,22 @@ def _calculation_report(cases, expressions=()):
             ],
         }
 
-        entry["help"] = ui_help.calculation_row(
-            key, at=entry["at"], section=section, context=explained,
-            expression=entry["label"] if label is not None else None,
-        )
+        if same:
+            # The expression is a quantity of the report, written as the
+            # user wrote it, so it has that quantity's help.
+            entry["help"] = ui_help.calculation_row(
+                same, at=entry["at"], section=section, context=explained,
+            )
+            entry["help"]["what"] = (
+                f"<code>{entry['label']}</code> is "
+                f"{display_label(same)}. " + (entry["help"]["what"] or "")
+            )
+        else:
+            entry["help"] = ui_help.calculation_row(
+                key, at=entry["at"], section=section, context=explained,
+                expression=entry["label"] if label is not None else None,
+                shown=shown,
+            )
 
         if ratio:
             n, p = values
@@ -4452,7 +4506,10 @@ def _calculation_report(cases, expressions=()):
                     problems.append(problem)
 
             rows.append(
-                row(expression, label=html.escape(expression), values=values)
+                row(
+                    expression, label=html.escape(expression), values=values,
+                    shown=_expression_shown(expression, ops),
+                )
             )
 
         # The note quotes what was typed, and the page sets it as markup.
@@ -4509,6 +4566,163 @@ _ROW_FORMULAS = (
 )
 
 _ROW_ALIASES = {"gm_id": "gm/ID", "vstar": "V*"}
+
+# The units of an expression's quantities, as powers of the ampere, the
+# volt, the metre and the second, which every unit of a table is made
+# from (a siemens is A/V and a farad A s/V).
+_BASE_UNITS = {
+    "A": (1, 0, 0, 0), "V": (0, 1, 0, 0), "m": (0, 0, 1, 0),
+    "s": (0, 0, 0, 1), "S": (1, -1, 0, 0), "\u03a9": (-1, 1, 0, 0),
+    "F": (1, -1, 0, 1), "C": (1, 0, 0, 1), "Hz": (0, 0, 0, -1),
+    "W": (1, 1, 0, 0), "1": (0, 0, 0, 0),
+}
+
+# A unit an expression can come out in, and the quantity whose own
+# format it is then shown with, so that cgg/W is in fF/µm as cgg_w is.
+# An expression in 1/s is left out, as gm/C is an angular frequency,
+# which shown in Hz would read as 2π times too high.
+_SHOWN_LIKE = {
+    (0, 0, 0, 0): "gm_gds", (0, -1, 0, 0): "gm_id", (0, 1, 0, 0): "vstar",
+    (0, 0, 1, 0): "L", (0, 0, 2, 0): "area", (1, 0, 0, 0): "ID",
+    (1, -1, 0, 0): "gm", (-1, 1, 0, 0): "ro", (1, -1, 0, 1): "cgg",
+    (1, 0, 0, 1): "qg", (1, 1, 0, 0): "power",
+    (1, 0, -1, 0): "id_w", (1, -1, -1, 0): "gm_w", (1, -1, -1, 1): "cgg_w",
+}
+
+
+def _unit_powers(unit):
+    """The powers of A, V, m and s in a unit such as F/m, or None."""
+
+    if unit is None:
+        return None
+
+    unit = unit.strip() or "1"
+    top, *bottom = unit.split("/")
+    total = [0, 0, 0, 0]
+
+    for sign, part in [(1, top)] + [(-1, piece) for piece in bottom]:
+        for word in part.split():
+            power = 2 if word.endswith("\u00b2") else 1
+            base = _BASE_UNITS.get(word.rstrip("\u00b2"))
+
+            if base is None:
+                return None
+
+            total = [t + sign * power * b for t, b in zip(total, base)]
+
+    return tuple(total)
+
+
+def _expression_powers(expression, unit_of):
+    """
+    The unit of an expression as powers of A, V, m and s, from the unit
+    of each of its quantities (`unit_of`), or None where it has none we
+    can name, such as a sum of a current and a voltage.
+    """
+
+    _, tree = plotting._parse_expression("=" + expression)
+
+    def walk(node):
+        if isinstance(node, ast.Expression):
+            return walk(node.body)
+
+        if isinstance(node, ast.Constant):
+            return (0, 0, 0, 0)
+
+        if isinstance(node, ast.Name):
+            return _unit_powers(unit_of(node.id))
+
+        if isinstance(node, ast.UnaryOp):
+            return walk(node.operand)
+
+        if isinstance(node, ast.Call):
+            inner = [walk(argument) for argument in node.args]
+
+            if None in inner or len(inner) != 1:
+                return None
+
+            if node.func.id == "abs":
+                return inner[0]
+
+            if node.func.id == "sqrt":
+                return tuple(p / 2 for p in inner[0])
+
+            # A logarithm or an exponential takes and gives a number.
+            return (0, 0, 0, 0) if not any(inner[0]) else None
+
+        left, right = walk(node.left), walk(node.right)
+
+        if isinstance(node.op, ast.Pow):
+            if left is None or any(right or (1,)):
+                return None
+
+            exponent = node.right
+            if isinstance(exponent, ast.UnaryOp):
+                exponent, sign = exponent.operand, -1
+            else:
+                sign = 1
+
+            if not isinstance(exponent, ast.Constant):
+                return None
+
+            return tuple(p * sign * exponent.value for p in left)
+
+        if left is None or right is None:
+            return None
+
+        if isinstance(node.op, (ast.Add, ast.Sub)):
+            return left if left == right else None
+
+        sign = 1 if isinstance(node.op, ast.Mult) else -1
+
+        return tuple(a + sign * b for a, b in zip(left, right))
+
+    powers = walk(tree)
+
+    if powers is None or any(p != int(p) for p in powers):
+        return None
+
+    return tuple(int(p) for p in powers)
+
+
+def _expression_shown(expression, ops):
+    """
+    How an expression of Also report is shown, as a dict with "same",
+    the quantity of the report that it is (gm/iD is gm_id), "like", the
+    quantity whose unit and format it is shown with (cgg/W is in fF/µm
+    as cgg_w is), and "close", a quantity it would be if it took W_eff
+    where it takes the drawn W (cgg/W is close to cgg_w).
+    """
+
+    keys = {key.lower(): key for op in ops for key in op}
+
+    def report_key(name):
+        if name is None:
+            return None
+
+        name = _ROW_KEYS.get(name, name)
+
+        return keys.get(name.lower())
+
+    def unit_of(name):
+        found = ui_help.describe(name) or ui_help.describe(
+            keys.get(name.lower(), name)
+        )
+
+        return found["unit"] if found else None
+
+    same = report_key(_row_quantity(expression))
+
+    close = None
+    if same is None:
+        widened = re.sub(r"\bW\b", "W_eff", expression, flags=re.IGNORECASE)
+        if widened != expression:
+            close = report_key(_row_quantity(widened))
+
+    powers = _expression_powers(expression, unit_of)
+    like = same or _SHOWN_LIKE.get(powers)
+
+    return {"same": same, "like": like, "close": close}
 
 _SETS_A_VALUE = re.compile(r"[=<>]")
 

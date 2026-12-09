@@ -855,7 +855,7 @@ PAGE = r"""<!doctype html>
 
 <header>
   <h1>MOSLUT</h1>
-  <p id="subtitle">gm/ID design without writing any code</p>
+  <p id="subtitle">CMOS Sizing Assistant (beta)</p>
   <div class="status" id="status">loading the tables&hellip;</div>
 </header>
 
@@ -3880,9 +3880,7 @@ async function boot() {
   el("subtitle").innerHTML = STATE.demo
     ? "Synthetic demonstration device, not a real process. " +
       "Build tables of your own with <b>moslut characterise</b>."
-    : technology
-      ? `gm/ID design for ${escapeHtml(technology)}, without writing any code`
-      : "gm/ID design without writing any code";
+    : "CMOS Sizing Assistant (beta)";
 
   const vddFrom = {
     given: "", tables: "", VDS: " (the largest VDS, as the tables don't give it)",

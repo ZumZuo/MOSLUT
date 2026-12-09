@@ -122,7 +122,7 @@ def post(base, action, payload=None):
 def test_format_value_uses_engineering_units():
     assert format_value("gm", 1.5e-3) == "1.5 mS"
     assert format_value("ro", 1.6e6) == "1.6 M\u03a9"
-    assert format_value("C_out", 2.04e-12) == "2.04 pF"
+    assert format_value("C_out", 2.04e-12) == "2040 fF"
     assert format_value("GBW", 1.169e7) == "11.69 MHz"
     assert format_value("VGS", 0.8419) == "0.8419 V"
     assert format_value("SR", 9.79e6) == "9.79 V/µs"
@@ -157,7 +157,25 @@ def test_widths_keep_enough_digits_to_separate_drawn_from_effective():
     assert effective == "148.667 µm"
     assert drawn != effective
 
-    assert format_value("W_offset", 2e-8) == "20 nm"
+    assert format_value("W_offset", 2e-8) == "0.020 µm"
+
+
+def test_each_kind_of_quantity_keeps_one_unit():
+    """
+    Lengths are always in µm, capacitances in fF, currents in µA and
+    charges in fC, so that a table never mixes 948.2 nm with 8.803 µm or
+    2.028 pF with 140.4 fF, apart from values so small that the unit
+    would show nothing but zeros.
+    """
+
+    assert format_value("L", 948.2e-9) == "0.948 µm"
+    assert format_value("L_in", 2e-6) == "2.000 µm"
+    assert format_value("C_out", 2.0284e-12) == "2028 fF"
+    assert format_value("C_mirror", 140.4e-15) == "140.4 fF"
+    assert format_value("ID", 1e-4) == "100 µA"
+    assert format_value("ID", 1.2345e-8) == "0.01235 µA"
+    assert format_value("qg", 3e-15) == "3 fC"
+    assert format_value("isub", 1e-15) == "1 fA"
 
 
 def test_very_small_capacitances_still_get_a_prefix():

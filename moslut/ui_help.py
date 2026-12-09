@@ -717,7 +717,7 @@ def _read(context):
     )
 
 
-def calculation_row(key, *, at, section, context, expression=None):
+def calculation_row(key, *, at, section, context, expression=None, shown=None):
     """
     The help of one row of a calculator result, as {"what", "how"}.
 
@@ -735,17 +735,39 @@ def calculation_row(key, *, at, section, context, expression=None):
     width_by = context.get("width_by")
 
     if expression is not None:
-        return {
-            "what": f"The expression <code>{expression}</code> of Also report.",
-            "how": (
-                "Worked out at the result, with each quantity in it at "
-                + ("the sized width" if width_given
-                   else "the characterised width, as no row sets the width")
-                + ". It is shown without a unit, as its value is in the SI "
-                "units of its quantities combined as the expression combines "
-                "them, so gm/cgd_tot is in S/F, which is 1/s."
-            ),
-        }
+        shown = shown or {}
+        what = f"The expression <code>{expression}</code> of Also report."
+
+        if shown.get("close"):
+            close = shown["close"]
+            name = {"gm_id": "gm/ID", "vstar": "V*"}.get(close, close)
+            found = describe(name)
+            meaning = f" ({found['short']})" if found else ""
+            what += (
+                f" It is close to <code>{html.escape(name)}</code>{meaning}, "
+                f"which takes W<sub>eff</sub> where this takes the drawn W."
+            )
+
+        at_width = (
+            "Worked out at the result, with each quantity in it at "
+            + ("the sized width" if width_given
+               else "the characterised width, as no row sets the width")
+            + "."
+        )
+
+        if shown.get("like"):
+            how = (
+                f"{at_width} Its unit follows from those of its "
+                f"quantities, as the expression combines them."
+            )
+        else:
+            how = (
+                f"{at_width} It is shown without a unit, as its value is in "
+                "the SI units of its quantities combined as the expression "
+                "combines them, so gm/cgd_tot is in S/F, which is 1/s."
+            )
+
+        return {"what": what, "how": how}
 
     name = {"gm_id": "gm/ID", "vstar": "V*"}.get(key, key)
     what = _what(name) or _what(key)
