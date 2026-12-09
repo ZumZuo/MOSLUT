@@ -1349,10 +1349,12 @@ _DENSITY_UNITS = {
 PREFIX_STEP_UP = 0.3
 
 
-def _engineering(value, unit, digits=4):
+def _engineering(value, unit, digits=4, largest=None):
     """
     Format a number with an SI prefix, which is the largest whose scale
-    times PREFIX_STEP_UP the number reaches.
+    times PREFIX_STEP_UP the number reaches, and never above `largest`
+    (a scale such as 1e-6), where a number too large for that prefix is
+    given in whole units rather than in exponent form (12850 µm).
     """
 
     if value is None:
@@ -1376,8 +1378,16 @@ def _engineering(value, unit, digits=4):
     magnitude = abs(value)
 
     for scale, prefix in prefixes:
+        if largest is not None and scale > largest:
+            continue
+
         if magnitude >= scale * PREFIX_STEP_UP:
-            return f"{value / scale:.{digits}g} {prefix}{unit}".strip()
+            shown = value / scale
+            text = (
+                f"{shown:.0f}" if abs(shown) >= 10 ** digits
+                else f"{shown:.{digits}g}"
+            )
+            return f"{text} {prefix}{unit}".strip()
 
     return f"{value:.{digits}g} {unit}".strip()
 
@@ -1435,6 +1445,11 @@ def format_value(key, value):
 
     if unit == "m2":
         return f"{value * 1e12:.3f} \u00b5m\u00b2"
+
+    # Lengths and widths are never in mm, as a designer reads a wide
+    # device in µm (669.2 µm, not 0.6692 mm).
+    if unit == "m":
+        return _engineering(value, unit, largest=1e-6)
 
     if unit:
         return _engineering(value, unit)

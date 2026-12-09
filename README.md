@@ -436,7 +436,8 @@ the messages a user is likely to meet. Every symbol and equation is
 typeset in LaTeX (with KaTeX, which moslut carries, so the page works
 offline), every quantity is labelled with the width it refers to, and a
 value takes the larger of two SI prefixes from 0.3 of it upwards, so
-300 fF is 0.3 pF and 948.2 nm is 0.9482 µm. Under each form is a
+300 fF is 0.3 pF and 948.2 nm is 0.9482 µm, while lengths and widths
+are never in mm (669.2 µm stays in µm). Under each form is a
 drawing of what it sizes, the NFET or the PFET with its terminals named
 or the circuit block with its devices and nodes named, which a click
 shows larger. On the

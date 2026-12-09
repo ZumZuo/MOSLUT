@@ -437,7 +437,14 @@ def _si_prefix(quantity, values):
 
     peak = max(magnitudes)
 
+    # Lengths and widths stay in µm at most, as a designer reads even a
+    # very wide device in µm.
+    largest = 1e-6 if _UNITS.get(quantity) == "m" else None
+
     for scale, prefix in _SI_PREFIXES:
+        if largest is not None and scale > largest:
+            continue
+
         if peak >= scale:
             return 1.0 / scale, prefix
 

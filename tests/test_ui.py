@@ -153,6 +153,18 @@ def test_widths_take_four_figures_as_everything_else():
     assert format_value("W_offset", 2e-8) == "20 nm"
 
 
+def test_lengths_and_widths_are_never_in_mm():
+    # The user, 2026-12-09: "keep widths in µm, never mm", so a very wide
+    # device reads in whole µm rather than in exponent form, on a result
+    # and on a chart's axis.
+    from moslut import plotting
+
+    assert format_value("W", 669.17e-6) == "669.2 µm"
+    assert format_value("W", 12.85e-3) == "12850 µm"
+    assert format_value("L", 280e-9) == "280 nm"
+    assert plotting._si_prefix("W", [1e-6, 2e-3])[1] == "\\mu "
+
+
 def test_a_value_takes_the_larger_prefix_from_three_tenths_of_it():
     """
     Every result steps up to the larger prefix at 0.3 of it, so 300 fF

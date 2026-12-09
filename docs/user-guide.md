@@ -152,7 +152,8 @@ formula.
 Every symbol and equation of the page is typeset in LaTeX, with KaTeX,
 which moslut carries so that the page works without the internet, and a
 result takes the larger of two SI prefixes from 0.3 of it upwards, so
-300 fF is shown as 0.3 pF and 948.2 nm as 0.9482 µm. Under the button of
+300 fF is shown as 0.3 pF and 948.2 nm as 0.9482 µm, while lengths and
+widths are never in mm. Under the button of
 each tab is a drawing of what the tab sizes, which is the NFET or the
 PFET with its gate, drain, source and bulk named on Operating point,
 Plots and Matching, and the circuit block of the form, of the type of
@@ -245,13 +246,13 @@ same way.
 A comma list in one row, or in VDS or VSB, gives one column per value,
 so with L back in its row and `0.5u, 1u, 2u` in it there are three
 columns, where the width
-goes from 73.28 µm to 148.9 µm and 0.3355 mm, the intrinsic gain from
+goes from 73.28 µm to 148.9 µm and 335.5 µm, the intrinsic gain from
 165.1 to 355.82 and 539.48, and f<sub>T</sub> from 2.287 GHz to
 626.9 MHz and 142.2 MHz, which is the trade between gain and speed that
 the length sets. With L at `1u` and Device set to both, the NFET and
 the PFET are side by side with an N/P column, and at the same
 g<sub>m</sub>/I<sub>D</sub> and I<sub>D</sub> both have g<sub>m</sub> =
-1.5 mS, while the PFET is 0.6692 mm wide (N/P of 0.2225) and its
+1.5 mS, while the PFET is 669.2 µm wide (N/P of 0.2225) and its
 f<sub>T</sub> is 107.3 MHz (N/P of 5.843).
 
 ### 2.4 Sizing by capacitance
@@ -289,7 +290,7 @@ that width. A target that is met at more than one gate voltage is
 solved at the lowest, with a note that lists every one found, so that VGS
 can be pinned to choose another one. For example, `gm_gds` = 300 in
 place of gm/ID, with L = 1 µm and ID = 100 µA, is met at 0.524 V,
-0.579 V and 0.925 V, and the lowest of these is a device 12.85 mm wide
+0.579 V and 0.925 V, and the lowest of these is a device 12850 µm wide
 at a g<sub>m</sub>/I<sub>D</sub> of 25.1, which is rarely the one we
 want. A value the table can't reach is refused with the range it
 does reach, so gm/ID = 40 at L = 1 µm is refused as the table reaches

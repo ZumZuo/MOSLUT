@@ -392,8 +392,9 @@ that its quantities give it, so cgg/W is in fF/µm, with a note that it
 is close to cgg_w, which divides by W<sub>eff</sub> rather than the
 drawn W. A value takes the larger of two SI prefixes from 0.3 of it
 upwards, so 300 fF is 0.3 pF and 948.2 nm is 0.9482 µm, rather than
-from 1, which put 948.2 nm beside widths in µm, and the widths take four
-significant figures as everything else does. Every symbol and equation
+from 1, which put 948.2 nm beside widths in µm, the widths take four
+significant figures as everything else does, and lengths and widths are
+never in mm, on a result or on a chart's axis. Every symbol and equation
 of the page is typeset in LaTeX with KaTeX, which moslut now carries in
 moslut/static, so that the page still works without the internet, and
 under each form is a drawing of what it sizes (the NFET or the PFET
