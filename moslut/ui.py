@@ -1807,13 +1807,13 @@ def _width_note(devices, names):
         at = "W = " + ", ".join(f"{w} ({d})" for w, d in widths)
 
     note = (
-        f"W was not given, so {', '.join(shown(n) for n in affected)} "
+        f"W was not given, so {_spoken(shown(n) for n in affected)} "
         f"{'is' if len(affected) == 1 else 'are'} for the characterised "
         f"{at}"
     )
 
     if scaling:
-        note += " \u2014 " + ", ".join(scaling)
+        note += ", where " + _spoken(scaling)
 
     return note + "."
 

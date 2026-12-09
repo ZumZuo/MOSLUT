@@ -1436,7 +1436,8 @@ def test_unsized_chart_names_the_width_dependent_traces(api):
     # no width in it and is not mentioned.
     assert "g<sub>m</sub>" in panel["note"]
     assert "∝ W" in panel["note"]
-    assert f"{lut.W * 1e6:.3g}" in panel["note"]
+    assert f"{lut.W * 1e6:.3g} µm, where g<sub>m</sub> ∝ W." in panel["note"]
+    assert "\u2014" not in panel["note"]
     assert "V<sup>*</sup>" not in panel["note"]
     assert result["notes"] == [panel["note"]]
 
