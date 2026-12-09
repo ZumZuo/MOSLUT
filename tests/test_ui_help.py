@@ -658,6 +658,11 @@ def test_the_guide_quotes_the_other_messages_as_they_read(
     assert _message("saturation") in result["warnings"][0]
 
     assert _PAGE_PELGROM_HINT.startswith(_message("pelgrom"))
+
+    # The page refuses a field it can't read before it asks, in the
+    # words of numberProblems().
+    assert _message("plain").startswith("Tail current is a plain number in µA")
+    assert "is a plain number${unit}${example}, without a suffix or a unit." in PAGE
     assert _set_aside_summary(2, "data", older=True) == _message("set-aside")
 
     with pytest.raises(ValueError, match=re.escape(_message("no-tables"))):

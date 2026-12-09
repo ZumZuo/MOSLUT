@@ -316,8 +316,7 @@ def test_a_blank_field_a_block_needs_is_refused_by_its_name(api, action):
     }
 
     with pytest.raises(ValueError, match=(
-        r"^Tail current needs a value, as a plain number in µA without a "
-        r"suffix\.$"
+        r"^Tail current needs a value, a plain number in µA\.$"
     )):
         getattr(api, action)({
             "block": "differential_pair", "values": {**values, "ID_tail": ""},

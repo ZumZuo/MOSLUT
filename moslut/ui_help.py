@@ -2214,6 +2214,20 @@ MESSAGES = (
         ),
     },
     {
+        "id": "plain",
+        "title": "A suffix in a block form",
+        "said": (
+            "Tail current is a plain number in µA, such as 20, without a "
+            "suffix or a unit."
+        ),
+        "where": "Under the field, and in place of the result.",
+        "do": (
+            "Type the number in the unit beside the field's name, so 40 µA "
+            "is <code>40</code> in a field in µA, as only an inversion field "
+            "takes a suffix."
+        ),
+    },
+    {
         "id": "unreached",
         "title": "A target the device doesn't reach",
         "said": (

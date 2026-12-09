@@ -264,10 +264,7 @@ def _refuse_blanks(block, values):
         unit = field.get("unit_label")
 
         if field["type"] == "number":
-            how = (
-                f", as a plain number in {unit} without a suffix"
-                if unit else ", as a plain number"
-            )
+            how = f", a plain number in {unit}" if unit else ", a plain number"
         else:
             how = ""
 
