@@ -118,25 +118,37 @@ def _wrong_shape(path):
 
 def _damaged(path, source):
     """
-    A copy of `source` with part of the compressed GM data overwritten,
-    where the headers are still intact.
+    A copy of `source` whose GM data no longer matches the checksum the
+    archive records for it, where the headers and the data themselves are
+    intact, so the damage only shows once the whole of GM is read.
+
+    We change the checksum rather than the compressed data, as where a
+    change to the compressed data shows depends on how zlib laid the
+    stream out, and on GitHub's runners the oldest supported zlib met it
+    already in the header, which info reads.
     """
 
     data = bytearray(Path(source).read_bytes())
+    name = b"GM.npy"
+    at = data.find(b"PK\x01\x02")
 
-    with zipfile.ZipFile(source) as archive:
-        member = archive.getinfo("GM.npy")
+    # Each entry of the central directory is its signature, then 42 bytes
+    # with the checksum at 16 and the length of the name at 28, then the
+    # name, the extra field and the comment.
+    while at >= 0:
+        size = int.from_bytes(data[at + 28:at + 30], "little")
+        extra = int.from_bytes(data[at + 30:at + 32], "little")
+        comment = int.from_bytes(data[at + 32:at + 34], "little")
 
-    start = (
-        member.header_offset
-        + 30
-        + len(member.filename)
-        + len(member.extra)
-        + 200
-    )
+        if data[at + 46:at + 46 + size] == name:
+            for index in range(at + 16, at + 20):
+                data[index] ^= 0xFF
+            break
 
-    for index in range(start, start + 50):
-        data[index] ^= 0xFF
+        at = data.find(b"PK\x01\x02", at + 46 + size + extra + comment)
+
+    else:
+        raise AssertionError("GM.npy is not in the archive")
 
     path.write_bytes(bytes(data))
 
@@ -670,8 +682,6 @@ def test_check_passes_the_real_tables(capsys):
 def test_info_and_check_name_a_file_whose_small_member_is_damaged(
     tmp_path, minimal_nfet_path, capsys
 ):
-    import zipfile
-
     path = tmp_path / "damaged.npz"
     raw = bytearray(minimal_nfet_path.read_bytes())
 
