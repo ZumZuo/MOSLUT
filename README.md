@@ -416,8 +416,8 @@ hand. Each panel opens with a line that links to its section of the
 Guide, every field has an i beside its name that says what it is, its
 unit, how to type it and an example, a row of the Operating point,
 Plots and Matching panels says under it what its quantity is and what
-it sets (the gate, the length or the width), with its dropdown grouped
-by that and a few words beside each name that doesn't say it alone, and
+it sets (the gate, the length or the width), with a button that opens
+a table of the quantities under what each sets, in faint colours, and
 the name of each row of a result says what it is and how its value was
 found when it is pointed at or clicked. A number is typed with an
 optional SPICE prefix and its unit (`100u` or `100uA`, where M is milli
@@ -429,9 +429,12 @@ out again, and Back returns from the Guide to the field a link was
 followed from. The Guide adds,
 for each panel, worked examples that fill the panel in and run it and
 how its numbers are calculated, with a section on how the capacitances
-are used, a glossary of every quantity and the messages a user is
-likely to meet. The results are typeset as symbols with subscripts,
-and every quantity is labelled with the width it refers to. On the
+are used, a section on where scaling with the width stops holding (for
+narrow devices and for FinFET nodes), a glossary of every quantity and
+the messages a user is likely to meet. The results are typeset as
+symbols with subscripts, every quantity is labelled with the width it
+refers to, and each kind of quantity is shown in one unit, so lengths
+are always in µm, capacitances in fF and currents in µA. On the
 Operating point and Matching panels, a line under the rows says what
 each fact sets, or which facts compete when there is one too many and
 what is missing when there is one too few, as they are typed. In

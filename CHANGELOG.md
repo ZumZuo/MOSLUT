@@ -354,9 +354,9 @@ device's width and length W<sub>in</sub> and L<sub>in</sub>. A result whose inpu
 that says to press its button again, and each tab and each place in the
 Guide that a link opens is a step in the browser's history, so Back
 returns from the Guide to the field whose note held the link rather
-than leaving the page. The Quantities list of Plots gives the same few
-words on each quantity as the dropdowns, grouped as they are, and its
-filter searches them, and the glossary lists gm/ID and V* once, with
+than leaving the page. The Quantities list of Plots gives a few words
+on each quantity, grouped by what each sets, and its filter searches
+them, and the glossary lists gm/ID and V* once, with
 the names gm_id and vstar that an expression gives them. In addition, a
 chart that sweeps W with ID held now draws the device of that current
 at each width, where it drew the characterised device, whose current
@@ -372,6 +372,38 @@ their columns, the message for a folder without tables says "No pair of
 tables found in", and the help of M2 of the current mirror says that
 its W<sub>eff</sub> is the ratio times that of M1 and its VGS that of
 M1.
+
+The caption under the name now reads CMOS Sizing Assistant (beta). A
+row's quantity is now chosen from a table that its button opens, rather
+than from a dropdown, with a column for each of what a quantity sets
+(the gate, the length and the width), each in a faint colour of its
+own, where the quantities that don't depend on the width sit across the
+columns of the gate and the length, in both colours, and a line at the
+foot of the table says what the quantity under the pointer is. The
+names stand alone, without a few words in brackets after each, and a
+quantity worked out from others, such as ft_est, has an asterisk, with
+its formula at the foot of the form when a row names it. The spare row
+is gone, as a row is taken away with the × beside it and added with
++ Add a quantity, up to one row each for the gate, the length and the
+width. An expression of Also report that is a quantity written another
+way (gm/iD is gm/ID) is shown as that quantity, with its unit, its help
+and its tag (given or solved), and any other expression takes the unit
+that its quantities give it, so cgg/W is in fF/µm, with a note that it
+is close to cgg_w, which divides by W<sub>eff</sub> rather than the
+drawn W. Each kind of quantity is now shown in one unit, so lengths and
+widths are always in µm with three decimals (L = 0.948 µm, where it was
+948.2 nm beside widths in µm), capacitances in fF, currents in µA and
+charges in fC, apart from values so small that they would show as
+nothing but zeros, such as a leakage current. The Circuit blocks and
+Corners forms are set out under a heading for the block and one for
+each device, named as the result names it, as the Operating point tab
+sets out its fields under Bias and What is known, and each device of a
+block's result folds away on its own. The Guide has a section, Width
+scaling and its limits, on what the scaling with the width takes for
+granted and where it stops holding, for narrow planar devices and for
+FinFET and nanosheet nodes, with what to do about it. Circuit blocks and
+Corners now say that no tables are loaded rather than that a block named
+nothing is unknown.
 
 ### The corrected circuit blocks
 

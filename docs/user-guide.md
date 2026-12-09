@@ -124,11 +124,19 @@ button again, so it is not read as the result of the new inputs.
 
 A row of What is known, and of the Plots and Matching tabs, says under
 it what its quantity is, in which unit, and what it sets (the gate, the
-length or the width, or a bias), and its dropdown groups the quantities
-by what they set and gives a few words beside each name that doesn't
-say it alone, such as gm_gds (intrinsic gain) or cgg_tot (total gate
-capacitance), so it can
-be seen which quantity can take the place of another. A second row that
+length or the width, or a bias), and the button that shows its quantity
+opens a table of the quantities, with a column for each of what a
+quantity sets, the gate, the length and the width, each in a faint
+colour of its own. The quantities that don't depend on the width set the
+gate, or the length when another row sets the gate, so they sit across
+the columns of the gate and the length, in both colours, and the line at
+the foot of the table says what the quantity under the pointer is, so it
+can be seen which quantity can take the place of another. A quantity
+worked out from others, such as ft_est, has an asterisk after its name,
+and its formula is given at the foot of the form when a row names it. A
+row is taken away with the × beside it and added with + Add a quantity
+under the rows, up to one row each for the gate, the length and the
+width. A second row that
 scales with the width counts as its ratio to the first, so under ID
 beside a W row the line says "with W, sets the gate", as the line under
 the rows does. The meanings and units come from the table format in
@@ -146,7 +154,10 @@ does, where the tables come from and what the header and the footer say
 (the line for tables set aside included), then one section for each tab
 with how to fill it in, worked examples with a button that fills in the
 tab and runs it, and how its numbers are calculated, a section on how
-the capacitances are used, a glossary of every quantity with whether the
+the capacitances are used, a section on what scaling with the width
+takes for granted and where it stops holding (for narrow devices, and
+for the FinFET and nanosheet devices of 7 nm, 5 nm and newer nodes), a
+glossary of every quantity with whether the
 tables in use carry it, and the messages a user is most likely to meet
 with what to do about each.
 
@@ -157,7 +168,7 @@ with what to do about each.
 The Operating point tab is a calculator, which takes whatever we know
 about one device and works out the rest. VDS and VSB are given under
 Bias, and each row of What is known holds one fact about the device,
-where its dropdown chooses the quantity and the field beside it holds
+where its button chooses the quantity and the field beside it holds
 the value. Three facts then fix the gate, the length and the width, and
 a line under the rows says what each one sets as they are typed, or
 which facts compete when there is one too many, or what is missing when
@@ -169,17 +180,22 @@ describes how they are solved.
 
 The tab opens as in Figure 1, with Device nfet, VDS 1.22 and VSB 0
 under Bias, where VDS starts about a third of the way up the drain range
-of the tables, and gm/ID 15, L 1u and ID 100u under What is known, with
-a spare row beneath them, where the line under the rows says that
+of the tables, and gm/ID 15, L 1u and ID 100u under What is known,
+where the line under the rows says that
 "gm/ID sets the gate, L the length and ID the width". Pressing Calculate
-gives an NFET 148.91 µm wide at V<sub>GS</sub> = 0.7376 V, with
+gives an NFET 148.910 µm wide at V<sub>GS</sub> = 0.7376 V, with
 g<sub>m</sub> = 1.5 mS, an intrinsic gain g<sub>m</sub>/g<sub>ds</sub>
 of 355.82, f<sub>T</sub> = 626.9 MHz and C<sub>gg,total</sub> =
 380.8 fF, and each row that was typed is tagged given, while the gate
 and the width are tagged solved. With `gm/cgd_tot, 2*ID/gm` in Also
 report, the result starts with these two expressions at the solved
-point, 65.84 G (g<sub>m</sub>/C<sub>gd</sub> in s⁻¹) and 133.3 m, which
-is V* in volts. Also report only reports at the result, so an entry
+point, 65.84 G (g<sub>m</sub>/C<sub>gd</sub>, which is in s⁻¹, an
+angular frequency, so it is shown without a unit) and 0.1333 V, as
+2*ID/gm is V* written another way, so its row takes the unit and the help
+of V*. An expression that is no quantity of the table takes the unit
+that its quantities give it, so `cgg/W` is in fF/µm, and its help says
+that it is close to `cgg_w`, which divides by W<sub>eff</sub> rather
+than the drawn W. Also report only reports at the result, so an entry
 that sets a value, such as `2*ID/gm = 5`, is refused with the row that
 would set it, which for 2*ID/gm is V*, as the hint under the field says
 as soon as it is typed.
@@ -201,13 +217,13 @@ expression above divides by `cgd_tot`
 
 ### 2.2 Solving for the length
 
-Changing the dropdown of the L row to `gm_gds` (from the quantities
-under "sets the gate or the length", which is where the dropdown puts
-every quantity that doesn't depend on the width) with the value 200
+Changing the quantity of the L row to `gm_gds` (from the band across
+the gate and the length in its table, which is where every quantity that
+doesn't depend on the width is) with the value 200
 asks for the length at which g<sub>m</sub>/g<sub>ds</sub> = 200 at this
 g<sub>m</sub>/I<sub>D</sub>, and the line under the rows then says that
 "gm/ID sets the gate, gm_gds the length and ID the width". Calculate
-gives L = 550.4 nm, tagged solved, with a width of 80.68 µm and
+gives L = 0.550 µm, tagged solved, with a width of 80.675 µm and
 V<sub>GS</sub> = 0.7472 V. This is the Guide's case of gm/ID with gm_gds
 finding the length for an intrinsic gain, and any other quantity that
 does not depend on the width, such as `ft`, can set the length in the
@@ -218,19 +234,19 @@ same way.
 A comma list in one row, or in VDS or VSB, gives one column per value,
 so with L back in its row and `0.5u, 1u, 2u` in it there are three
 columns, where the width
-goes from 73.28 µm to 148.91 µm and 335.54 µm, the intrinsic gain from
+goes from 73.275 µm to 148.910 µm and 335.543 µm, the intrinsic gain from
 165.1 to 355.82 and 539.48, and f<sub>T</sub> from 2.287 GHz to
 626.9 MHz and 142.2 MHz, which is the trade between gain and speed that
 the length sets. With L at `1u` and Device set to both, the NFET and
 the PFET are side by side with an N/P column, and at the same
 g<sub>m</sub>/I<sub>D</sub> and I<sub>D</sub> both have g<sub>m</sub> =
-1.5 mS, while the PFET is 669.17 µm wide (N/P of 0.2225) and its
+1.5 mS, while the PFET is 669.173 µm wide (N/P of 0.2225) and its
 f<sub>T</sub> is 107.3 MHz (N/P of 5.843).
 
 ### 2.4 Sizing by capacitance
 
 Changing the ID row to `cgg_tot` with the value `100f` sizes the NFET
-by its gate capacitance instead, which gives a width of 39.12 µm and
+by its gate capacitance instead, which gives a width of 39.118 µm and
 I<sub>D</sub> = 26.26 µA at the same V<sub>GS</sub>. We use `cgg_tot`
 here rather than `cgg`, as `cgg` is the intrinsic charge-model term,
 while the quantities that end in `_tot` include the overlap or junction
@@ -239,16 +255,17 @@ part and are the physical capacitances.
 ### 2.5 Notes and refusals
 
 A fact too many is refused, as the gate, the length and the width take
-three facts, so adding VGS in the spare row to the rows the tab opens
-with gives "gm/ID and VGS both set the gate, so one of them should be
+three facts, so adding a VGS row to the rows the tab opens with (after
+taking one away, as the tab takes three rows at most, or by changing the
+quantity of one) gives "gm/ID and VGS both set the gate, so one of them should be
 left empty", under the rows as soon as it is typed and again on
 Calculate. To set the gate by VGS (or by V*) instead, the gm/ID row is
-emptied or its dropdown changed to VGS (or V*), and in the same way a
+taken away or its quantity changed to VGS (or V*), and in the same way a
 second quantity that sets the length, such as `gm_gds` beside L, gives
-"L and gm_gds both set the length". A row whose dropdown is changed (or
-set to spare) starts empty, so the value it held for the quantity before
+"L and gm_gds both set the length". A row whose quantity is changed
+starts empty, so the value it held for the quantity before
 is not carried over to the new one. A fact too few is refused as well,
-so with the L row emptied the line says that "the length needs L or a
+so with the L row taken away the line says that "the length needs L or a
 second quantity that doesn't depend on the width", and VSB left empty
 is refused with "VSB needs a value", where 0 is a source tied to the
 body.
@@ -302,7 +319,7 @@ and 1 µm, the tail at 10 and 2 µm and the tail node at 0.3 V. Pressing
 Analyse gives a gain of 248.02 (47.89 dB), GBW = 11.77 MHz, the mirror
 pole at 113.3 MHz with an estimated phase margin of 84.1°, a slew
 rate of 9.86 V/µs and an input common-mode range from 1.0416 V to
-3.1519 V, with widths of 14.8892 µm, 20.0072 µm and 20.2027 µm for the
+3.1519 V, with widths of 14.889 µm, 20.007 µm and 20.203 µm for the
 pair, the load and the tail, an offset of σ<sub>OS</sub> = 2.272 mV and
 an input-referred noise of 15.67 nV/√Hz. These are the numbers of the
 Python example in the [README](../README.md), and
@@ -328,19 +345,19 @@ figures are left out with a warning that says so.
 Making the load 2 µm long shows the trade between gain and phase margin
 that the length of the load sets, as the gain goes up to 307.96, since
 the g<sub>ds</sub> of the load halves (from 237.6 nS to 120 nS), but
-the mirror devices are then 43.86 µm wide and the mirror node is
+the mirror devices are then 43.864 µm wide and the mirror node is
 513.2 fF, so the mirror pole falls from 113.3 MHz to 31.01 MHz and the
 phase margin from 84.1° to 69.4°. Back at the form as it opens,
 setting the chooser of the input inversion to V* and typing `150m`
 biases the pair at g<sub>m</sub>/I<sub>D</sub> = 13.33 instead, which
 gives G<sub>m</sub> = 133.3 µS and GBW = 10.48 MHz, with a narrower
-pair (10.08 µm) and a larger offset (2.714 mV).
+pair (10.075 µm) and a larger offset (2.714 mV).
 
 The other topologies work in the same way. For example, `common_source`
 as it opens, which is an NFET at 50 µA with a current-source load and a
 1 pF load capacitance, gives a gain of -300.79, GBW = 79.55 MHz and
-C<sub>out</sub> = 1.2 pF, and with its load set to diode it gives a
-gain of -1.195 with C<sub>out</sub> = 2.125 pF, as the diode's own gate
+C<sub>out</sub> = 1200 fF, and with its load set to diode it gives a
+gain of -1.195 with C<sub>out</sub> = 2125 fF, as the diode's own gate
 is then on the output.
 
 ---
@@ -379,8 +396,8 @@ and f<sub>T</sub> against g<sub>m</sub>/I<sub>D</sub> at L = 0.5 µm,
 On a chart, hovering reads off values, dragging zooms in and a
 double-click resets the view, and typing an x or y value in the readout
 under the chart reads the curves there. The list of quantities beside
-the chart gives the same few words on each as the dropdowns, grouped
-as they are, and its filter searches those words, so `gain` finds
+the chart gives a few words on each, grouped by what each sets as in
+the rows' tables, and its filter searches those words, so `gain` finds
 gm_gds. The image chip shows the same
 figure as an image, and download PNG saves it. Several quantities on
 one chart are overlaid, sharing an axis when they share a unit and
@@ -418,10 +435,10 @@ needs the Pelgrom constants that the tables record, which the `gf180mcu`
 profile gives ([DESIGN.md §10](../DESIGN.md#10-mismatch)).
 
 The tab opens as in Figure 4, with an NFET at VDS 1.22 and VSB 0 under
-Bias, gm/ID 10 and ID 20u in its rows with a spare row beneath them, and
+Bias, gm/ID 10 and ID 20u in its rows, and
 a budget of 2 %, where the line under the rows says that "gm/ID sets
 the gate and ID the width at each length". Pressing Choose a length
-gives L = 948.2 nm and a drawn width of 8.80 µm, for
+gives L = 0.948 µm and a drawn width of 8.803 µm, for
 σ(I<sub>D</sub>)/I<sub>D</sub> = 1.905 % and a gate area of 8.347 µm²,
 and the table beneath has one row per length, where the shortest
 length, 0.28 µm, gives 8.067 % with an intrinsic gain of 29, and the
@@ -433,12 +450,12 @@ Figure 4: The Matching tab with the bias and the rows it opens with and
 a budget of 2 %.
 
 As the length is swept, the rows need only set the gate and the width,
-so a quantity such as `gm_gds` added in the spare row is refused, with
+so a quantity such as `gm_gds` given in place of ID is refused, with
 "gm/ID and gm_gds both set the gate, as the length is swept, so one of
 them should be left empty", and the rows don't offer L at all, as the
 length is what the tab chooses.
 
-With a budget of 1 %, the length is 1.703 µm and the width 16.65 µm,
+With a budget of 1 %, the length is 1.703 µm and the width 16.649 µm,
 for σ(I<sub>D</sub>)/I<sub>D</sub> = 0.996 % and 28.35 µm² of gate, as
 halving the spread takes about (1.905/0.996)² ≈ 3.7 times the mismatch
 area, which on GF180MCU is (L − 150 nm)(W + 100 nm)
@@ -481,7 +498,7 @@ spread, which is (max
 − min) as a fraction of the nominal corner. As each corner sizes the
 devices again from the same g<sub>m</sub>/I<sub>D</sub>, currents and
 lengths, the widths are the ones that each corner needs (W<sub>in</sub>
-goes from 13.47 µm at ff to 16.44 µm at ss), so GBW, which follows from
+goes from about 13.5 µm at ff to about 16.4 µm at ss), so GBW, which follows from
 G<sub>m</sub> and the load, moves by 0.4 % only (11.75 MHz to 11.79
 MHz). The gain goes from 239.56 at ff to 252.46 at ss (5.2 %), the
 mirror pole from 104.2 MHz at ss to 123.2 MHz at ff, the phase margin
