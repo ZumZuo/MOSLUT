@@ -583,11 +583,23 @@ def quantities(offered):
     return {name: describe(name) for name in names}
 
 
+# The names the rows of What is known and Matching don't offer, as the
+# rows give gm_id and vstar as gm/ID and V*, and W_eff follows from W.
+# The page reads this list too.
+NOT_IN_A_ROW = ("W_eff", "gm_id", "vstar")
+
+# The rows' names that an expression writes otherwise, as it would read
+# gm/ID as gm over ID.
+_IN_AN_EXPRESSION = {"gm/ID": "gm_id", "V*": "vstar"}
+
+
 def glossary(offered):
     """
     Every quantity a table can give, in the order the Guide lists them,
     each with whether the tables in use carry it (`offered` maps each
-    device to the names its tables offer).
+    device to the names its tables offer), whether a row offers it, and
+    for gm/ID and V* the name an expression gives them, which is the
+    one entry for both names.
     """
 
     names = ["gm/ID", "V*", "VGS", "VDS", "VSB", "L", "W", "W_eff", "ID"]
@@ -599,14 +611,24 @@ def glossary(offered):
     names += [name for name in MOSLUT.DERIVED_MEANINGS if name not in names]
 
     entries = []
+    keys = set()
 
     for name in names:
         entry = describe(name)
+
+        # gm_id and vstar are listed once, as gm/ID and V*.
+        if entry["key"] in keys:
+            continue
+
+        keys.add(entry["key"])
+
         # The tables name gm/ID and V* as gm_id and vstar.
         entry["carried"] = {
             device: name in listed or entry["key"] in listed
             for device, listed in offered.items()
         }
+        entry["in_row"] = name not in NOT_IN_A_ROW
+        entry["written"] = _IN_AN_EXPRESSION.get(name)
         entries.append(entry)
 
     return entries
@@ -1920,9 +1942,11 @@ compares the nodes with ngspice.</p>
 
 _GLOSSARY = """
 <p>Every quantity a table can give, with what it is, its unit, what it sets
-in a row of What is known, and whether the tables in use carry it. A name
-is typed as it is given here, in a row, in Also report and in Y-Expr, where
-V* is written vstar, and its case doesn't matter.</p>
+in a row of What is known (- for a name no row offers, which Plots can
+still draw), and whether the tables in use carry it. A name is typed as it
+is given here, in a row, in Also report and in Y-Expr, apart from gm/ID and
+V*, which an expression writes gm_id and vstar, as it would read gm/ID as
+gm over ID, and its case doesn't matter.</p>
 <div data-glossary></div>
 """
 
@@ -2362,6 +2386,7 @@ def payload(state, label=None, typeset=None):
         "roles": ROLES,
         "order": list(ORDER),
         "glossary": listed,
+        "not_in_a_row": list(NOT_IN_A_ROW),
         "guide": guide(typeset),
         "examples": EXAMPLES,
     }

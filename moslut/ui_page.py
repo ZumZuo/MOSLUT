@@ -1475,10 +1475,10 @@ function factOptions(current, device, matching) {
     : ["gm/ID", "V*", "VGS", "ID", "W", "L", "VDS", "VSB"]
   ).filter(v => !left.includes(v));
   // gm_id and vstar are the tables' names for gm/ID and V*, which the
-  // rows already offer.
+  // rows already offer, and W_eff follows from W, as the help says.
+  const notInARow = (HELP && HELP.not_in_a_row) || ["W_eff", "gm_id", "vstar"];
   const offered = slots.concat(quantitiesFor(device || "nfet").filter(
-    q => !slots.includes(q) && !left.includes(q) &&
-      !["W_eff", "gm_id", "vstar"].includes(q)));
+    q => !slots.includes(q) && !left.includes(q) && !notInARow.includes(q)));
   // A row keeps what it names when the device changes, and the server
   // says if the new device's table lacks it.
   if (current && !offered.includes(current)) offered.push(current);
@@ -3292,9 +3292,12 @@ function glossaryTable() {
   return `<table class="gloss"><tr><th>name</th><th>symbol</th><th>what it is</th>` +
     `<th>unit</th><th>in a row</th><th>NFET</th><th>PFET</th></tr>` +
     HELP.glossary.map(q =>
-      `<tr><td><code>${q.name}</code></td><td>${q.symbol || ""}</td>` +
+      `<tr><td><code>${q.name}</code>` +
+      (q.written ? ` (<code>${q.written}</code> in an expression)` : "") +
+      `</td><td>${q.symbol || ""}</td>` +
       `<td>${q.meaning}${q.formula ? `, ${q.formula}` : ""}</td>` +
-      `<td>${q.unit || "-"}</td><td>${q.role ? roleLabel(q.role) : "-"}</td>` +
+      `<td>${q.unit || "-"}</td>` +
+      `<td>${q.role && q.in_row !== false ? roleLabel(q.role) : "-"}</td>` +
       carried(q.carried.nfet) + carried(q.carried.pfet) + `</tr>`).join("") +
     `</table>`;
 }

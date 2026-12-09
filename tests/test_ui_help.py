@@ -183,6 +183,30 @@ def test_the_glossary_is_the_table_format_s_own(api):
         assert glossary[axis]["unit"] == database.AXIS_UNITS[axis]
 
 
+def test_the_glossary_lists_each_quantity_once_with_what_a_row_offers(api):
+    """
+    gm/ID and V* are one entry each with the name an expression gives
+    them, and a name no row offers says so rather than what it sets.
+    """
+
+    glossary = api.help({})["glossary"]
+    keys = [entry["key"] for entry in glossary]
+    named = {entry["name"]: entry for entry in glossary}
+
+    assert len(keys) == len(set(keys))
+    assert "gm_id" not in named and "vstar" not in named
+    assert named["gm/ID"]["written"] == "gm_id"
+    assert named["V*"]["written"] == "vstar"
+    assert named["W_eff"]["in_row"] is False
+    assert named["W"]["in_row"] is True
+
+    # The page's rows leave out the same names, which it reads from the
+    # help, with the same list to fall back on.
+    assert api.help({})["not_in_a_row"] == list(ui_help.NOT_IN_A_ROW)
+    assert '["W_eff", "gm_id", "vstar"]' in PAGE
+    assert list(ui_help.NOT_IN_A_ROW) == ["W_eff", "gm_id", "vstar"]
+
+
 def test_the_glossary_says_which_quantities_the_tables_carry(tmp_path):
     # A table of ID, gm and gds only carries none of the capacitances.
     for device in ("nfet", "pfet"):
