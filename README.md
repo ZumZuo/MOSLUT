@@ -418,9 +418,12 @@ unit, how to type it and an example, a row of the Operating point,
 Plots and Matching panels says under it what its quantity is and what
 it sets (the gate, the length or the width), with its dropdown grouped
 by that and a few words beside each name that doesn't say it alone, and
-the name
-of each row of a result says what it is and how
-its value was found when it is pointed at or clicked. The Guide adds,
+the name of each row of a result says what it is and how its value was
+found when it is pointed at or clicked. A field that can't be read, a
+suffix in a block form's field in µA, say, is refused under the field,
+a result whose inputs have changed since is dimmed until it is worked
+out again, and Back returns from the Guide to the field a link was
+followed from. The Guide adds,
 for each panel, worked examples that fill the panel in and run it and
 how its numbers are calculated, with a section on how the capacitances
 are used, a glossary of every quantity and the messages a user is

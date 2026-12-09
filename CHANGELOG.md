@@ -308,13 +308,31 @@ Along with the help, the page names each block (Five-transistor OTA
 rather than `ota_5t`), labels the traces of a chart with their symbols
 on buttons that take them off, marks the length Matching chose in its
 table, writes "all" in place of a corner on Corners when every corner
-gives the same value, writes lengths and widths in µm in its header,
-its footer and the legends of a chart, and gives VSB,cas of the cascode
-stage and the load cascodes of the telescopic OTA their units. A number
-typed with its unit, such as `1um`, is refused with the number as it
-should be typed, and `calculator.plan()` gives in "by_gm_id" the facts
-that the table's own g<sub>m</sub>/I<sub>D</sub> solve takes, which are
-gm/ID, V* and gm with ID.
+gives the row and gives it the same value, writes lengths and widths in
+µm in its header, its footer, the legends of a chart and the labels of
+the block forms (and currents in µA there), gives PM<sub>est</sub> in °,
+gives VSB,cas of the cascode stage and the load cascodes of the
+telescopic OTA their units, and says the tables where it said LUT or
+database. A number typed with its unit, such as `1um`, is refused with
+the number as it should be typed, and `calculator.plan()` gives in
+"by_gm_id" the facts that the table's own g<sub>m</sub>/I<sub>D</sub>
+solve takes, which are gm/ID, V* and gm with ID.
+
+A field of a block form, or the mismatch budget of Matching, that is
+blank where it is needed or holds what the browser can't read as a
+number (`40u` in a field in µA, or `2%`) is now refused under the field
+by its name, where a blank field of a block form gave an internal error
+before. A result whose inputs have changed since is dimmed under a line
+that says to press its button again, and each tab and each place in the
+Guide that a link opens is a step in the browser's history, so Back
+returns from the Guide to the field whose note held the link rather
+than leaving the page. The Quantities list of Plots gives the same few
+words on each quantity as the dropdowns, grouped as they are, and its
+filter searches them, and the glossary lists gm/ID and V* once, with
+the names gm_id and vstar that an expression gives them. In addition, a
+chart that sweeps W with ID held now draws the device of that current
+at each width, where it drew the characterised device, whose current
+fell as W grew.
 
 ### The corrected circuit blocks
 

@@ -87,7 +87,10 @@ up to what such a width gives, while a value just past the end of the
 tables (L = `20u`, say) is refused with their range written in the
 scale it was typed in, which is 0.28u to 9.86u on these tables. The
 block forms say the same in the unit of the field, so an input length
-of `20` is refused as outside 0.28 µm to 9.86 µm.
+of `20` is refused as outside 0.28 µm to 9.86 µm, and a number field of
+a block form that is left blank where the block needs it, or holds a
+suffix the browser can't read as a number (`40u` in a field in µA), is
+refused under the field by its name before anything is worked out.
 
 ### 1.1 Help in the page
 
@@ -99,7 +102,11 @@ a note on what the field is, its unit, how to type it (a SPICE suffix,
 or the plain number of a block form) and an example, with a link to the
 part of the Guide it belongs to. The i is a real button, so Tab reaches
 it, Enter or Space opens its note, Tab goes on into the note's link, and
-Escape closes the note and gives the focus back.
+Escape closes the note and gives the focus back. When a link takes the
+page to the Guide, Back in the browser returns to the tab and the field
+the link was followed from, and when the inputs of a tab change after
+a result, the result is dimmed under a line that says to press its
+button again, so it is not read as the result of the new inputs.
 
 A row of What is known, and of the Plots and Matching tabs, says under
 it what its quantity is, in which unit, and what it sets (the gate, the
@@ -279,7 +286,7 @@ input pair with a 20 µA tail and a 2 pF load, with the pair at
 g<sub>m</sub>/I<sub>D</sub> = 15 and L = 1 µm, the mirror load at 10
 and 1 µm, the tail at 10 and 2 µm and the tail node at 0.3 V. Pressing
 Analyse gives a gain of 248.02 (47.89 dB), GBW = 11.77 MHz, the mirror
-pole at 113.3 MHz with an estimated phase margin of 84.1 deg, a slew
+pole at 113.3 MHz with an estimated phase margin of 84.1°, a slew
 rate of 9.86 V/µs and an input common-mode range from 1.0416 V to
 3.1519 V, with widths of 14.8892 µm, 20.0072 µm and 20.2027 µm for the
 pair, the load and the tail, an offset of σ<sub>OS</sub> = 2.272 mV and
@@ -309,7 +316,7 @@ that the length of the load sets, as the gain goes up to 307.96, since
 the g<sub>ds</sub> of the load halves (from 237.6 nS to 120 nS), but
 the mirror devices are then 43.86 µm wide and the mirror node is
 513.2 fF, so the mirror pole falls from 113.3 MHz to 31.01 MHz and the
-phase margin from 84.1 deg to 69.4 deg. Back at the form as it opens,
+phase margin from 84.1° to 69.4°. Back at the form as it opens,
 setting the chooser of the input inversion to V* and typing `150m`
 biases the pair at g<sub>m</sub>/I<sub>D</sub> = 13.33 instead, which
 gives G<sub>m</sub> = 133.3 µS and GBW = 10.48 MHz, with a narrower
@@ -356,7 +363,10 @@ and f<sub>T</sub> against g<sub>m</sub>/I<sub>D</sub> at L = 0.5 µm,
 
 On a chart, hovering reads off values, dragging zooms in and a
 double-click resets the view, and typing an x or y value in the readout
-under the chart reads the curves there. The image chip shows the same
+under the chart reads the curves there. The list of quantities beside
+the chart gives the same few words on each as the dropdowns, grouped
+as they are, and its filter searches those words, so `gain` finds
+gm_gds. The image chip shows the same
 figure as an image, and download PNG saves it. Several quantities on
 one chart are overlaid, sharing an axis when they share a unit and
 taking the right-hand axis otherwise, and Columns set to 2 lays the
@@ -460,7 +470,7 @@ goes from 13.47 µm at ff to 16.44 µm at ss), so GBW, which follows from
 G<sub>m</sub> and the load, moves by 0.4 % only (11.75 MHz to 11.79
 MHz). The gain goes from 239.56 at ff to 252.46 at ss (5.2 %), the
 mirror pole from 104.2 MHz at ss to 123.2 MHz at ff, the phase margin
-from 83.6 deg to 84.5 deg and σ<sub>OS</sub> from 2.163 mV to 2.389 mV,
+from 83.6° to 84.5° and σ<sub>OS</sub> from 2.163 mV to 2.389 mV,
 while what the thresholds set spreads the most, as the drop of the
 diode-connected load goes from 0.8211 V at ff to 1.0593 V at ss (25.3 %)
 and the lowest input common-mode level from 0.9305 V to 1.1528 V (21.3
