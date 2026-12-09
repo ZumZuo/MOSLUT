@@ -794,3 +794,24 @@ def test_the_page_is_sent_the_table_and_each_block_field_its_si_unit(api):
     assert (tail["si_unit"], tail["si_scale"]) == ("A", 1e-6)
     ratio = next(f for f in state["block_forms"]["current_mirror"] if f["name"] == "ratio")
     assert (ratio["si_unit"], ratio["si_scale"]) == ("", 1.0)
+
+
+def test_the_guide_says_where_width_scaling_stops_holding():
+    """
+    The Guide has a section on what the width scaling takes for granted,
+    and where it stops holding: narrow planar devices, layout, and the
+    FinFET and nanosheet devices of the newest nodes.
+    """
+
+    sections = {key: (title, body) for key, title, body in ui_help.GUIDE}
+    title, body = sections["width"]
+
+    assert title == "Width scaling and its limits"
+
+    for anchor in ("guide-width-how", "guide-width-planar",
+                   "guide-width-finfet", "guide-width-use"):
+        assert f'id="{anchor}"' in body, anchor
+
+    for words in ("narrow-width", "quantised", "BSIM-CMG", "extraction",
+                  "Self-heating"):
+        assert words in body, words

@@ -2043,6 +2043,89 @@ two components of the capacitance) and
 compares the nodes with ngspice.</p>
 """
 
+_WIDTH = """
+<p>Everything the page gives for a width other than the characterised one
+comes from scaling, so it is worth knowing what the scaling takes for
+granted and where it stops holding, which is mostly for narrow devices and
+for the FinFET and nanosheet devices of the newest nodes (7 nm, 5 nm and
+below).</p>
+<h3 id="guide-width-how">What the scaling takes for granted</h3>
+<p>A table holds one device at one width, W<sub>char</sub> (the footer gives
+it), and a device of another width is taken to be the same device made wider
+or narrower. Every quantity that grows with the width (the currents,
+conductances, capacitances and charges) is that of the characterised device
+times r = W<sub>eff</sub>/W<sub>eff,char</sub>, r<sub>o</sub> is divided by
+r, and every quantity that has no width in it (g<sub>m</sub>/I<sub>D</sub>,
+V*, V<sub>TH</sub>, f<sub>T</sub>, g<sub>m</sub>/g<sub>ds</sub> and the
+current density) is taken to be the same at any width. The effective width
+is the drawn width less the offset ΔW that the model takes off it, which on
+gf180mcu is about 20 nm. In other words, we treat the device as a strip
+whose every micron of width behaves as every other, which is a good model of
+a planar device that is wide compared with the edges of its active area, and
+it is why the length is an axis of the table while the width is not, as the
+short-channel effects along the length (DIBL, velocity saturation and channel
+length modulation) are in the table as they were simulated.</p>
+<h3 id="guide-width-planar">Where it stops holding in a planar process</h3>
+<ul>
+<li>Narrow devices. Near the edges of the active area the threshold voltage
+is not that of the middle of the channel (the narrow-width and inverse
+narrow-width effects), so a device a lot narrower than the characterised
+one has a different V<sub>TH</sub>, and therefore a different gate voltage
+for the same g<sub>m</sub>/I<sub>D</sub>, which the scaling can't see.
+The same holds the other way round for a table characterised at a narrow
+width and used for a wide device, although less so.</li>
+<li>Fingers and layout. A wide device is drawn as fingers, and the stress
+from the shallow trench isolation (the length of diffusion effect) and the
+well proximity effect move the threshold voltage and the mobility with the
+layout rather than the width, while the junction capacitances follow the
+perimeter and the shared diffusions of the fingers (Capacitance, above).
+A table holds one layout, that of the characterisation deck.</li>
+<li>Mismatch is the exception that is meant to change with the width, and
+Pelgrom's law, which Matching uses, has its own area term, so it does.</li>
+</ul>
+<h3 id="guide-width-finfet">FinFET and nanosheet nodes</h3>
+<p>We haven't tried MOSLUT on a FinFET kit, but it is clear that the
+scaling describes these devices less well, for a few reasons.</p>
+<ul>
+<li>The width is quantised. A FinFET's width is its number of fins times the
+width of one fin (about twice the fin height plus its thickness), so only
+whole numbers of fins (and of fingers) can be drawn, while the page solves a
+width that is continuous. A solved width has to be rounded to whole fins,
+which for a device of two or three fins changes its current by as much as
+a fifth, and the rest of its quantities with it.</li>
+<li>The model counts fins, not microns. The FinFET models (BSIM-CMG) take
+the number of fins as the instance parameter, so the deck would have to set
+the fin count, and the offset ΔW has no meaning there. A table characterised
+at a few fins scales well enough by the fin count, as long as the fins at the
+edges of an array, which differ a little from those inside, are a small part
+of it.</li>
+<li>The parasitics are not in the model. In these nodes the capacitance from
+the gate to the contacts and the local interconnect, and the resistance of
+the raised source and drain and of their contacts, are a large part of the
+total, and they come from extraction of the layout rather than from the
+transistor model. A table of the model alone therefore gives an
+f<sub>T</sub> and capacitances that are a lot better than the extracted
+device, which makes every bandwidth on Circuit blocks optimistic.</li>
+<li>Self-heating. A FinFET heats up more than a planar device, and a table
+from DC sweeps holds the device at the temperature its own DC power gives it,
+which is not the temperature at high frequency, and which also changes with
+the number of fins that share the heat.</li>
+</ul>
+<h3 id="guide-width-use">What to do about it</h3>
+<ul>
+<li>Characterise at the width of one finger (or the number of fins of one
+finger) that the layout will use, and read a solved width as a number of
+those fingers, which keeps r close to a whole number and the device close to
+the one simulated.</li>
+<li>On a FinFET kit, round each solved width to whole fins and fingers, and
+calculate again with W set to the rounded width, so that the rest of the
+result follows it.</li>
+<li>Take the page's numbers as a starting point, and check the final sizes
+in the simulator, with the extracted layout for the speed figures.</li>
+</ul>
+"""
+
+
 _GLOSSARY = """
 <p>Every quantity a table can give, with what it is, its unit, what it sets
 in a row of What is known (- for a name no row offers, which Plots can
@@ -2193,6 +2276,7 @@ GUIDE = (
     ("match", "Matching", _MATCH),
     ("corner", "Corners", _CORNERS),
     ("caps", "Capacitance", _CAPS),
+    ("width", "Width scaling and its limits", _WIDTH),
     ("glossary", "Glossary", _GLOSSARY),
     ("messages", "Messages", None),
 )
