@@ -287,7 +287,7 @@ def test_every_block_runs_from_its_own_defaults(api, name):
 
         for row in sec["rows"]:
             assert row["label"]
-            assert "_" not in row["label"]
+            assert "_" not in re.sub(r"\$[^$]*\$", "", row["label"])
 
 
 def test_unknown_block_is_rejected(api):
@@ -517,7 +517,7 @@ def test_plot_charts_carry_their_own_operating_point(api):
     first, second = result["chart"]["panels"]
 
     assert "GS" in first["xlabel"]
-    assert "V<sup>*</sup>" in second["xlabel"]
+    assert "V^*" in second["xlabel"]
 
 
 def test_plot_holds_a_current_density_and_solves_the_gate(api):
@@ -555,7 +555,7 @@ def test_plot_holds_a_current_density_and_solves_the_gate(api):
     panel = inverse["chart"]["panels"][0]
 
     assert "GS" in panel["xlabel"]
-    assert panel["ylabel"].startswith("L")
+    assert panel["ylabel"].startswith("$L$")
 
     # Three things fixing the gate is one too many.
     with pytest.raises(ValueError, match="too many"):
@@ -583,7 +583,7 @@ def test_plot_sweeps_a_current_at_a_held_width(api):
     result = api.plot({"charts": [_chart(lut, rows, quantities=["VGS"])]})
     panel = result["chart"]["panels"][0]
 
-    assert panel["xlabel"].startswith("I<sub>D</sub>")
+    assert panel["xlabel"].startswith("$I_D$")
     assert "GS" in panel["ylabel"]
 
     gates = [v for v in panel["series"][0]["y"] if v is not None]
@@ -594,7 +594,7 @@ def test_plot_sweeps_a_current_at_a_held_width(api):
     # same sweep works with no W row at all.
     alone = api.plot({"charts": [_chart(lut, {**rows, "W": ""}, quantities=["VGS"])]})
 
-    assert alone["chart"]["panels"][0]["xlabel"].startswith("I<sub>D</sub>")
+    assert alone["chart"]["panels"][0]["xlabel"].startswith("$I_D$")
 
     # A width alone says nothing about the gate.
     with pytest.raises(ValueError, match="needs ID held"):
@@ -625,7 +625,7 @@ def test_plot_sweeps_a_width_at_a_held_current(api):
     current = panel["series"][0]
     widths = [x for x in current["x"] if x is not None]
 
-    assert panel["xlabel"].startswith("W")
+    assert panel["xlabel"].startswith("$W$")
     assert len(widths) > 10
     assert widths[0] < 2 and widths[-1] > 50
     assert all(
@@ -649,7 +649,7 @@ def test_plot_reports_the_characterised_device_as_ID(api):
     panel = result["chart"]["panels"][0]
     labels = [s["label"] for s in panel["series"]]
 
-    assert any("I<sub>D</sub>" in label for label in labels)
+    assert any("$I_D$" in label for label in labels)
 
     # Not just labelled: the characterised device's current and width
     # are real numbers on every point, and the width is the deck's.
@@ -657,7 +657,7 @@ def test_plot_reports_the_characterised_device_as_ID(api):
         values = [v for v in series["y"] if v is not None]
         assert values, series["label"]
 
-    widths = [s for s in panel["series"] if s["label"] == "W"]
+    widths = [s for s in panel["series"] if s["label"] == "$W$"]
     assert widths and all(
         abs(v - lut.W * 1e6) < 1e-6 for v in widths[0]["y"] if v is not None
     )
@@ -683,7 +683,7 @@ def test_plot_puts_a_quantity_on_the_x_axis_from_a_row(api):
 
     panel = result["chart"]["panels"][0]
 
-    assert "g<sub>m</sub>/g<sub>ds</sub>" in panel["xlabel"]
+    assert "$g_m/g_{ds}$" in panel["xlabel"]
 
     with pytest.raises(ValueError, match="can only be swept"):
         api.plot({"charts": [_chart(
@@ -1172,7 +1172,7 @@ def test_tabulate_annotates_without_breaking_the_unit_lookup():
     )
 
     assert rows[0]["key"] == "id"
-    assert rows[0]["label"] == "I<sub>D</sub>"
+    assert rows[0]["label"] == "$I_{D}$"
     assert rows[0]["at"] == "at W = 2.800 um"
 
     # The value still formats from the base key.
@@ -1195,33 +1195,34 @@ def test_tabulate_accepts_the_list_form_for_repeated_keys():
 
 
 def test_display_labels_are_symbols_with_subscripts():
-    assert display_label("VGS") == "V<sub>GS</sub>"
-    assert display_label("vth") == "V<sub>TH</sub>"
-    assert display_label("cgg") == "C<sub>gg</sub>"
-    assert display_label("qb") == "Q<sub>B</sub>"
-    assert display_label("gm_id") == "g<sub>m</sub>/I<sub>D</sub>"
-    assert display_label("W_eff") == "W<sub>eff</sub>"
-    assert display_label("f_3db") == "f<sub>3dB</sub>"
-    assert display_label("cgd_tot") == "C<sub>gd,total</sub>"
-    assert display_label("vstar") == "V*"
+    # In the LaTeX that the page sets with KaTeX.
+    assert display_label("VGS") == "$V_{GS}$"
+    assert display_label("vth") == "$V_{TH}$"
+    assert display_label("cgg") == "$C_{gg}$"
+    assert display_label("qb") == "$Q_{B}$"
+    assert display_label("gm_id") == "$g_{m}/I_{D}$"
+    assert display_label("W_eff") == "$W_{eff}$"
+    assert display_label("f_3db") == "$f_{3dB}$"
+    assert display_label("cgd_tot") == "$C_{gd,total}$"
+    assert display_label("vstar") == "$V^{*}$"
 
 
 def test_every_matrix_entry_and_charge_has_a_label():
     for row in "gdsb":
         for column in "gdsb":
             assert display_label(f"c{row}{column}") == (
-                f"C<sub>{row}{column}</sub>"
+                f"$C_{{{row}{column}}}$"
             )
 
-        assert display_label(f"q{row}") == f"Q<sub>{row.upper()}</sub>"
+        assert display_label(f"q{row}") == f"$Q_{{{row.upper()}}}$"
 
 
 def test_unknown_keys_still_render_as_a_symbol():
     # The fallback splits on the first underscore. It does not know
     # that "gm" is itself a symbol, which is why the common keys are
     # listed explicitly rather than left to it.
-    assert display_label("gm_future") == "gm<sub>future</sub>"
-    assert display_label("some_new_thing") == "some<sub>new,thing</sub>"
+    assert display_label("gm_future") == "$gm_{future}$"
+    assert display_label("some_new_thing") == "$some_{new,thing}$"
     assert display_label("solo") == "solo"
 
 
@@ -1252,7 +1253,7 @@ def test_every_key_a_block_returns_has_a_label(api):
         # No label is a bare snake_case identifier: an underscore
         # surviving into the label means the key fell through
         # unhandled.
-        assert "_" not in row["label"], row["key"]
+        assert "_" not in re.sub(r"\$[^$]*\$", "", row["label"]), row["key"]
 
 
 def test_small_voltages_get_a_prefix_not_four_decimals():
@@ -1421,11 +1422,12 @@ def test_every_sized_device_has_a_role(api, name):
 def test_prose_symbols_are_typeset_but_identifiers_are_not():
     from moslut.ui import typeset
 
+    # The symbols and the operators between them are one equation.
     assert typeset("f_3dB = 1 / (2π · R_out · C_out)") == (
-        "f<sub>3dB</sub> = 1 / (2π · R<sub>out</sub> · C<sub>out</sub>)"
+        "$f_{3dB} = 1 / (2π · R_{out} · C_{out})$"
     )
 
-    assert typeset("pass VSB_in=0") == "pass VSB<sub>in</sub>=0"
+    assert typeset("pass VSB_in=0") == "pass $VSB_{in}=0$"
 
     # Python identifiers contain underscores too and must survive.
     for text in (
@@ -1468,7 +1470,7 @@ def test_the_node_warnings_name_the_quantities_as_the_result_rows_do(tmp_path):
         assert LABELS[key] in warning
 
     assert typeset("C_x and f_p2") == f"{LABELS['C_x']} and {LABELS['f_p2']}"
-    assert typeset("the smaller C_sg") == "the smaller C<sub>sg</sub>"
+    assert typeset("the smaller C_sg") == "the smaller $C_{sg}$"
     assert typeset("ft_in divides gm") == f"{LABELS['ft_in']} divides gm"
 
 
@@ -1491,7 +1493,7 @@ def test_block_prose_reaches_the_page_typeset(api):
     joined = " ".join(result["assumptions"])
 
     # The single-pole assumption is an equation, set as one.
-    assert "f<sub>3dB</sub>" in joined
+    assert "f_{3dB}" in joined
     assert "2π" in joined
 
     # And no assumption still reads as source code.
@@ -1544,11 +1546,11 @@ def test_unsized_chart_names_the_width_dependent_traces(api):
 
     # gm is at the characterised width and scales with it, while V* has
     # no width in it and is not mentioned.
-    assert "g<sub>m</sub>" in panel["note"]
+    assert "$g_m$" in panel["note"]
     assert "∝ W" in panel["note"]
-    assert f"{lut.W * 1e6:.3g} µm, where g<sub>m</sub> ∝ W." in panel["note"]
+    assert f"{lut.W * 1e6:.3g} µm, where $g_m$ ∝ W." in panel["note"]
     assert "\u2014" not in panel["note"]
-    assert "V<sup>*</sup>" not in panel["note"]
+    assert "V^" not in panel["note"]
     assert result["notes"] == [panel["note"]]
 
 
@@ -1599,7 +1601,7 @@ def test_note_lands_on_its_own_panel_in_a_stack(api):
     first, second = result["chart"]["panels"]
 
     assert first["note"] is None
-    assert "r<sub>o</sub>" in second["note"]
+    assert "$r_o$" in second["note"]
     assert "∝ 1/W" in second["note"]
 
 
@@ -1820,7 +1822,7 @@ def test_calculator_sizes_like_the_old_size_tab(api):
 
     for row in rows.values():
         assert "e-" not in row["values"][0], row["key"]
-        assert "_" not in row["label"], row["key"]
+        assert "_" not in re.sub(r"\$[^$]*\$", "", row["label"]), row["key"]
 
 
 def test_calculator_sizes_by_capacitance(api):
@@ -1956,7 +1958,7 @@ def test_matching_takes_rows(api):
     assert set(columns) == {"L", "W", "gm_id", "sigma", "gain", "area"}
     assert columns["L"]["unit"] == "µm"
     assert columns["W"]["note"] == "drawn"
-    assert "sub" in columns["sigma"]["label"]
+    assert "_{D}" in columns["sigma"]["label"]
 
     # Held at one current and gm/ID, the width follows the length.
     widths = [float(row["W"]) for row in result["table"]]
@@ -2460,3 +2462,47 @@ def test_a_refusal_that_names_a_field_carries_it_to_the_page():
 def test_a_block_tab_without_tables_says_so_rather_than_naming_an_empty_block():
     assert 'if (noBlock("block-pick", "block-out")) return;' in PAGE
     assert 'if (noBlock("corner-pick", "corner-out")) return;' in PAGE
+
+
+def test_the_page_carries_katex_and_serves_only_its_own_files():
+    """
+    The equations are set with KaTeX, which the package carries with its
+    licence, so the page needs no internet, and the server gives only
+    the files of moslut/static, of the kinds it knows.
+    """
+
+    assert '<script src="static/katex/katex.min.js"></script>' in PAGE
+    assert '<link rel="stylesheet" href="static/katex/katex.min.css">' in PAGE
+
+    assert ui._static_file("katex/katex.min.js") is not None
+    assert ui._static_file("katex/LICENSE") is None
+    assert ui._static_file("../ui.py") is None
+    assert ui._static_file("katex/missing.js") is None
+
+    fonts = ui.STATIC / "katex" / "fonts"
+    assert all(path.suffix == ".woff2" for path in fonts.iterdir())
+    assert (ui.STATIC / "katex" / "LICENSE").read_text().startswith(
+        "The MIT License"
+    )
+
+
+def test_an_equation_is_one_piece_of_latex():
+    # The symbols of an equation, with its numbers, operators and
+    # brackets, are one equation, while a symbol in a sentence stays
+    # alone, and a stretch whose brackets don't pair is left as it is.
+    joined = ui._joined_math
+
+    assert joined("$g_{m}$/$I_{D}$") == "$g_{m}/I_{D}$"
+    assert joined("the $g_{m}$ of M2") == "the $g_{m}$ of M2"
+    assert joined("$V_{tail}$ = 0.300 V.") == "$V_{tail} = 0.300$ V."
+    assert joined("GBW/$A_{v}$, which is $1/(2π R_{out} C_{out})$.") == (
+        "GBW/$A_{v}$, which is $1/(2π R_{out} C_{out})$."
+    )
+    assert joined("|rail - $V_{out,DC}$|/$I_{D}$") == (
+        "|rail - $V_{out,DC}$|/$I_{D}$"
+    )
+
+    # And every reply of the server has its equations joined.
+    assert ui._as_equations({"a": ["$g_{m}$/$I_{D}$", 2]}) == {
+        "a": ["$g_{m}/I_{D}$", 2],
+    }

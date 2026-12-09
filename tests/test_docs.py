@@ -56,6 +56,8 @@ def test_no_double_hyphen_is_used_as_a_dash(path):
 _CODE_SEMICOLONS = {
     ("ui.py", "text/plain; charset=utf-8"),
     ("ui.py", "text/html; charset=utf-8"),
+    ("ui.py", "text/javascript; charset=utf-8"),
+    ("ui.py", "text/css; charset=utf-8"),
     ("pdk_tools.py", "; "),
 }
 

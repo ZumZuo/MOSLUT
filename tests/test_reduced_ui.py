@@ -14,6 +14,7 @@ is compared exactly. A stored total differs from the sum of its
 interpolated parts only by rounding, so those are compared to 1e-12.
 """
 
+import re
 import base64
 import json
 import os
@@ -1043,16 +1044,16 @@ def test_every_array_a_table_can_carry_has_a_label_and_a_unit():
         key = quantity.key
 
         assert key in LABELS, key
-        assert "_" not in display_label(key), key
+        assert "_" not in re.sub(r"\$[^$]*\$", "", display_label(key)), key
 
         # A bare number means the key fell through without a unit.
         assert format_value(key, 1.234e-3) != "0.001234", key
 
 
 def test_labels_and_units_of_the_schema_2_arrays():
-    assert display_label("cgb_tot") == "C<sub>gb,total</sub>"
-    assert display_label("sth") == "S<sub>th</sub>"
-    assert display_label("sfl") == "S<sub>fl</sub>"
+    assert display_label("cgb_tot") == "$C_{gb,total}$"
+    assert display_label("sth") == "$S_{th}$"
+    assert display_label("sfl") == "$S_{fl}$"
 
     assert format_value("cgb_tot", 7.24e-15) == "7.24 fF"
     assert format_value("sth", 1.106e-23) == "1.106e-23 A²/Hz"

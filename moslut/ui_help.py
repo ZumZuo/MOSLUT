@@ -18,6 +18,7 @@ the quantities in <code> as they are typed.
 """
 
 import html
+import re
 
 from . import calculator, database, scales
 from .lut import MOSLUT
@@ -55,7 +56,7 @@ _SPICE = (
 # How a row's value is typed, which every tab with rows shares.
 _ROW_NUMBER = (
     "its value is a number in the quantity's own unit (A for ID, m for L "
-    "and W, V for VGS and V*, 1/V for gm/ID and none for a ratio), where "
+    "and W, V for VGS and $V^{*}$, 1/V for gm/ID and none for a ratio), where "
     "a prefix scales it and the unit may follow it, so 100 µA is "
     "<code>100u</code> or <code>100uA</code>, while <code>100</code> "
     "alone is 100 A. The line under the row says how it was read, and "
@@ -86,8 +87,8 @@ TYPING = {
         "is 1000)."
     ),
     "inversion": (
-        "g<sub>m</sub>/I<sub>D</sub> in 1/V, or with the chooser set to "
-        "V*, V* = 2/(g<sub>m</sub>/I<sub>D</sub>) as a voltage, which a "
+        "$g_{m}/I_{D}$ in 1/V, or with the chooser set to "
+        "$V^{*}$, $V^{*} = 2/(g_{m}/I_{D})$ as a voltage, which a "
         "prefix scales (<code>150m</code> or <code>150mV</code> is 150 mV). "
         "The field starts empty when the chooser is changed, and the line "
         "under it says how it was read."
@@ -188,7 +189,7 @@ PAGE_FIELDS = {
     ),
     "op.use_valid": _field(
         "Restrict to valid region",
-        "With yes, a gate found from gm/ID, V* or gm with ID is looked for "
+        "With yes, a gate found from gm/ID, $V^{*}$ or gm with ID is looked for "
         "only where the device carries at least 1 nA/µm, its gm is "
         "positive and its VDS is above its saturation voltage, and above "
         "50 mV in any case. Other facts are not restricted.",
@@ -262,7 +263,7 @@ PAGE_FIELDS = {
     ),
     "match.target": _field(
         "Mismatch budget",
-        "The largest σ(I<sub>D</sub>)/I<sub>D</sub> allowed for one "
+        "The largest $σ(I_{D})/I_{D}$ allowed for one "
         "device. A matched pair is √2 worse, so 1.41 keeps a pair "
         "within 2 %.",
         "percent", "2", "match-fill", unit="%",
@@ -342,7 +343,7 @@ _BLOCK_FIELD_WHAT = {
     "V_tail": (
         "Voltage of the tail node, where the sources of the input pair "
         "meet, which is the tail device's VDS. It has to stay above the "
-        "tail's V* for the tail to stay in saturation."
+        "tail's $V^{*}$ for the tail to stay in saturation."
     ),
     "gm_id_load_cas": "Inversion level of the load cascode devices.",
     "L_load_cas": "Channel length of the load cascode devices.",
@@ -428,7 +429,7 @@ def block_field(block, field):
     if default is None:
         example = "blank, for the block's own default"
     elif field["type"] == "slot":
-        example = f"{default:g} (gm/ID), or 150m with the chooser on V*"
+        example = f"{default:g} (gm/ID), or 150m with the chooser on $V^{{*}}$"
     elif isinstance(default, float):
         example = f"{default:g}"
     else:
@@ -480,7 +481,7 @@ ROLES = {
     "gate": {
         "label": "sets the gate",
         "text": (
-            "It sets the gate, as VGS, gm/ID and V* do, so beside L only "
+            "It sets the gate, as VGS, gm/ID and $V^{*}$ do, so beside L only "
             "one of them is given."
         ),
     },
@@ -531,9 +532,9 @@ def _unit(text):
 # meaning is cut at its first aside, apart from these, whose meaning
 # would read the same as another's once cut.
 _SHORT = {
-    "ft_est": "fT from the intrinsic Cgg",
-    "vstar": "gm/ID as a voltage",
-    "cgg_w": "intrinsic Cgg per width",
+    "ft_est": "$f_{T}$ from the intrinsic $C_{gg}$",
+    "vstar": "$g_{m}/I_{D}$ as a voltage",
+    "cgg_w": "intrinsic $C_{gg}$ per width",
     "vdsat": "saturation voltage",
     "vdseff": "effective drain voltage",
 }
@@ -550,6 +551,43 @@ def _short(key, meaning):
         meaning = meaning.split(aside)[0]
 
     return meaning
+
+
+# The formula of each derived quantity in LaTeX, for the page, where the
+# library writes it in plain text for a terminal (gm/(2π cgg)).
+_FORMULA_TEX = {
+    "gm_id": "$g_{m}/I_{D}$",
+    "gm_gds": "$g_{m}/g_{ds}$",
+    "gds_id": "$g_{ds}/I_{D}$",
+    "id_w": "$I_{D}/W_{eff}$",
+    "gm_w": "$g_{m}/W_{eff}$",
+    "gds_w": "$g_{ds}/W_{eff}$",
+    "ro": "$1/g_{ds}$",
+    "vstar": "$2 I_{D}/g_{m}$",
+    "cgg_w": "$C_{gg}/W_{eff}$",
+    "ft_est": "$g_{m}/(2π C_{gg})$",
+    "gmb_gm": "$g_{mb}/g_{m}$",
+    "ft": "$g_{m}/(2π C_{gg,total})$",
+}
+
+_TERMINALS = {"gate": "G", "drain": "D", "source": "S", "bulk": "B"}
+
+
+def _meaning_tex(meaning):
+    """
+    A meaning of the library, with its maths in LaTeX for the page, as
+    in dQ_gate/dV_drain and gm.
+    """
+
+    meaning = re.sub(
+        r"dQ_(gate|drain|source|bulk)/dV_(gate|drain|source|bulk)",
+        lambda m: (
+            f"$∂Q_{{{_TERMINALS[m.group(1)]}}}/∂V_{{{_TERMINALS[m.group(2)]}}}$"
+        ),
+        meaning,
+    )
+
+    return re.sub(r"(?<![A-Za-z_])gm(?![A-Za-z_])", "$g_{m}$", meaning)
 
 
 def describe(name):
@@ -582,6 +620,9 @@ def describe(name):
     else:
         return None
 
+    formula = _FORMULA_TEX.get(key, formula)
+    meaning = _meaning_tex(meaning)
+
     return {
         "name": name,
         "key": key,
@@ -611,7 +652,7 @@ def quantities(offered):
 
 
 # The names the rows of What is known and Matching don't offer, as the
-# rows give gm_id and vstar as gm/ID and V*, and W_eff follows from W.
+# rows give gm_id and vstar as gm/ID and $V^{*}$, and W_eff follows from W.
 # The page reads this list too.
 NOT_IN_A_ROW = ("W_eff", "gm_id", "vstar")
 
@@ -625,7 +666,7 @@ def glossary(offered):
     Every quantity a table can give, in the order the Guide lists them,
     each with whether the tables in use carry it (`offered` maps each
     device to the names its tables offer), whether a row offers it, and
-    for gm/ID and V* the name an expression gives them, which is the
+    for gm/ID and $V^{*}$ the name an expression gives them, which is the
     one entry for both names.
     """
 
@@ -643,13 +684,13 @@ def glossary(offered):
     for name in names:
         entry = describe(name)
 
-        # gm_id and vstar are listed once, as gm/ID and V*.
+        # gm_id and vstar are listed once, as gm/ID and $V^{*}$.
         if entry["key"] in keys:
             continue
 
         keys.add(entry["key"])
 
-        # The tables name gm/ID and V* as gm_id and vstar.
+        # The tables name gm/ID and $V^{*}$ as gm_id and vstar.
         entry["carried"] = {
             device: name in listed or entry["key"] in listed
             for device, listed in offered.items()
@@ -692,18 +733,18 @@ def _scaled(power, width_given, width_by):
         )
 
     by = f"<code>{html.escape(width_by)}</code>" if width_by else "the width row"
-    factor = {1: "r", -1: "1/r"}.get(power, f"r<sup>{power:g}</sup>")
+    factor = {1: "r", -1: "1/r"}.get(power, f"$r^{{{power:g}}}$")
 
     return (
         f"It is then scaled to this width by {factor}, where r = "
-        f"W<sub>eff</sub>/W<sub>eff,char</sub>, which {by} sets."
+        f"$W_{{eff}}/W_{{eff,char}}$, which {by} sets."
     )
 
 
 def _read(context):
     """
     How a stored quantity is read at the point, where a gate solved from
-    gm/ID (or V*, or gm with ID) is solved at each grid corner around
+    gm/ID (or $V^{*}$, or gm with ID) is solved at each grid corner around
     the point and averaged, and every quantity is read in the same way.
     """
 
@@ -729,7 +770,7 @@ def calculation_row(key, *, at, section, context, expression=None, shown=None):
     "width_given", "width_by" (the row that set the width), "gate",
     "length" and "together" (the rows that set them, as the plan of the
     facts names them), "gate_by_gm_id" (whether the gate's row is solved
-    by the table's gm/ID solve, as gm/ID, V* and gm with ID are), "forms" (how the table gives each terminal
+    by the table's gm/ID solve, as gm/ID, $V^{*}$ and gm with ID are), "forms" (how the table gives each terminal
     capacitance), "partner" (the overlap or junction of each intrinsic
     capacitance) and "dW" (the offset of the drawn width, as text).
     """
@@ -748,7 +789,7 @@ def calculation_row(key, *, at, section, context, expression=None, shown=None):
             meaning = f" ({found['short']})" if found else ""
             what += (
                 f" It is close to <code>{html.escape(name)}</code>{meaning}, "
-                f"which takes W<sub>eff</sub> where this takes the drawn W."
+                f"which takes $W_{{eff}}$ where this takes the drawn W."
             )
 
         at_width = (
@@ -783,7 +824,7 @@ def calculation_row(key, *, at, section, context, expression=None, shown=None):
         how = "Given in a row of What is known."
 
         if key == "W":
-            how += " W<sub>eff</sub> is this less ΔW."
+            how += " $W_{eff}$ is this less ΔW."
 
         return {"what": what, "how": how}
 
@@ -799,7 +840,7 @@ def calculation_row(key, *, at, section, context, expression=None, shown=None):
             if gate == "gm/ID":
                 typed = "gm/ID"
             elif gate == "V*":
-                typed = "V* (as gm/ID = 2/V*)"
+                typed = "$V^{*}$ (as $g_{m}/I_{D} = 2/V^{*}$)"
             else:
                 # gm with ID, in either order, as the plan labels it.
                 first, _, second = gate.partition(" with ")
@@ -869,8 +910,8 @@ def calculation_row(key, *, at, section, context, expression=None, shown=None):
         return {
             "what": what,
             "how": (
-                f"Solved for from {by}, as r = {r}, W<sub>eff</sub> = r "
-                f"W<sub>eff,char</sub> and W = W<sub>eff</sub> + ΔW."
+                f"Solved for from {by}, as r = {r}, $W_{{eff}} = r$ "
+                f"$W_{{eff,char}}$ and $W = W_{{eff}} + ΔW$."
             ),
         }
 
@@ -947,9 +988,9 @@ def calculation_row(key, *, at, section, context, expression=None, shown=None):
 # these to every key a block returns.
 # ----------------------------------------------------------------------
 
-_G = "g<sub>m</sub>"
-_GDS = "g<sub>ds</sub>"
-_GMID = "g<sub>m</sub>/I<sub>D</sub>"
+_G = "$g_{m}$"
+_GDS = "$g_{ds}$"
+_GMID = "$g_{m}/I_{D}$"
 _NODE = "from the node rule at the sized widths (Capacitance, in the Guide)"
 
 _METRIC_WHAT = {
@@ -962,12 +1003,12 @@ _METRIC_WHAT = {
     "R": "Load resistance, in Ω.",
     "R_down": "Resistance looking down into the input cascode, in Ω.",
     "R_up": "Resistance looking up into the load cascode, in Ω.",
-    "gain_boost": "How many times the cascode multiplies the input device's r<sub>o</sub>.",
+    "gain_boost": "How many times the cascode multiplies the input device's $r_{o}$.",
     "gm": "Transconductance of the device, in S.",
     "gds": "Output conductance of the device, in S.",
     "gmb": "Body transconductance of the device, in S.",
     "gm_gds": "Intrinsic gain of the device.",
-    "gmb_gm": "Body transconductance of the device over its g<sub>m</sub>.",
+    "gmb_gm": "Body transconductance of the device over its $g_{m}$.",
     "g_out": "Conductance looking into the diode, in S.",
     "r_out": "Resistance looking into the diode, in Ω.",
     "gm_in": "Transconductance of the input device M1, in S.",
@@ -1009,7 +1050,7 @@ _METRIC_WHAT = {
     "VDS_in": "Drain-source voltage of the input pair, in V.",
     "V_bias_tail": "Gate voltage the tail needs, in V.",
     "V_drop_load": "Diode drop of the mirror load, in V.",
-    "V_icm": "Input common-mode level that puts the tail node at V<sub>tail</sub>, in V.",
+    "V_icm": "Input common-mode level that puts the tail node at $V_{tail}$, in V.",
     "V_tail": "Voltage of the tail node, in V.",
     "V_drop": "Diode drop, in V.",
     "V_node": "Voltage of the diode's node, in V.",
@@ -1018,7 +1059,7 @@ _METRIC_WHAT = {
     "V_out_min": "Lowest output level at which the devices stay in saturation, in V.",
     "output_compliance": "Output range of the mirror, in V.",
     "vov": "Gate overdrive of M1, in V.",
-    "vstar": "V* of the device, the inversion level as a voltage, in V.",
+    "vstar": "$V^{*}$ of the device, the inversion level as a voltage, in V.",
     "swing": "Output swing, in V.",
     "output_swing": "Output swing, in V.",
     "ICMR": "Width of the input common-mode range, in V.",
@@ -1066,28 +1107,28 @@ _METRIC_WHAT = {
 }
 
 _SIZED = (
-    f"W<sub>eff</sub> + ΔW, where W<sub>eff</sub> = I<sub>D</sub>/(I<sub>D</sub>/W) "
+    f"$W_{{eff}} + ΔW$, where $W_{{eff}} = I_{{D}}/(I_{{D}}/W)$ "
     f"with the current density read where the device's {_GMID} puts its gate."
 )
 
 _METRIC_HOW = {
-    "Av_db": "20 log<sub>10</sub>|A<sub>v</sub>|.",
-    "Rout": "1/G<sub>out</sub>.",
-    "gm": f"({_GMID}) I<sub>D</sub> of the sized device.",
+    "Av_db": "$20 log_{10}|A_{v}|$.",
+    "Rout": "$1/G_{out}$.",
+    "gm": f"({_GMID}) $I_{{D}}$ of the sized device.",
     "gds": f"{_G}/({_G}/{_GDS}), with {_G}/{_GDS} read from the table at the device's point.",
-    "gmb": f"(g<sub>mb</sub>/{_G}) {_G}, read from the table at the device's point.",
+    "gmb": f"($g_{{mb}}$/{_G}) {_G}, read from the table at the device's point.",
     "gm_gds": "Read from the table at the device's point.",
     "gmb_gm": "Read from the table at the device's point.",
-    "GBW": "G<sub>m</sub>/(2π C<sub>out</sub>), for a single dominant pole.",
-    "f_3db": "1/(2π R<sub>out</sub> C<sub>out</sub>), for a single dominant pole.",
-    "SR": "I<sub>tail</sub>/C<sub>out</sub>.",
+    "GBW": "$G_{m}/(2π C_{out})$, for a single dominant pole.",
+    "f_3db": "$1/(2π R_{out} C_{out})$, for a single dominant pole.",
+    "SR": "$I_{tail}/C_{out}$.",
     "ft_in": (
-        f"{_G}/(2π C<sub>gg,total</sub>) of the input device, or with its "
-        f"intrinsic C<sub>gg</sub>, and a warning, on a table without the "
+        f"{_G}/$(2π C_{{gg,total}})$ of the input device, or with its "
+        f"intrinsic $C_{{gg}}$, and a warning, on a table without the "
         f"overlaps."
     ),
     "CL": "Given in the form.",
-    "power": "The supply VDD times the current drawn from it.",
+    "power": "The supply $V_{DD}$ times the current drawn from it.",
     "area": "The sum of W L over the devices, where each of a matched pair counts.",
     "vstar": f"2/({_GMID}) of the device.",
     "vn_in": (
@@ -1114,17 +1155,17 @@ _METRIC_HOW = {
     "W_load_cas": _SIZED,
     "VGS": f"Solved from the device's {_GMID} at its VDS and VSB.",
     "VDS": "Given in the form.",
-    "V_tail": "Given in the form, or V* of the tail plus 50 mV when left blank.",
-    "V_out_max": "The output range over which each device keeps at least its V* across it.",
-    "V_out_min": "The output range over which each device keeps at least its V* across it.",
+    "V_tail": "Given in the form, or $V^{*}$ of the tail plus 50 mV when left blank.",
+    "V_out_max": "The output range over which each device keeps at least its $V^{*}$ across it.",
+    "V_out_min": "The output range over which each device keeps at least its $V^{*}$ across it.",
 }
 
 _PELGROM = (
-    "σ(V<sub>T</sub>) = A<sub>VT</sub>/√A<sub>mis</sub> over the "
-    "device's mismatch area A<sub>mis</sub>"
+    "$σ(V_{T}) = A_{VT}/√A_{mis}$ over the "
+    "device's mismatch area $A_{mis}$"
 )
 
-_G1 = "g<sub>m1</sub>"
+_G1 = "$g_{m1}$"
 
 
 def _ends(first, second):
@@ -1143,59 +1184,59 @@ def _ends(first, second):
     }
 
 
-_MIRROR_ENDS = _ends("V* of M1 from the mirror's rail", "the other rail")
+_MIRROR_ENDS = _ends("$V^{*}$ of M1 from the mirror's rail", "the other rail")
 _CS_ENDS = _ends(
-    "V* of M1 from M1's rail",
-    "V* of the load from the load's rail (the load's rail itself, for a "
+    "$V^{*}$ of M1 from M1's rail",
+    "$V^{*}$ of the load from the load's rail (the load's rail itself, for a "
     "resistor)",
 )
-# V_stack puts M1 at its V*, while the form holds M1 at its Input VDS,
+# V_stack puts M1 at its $V^{*}$, while the form holds M1 at its Input VDS,
 # which V_bias_cas is reported for, so the end the stack sets says that
 # it takes the cascode's bias as lowered.
 _CASCODE_ENDS = {
     which: text + (
-        " V<sub>stack</sub> takes the cascode's bias as lowered to put M1 "
-        "at its V*, while with the bias reported as V<sub>bias,cas</sub>, "
+        " $V_{stack}$ takes the cascode's bias as lowered to put M1 "
+        "at its $V^{*}$, while with the bias reported as $V_{bias,cas}$, "
         "which holds M1 at the form's Input VDS, M2 leaves saturation at "
-        "Input VDS + V* of M2 from M1's rail."
+        "Input VDS + $V^{*}$ of M2 from M1's rail."
     )
     for which, text in _ends(
-        "V<sub>stack</sub> from M1's rail", "the other rail"
+        "$V_{stack}$ from M1's rail", "the other rail"
     ).items()
 }
 _OTA_ENDS = _ends(
-    "V<sub>tail</sub> + V* of the pair, from the pair's rail",
-    "V* of the mirror from the load rail",
+    "$V_{tail} + V^{*}$ of the pair, from the pair's rail",
+    "$V^{*}$ of the mirror from the load rail",
 )
 _ICMR_ENDS = _ends(
-    "V* of the tail + VGS of the pair, from the pair's rail",
-    "V<sub>TH</sub> of the pair beyond V<sub>out,DC</sub>, away from the "
+    "$V^{*}$ of the tail + VGS of the pair, from the pair's rail",
+    "$V_{TH}$ of the pair beyond $V_{out,DC}$, away from the "
     "pair's rail, which is the square-law edge of saturation",
 )
 _TELESCOPIC_ENDS = _ends(
-    "V<sub>tail</sub> + V* of M1 + V* of M2, from the pair's rail",
-    "V* of M4 + V* of M3 from the load rail",
+    "$V_{tail} + V^{*}$ of M1 + $V^{*}$ of M2, from the pair's rail",
+    "$V^{*}$ of M4 + $V^{*}$ of M3 from the load rail",
 )
 
 _METRIC_OWN = {
     "current_mirror": {
-        "ID_out": "(I<sub>D</sub>/W) read at M1's VGS and the output VDS, times W<sub>eff</sub> of M2.",
-        "ID_out_ideal": "The ratio times I<sub>in</sub>.",
+        "ID_out": "$(I_{D}/W)$ read at M1's VGS and the output VDS, times $W_{eff}$ of M2.",
+        "ID_out_ideal": "The ratio times $I_{in}$.",
         "mirror_error": (
-            "I<sub>out</sub>/(ratio I<sub>in</sub>) - 1, which comes from the "
+            "$I_{out}$/(ratio $I_{in}$) - 1, which comes from the "
             "output VDS differing from the diode drop."
         ),
         "m_out": "The ratio, when it is a whole number, so M2 is that many copies of M1.",
         "ratio": "Given in the form.",
-        "gm_out": "(g<sub>m</sub>/W) read at M1's VGS and the output VDS, times W<sub>eff</sub> of M2.",
-        "gds_out": "(g<sub>ds</sub>/W) read at M1's VGS and the output VDS, times W<sub>eff</sub> of M2.",
-        "ro_out": "1/g<sub>ds,out</sub>.",
-        "gm_gds_out": "g<sub>m,out</sub>/g<sub>ds,out</sub>.",
+        "gm_out": "$(g_{m}/W)$ read at M1's VGS and the output VDS, times $W_{eff}$ of M2.",
+        "gds_out": "$(g_{ds}/W)$ read at M1's VGS and the output VDS, times $W_{eff}$ of M2.",
+        "ro_out": "$1/g_{ds,out}$.",
+        "gm_gds_out": "$g_{m,out}/g_{ds,out}$.",
         "W_unit": _SIZED,
         "W_in": _SIZED,
-        "W_in_eff": f"I<sub>in</sub>/(I<sub>D</sub>/W) at M1's {_GMID} and diode drop.",
-        "W_out": "W<sub>eff</sub> of M2 + ΔW.",
-        "W_out_eff": "The ratio times W<sub>eff</sub> of M1.",
+        "W_in_eff": f"$I_{{in}}/(I_{{D}}/W)$ at M1's {_GMID} and diode drop.",
+        "W_out": "$W_{eff}$ of M2 + ΔW.",
+        "W_out_eff": "The ratio times $W_{eff}$ of M1.",
         "V_diode": f"Solved as the VDS at which the gate found from {_GMID} equals VDS.",
         "V_in": "The diode drop from the rail.",
         "V_headroom_in": "VGS of M1.",
@@ -1203,31 +1244,31 @@ _METRIC_OWN = {
         "VDS_out": "Given in the form, or the diode drop when left blank.",
         "V_out_min": _MIRROR_ENDS["min"],
         "V_out_max": _MIRROR_ENDS["max"],
-        "output_compliance": "The supply less V* of M1.",
+        "output_compliance": "The supply less $V^{*}$ of M1.",
         "vstar": f"2/({_GMID}) of M1.",
         "vov": "Read from the table at M1's point.",
         "sigma_vth_in": _PELGROM + " of M1.",
         "sigma_vth_out": _PELGROM + " of M2.",
         "sigma_id_rel": (
-            "√(σ<sub>1</sub>² + σ<sub>2</sub>²) of the two "
-            "devices' σ(I<sub>D</sub>)/I<sub>D</sub>, each by Pelgrom's law "
+            "$√(σ_{1}² + σ_{2}²)$ of the two "
+            "devices' $σ(I_{D})/I_{D}$, each by Pelgrom's law "
             "over its mismatch area, as on Matching."
         ),
-        "power": "VDD (I<sub>in</sub> + I<sub>out</sub>).",
-        "area": "(W<sub>in</sub> + W<sub>out</sub>) L.",
+        "power": "$V_{DD} (I_{in} + I_{out})$.",
+        "area": "$(W_{in} + W_{out})$ L.",
     },
     "diode_load": {
         "V_drop": f"Solved as the VDS at which the gate found from {_GMID} equals VDS.",
         "V_node": "The diode drop from the rail.",
         "g_out": f"{_G} + {_GDS}, as its source and bulk are on the rail.",
-        "r_out": "1/g<sub>out</sub>.",
+        "r_out": "$1/g_{out}$.",
         "area": "W L.",
     },
     "common_source": {
         "Av": (
-            f"-({_GMID})/({_GDS}/I<sub>D</sub> of M1 + {_GDS}/I<sub>D</sub> of "
+            f"-({_GMID})/({_GDS}/$I_{{D}}$ of M1 + {_GDS}/$I_{{D}}$ of "
             f"the load), the ratio form in which the current cancels, with the "
-            f"load's {_GMID} added for a diode and 1/(I<sub>D</sub> R) for a "
+            f"load's {_GMID} added for a diode and $1/(I_{{D}} R)$ for a "
             f"resistor."
         ),
         "Gm": f"{_G} of M1.",
@@ -1235,157 +1276,156 @@ _METRIC_OWN = {
             f"{_GDS} of M1 plus that of the load, with {_G} of a diode load or "
             f"1/R of a resistor."
         ),
-        "R": "|rail - V<sub>out,DC</sub>|/I<sub>D</sub>.",
+        "R": "|rail - $V_{out,DC}$|/$I_{D}$.",
         "C_out": (
-            f"C<sub>L</sub> + M1's drain with its gate held + the load's drain "
+            f"$C_{{L}}$ + M1's drain with its gate held + the load's drain "
             f"with its gate held (the whole node of a diode load, nothing for a "
             f"resistor), {_NODE}."
         ),
         "C_in": (
-            "C<sub>gs,total</sub> + C<sub>gb</sub> + C<sub>gd,total</sub>"
-            "(1 + |A<sub>v</sub>|), whose Miller term takes the DC gain, so it "
-            "holds well below f<sub>3dB</sub>."
+            "$C_{gs,total} + C_{gb} + C_{gd,total}$"
+            "$(1 + |A_{v}|)$, whose Miller term takes the DC gain, so it "
+            "holds well below $f_{3dB}$."
         ),
-        "GBW": f"{_G} of M1/(2π C<sub>out</sub>), for a single dominant pole.",
+        "GBW": f"{_G} of M1/$(2π C_{{out}})$, for a single dominant pole.",
         "V_out_dc": "Given in the form, or a diode drop from the load's rail for a diode load.",
         "V_out_min": _CS_ENDS["min"],
         "V_out_max": _CS_ENDS["max"],
-        "swing": "V<sub>out,max</sub> - V<sub>out,min</sub>.",
+        "swing": "$V_{out,max} - V_{out,min}$.",
         "VGS": f"Solved from M1's {_GMID} at its VDS and VSB.",
-        "VDS": "V<sub>out,DC</sub> from M1's rail.",
+        "VDS": "$V_{out,DC}$ from M1's rail.",
         "vn_in": (
             f"√(4kTγ/{_G1} + the load's noise current over "
             f"{_G1}²), where an active load gives "
             f"4kTγ{_G},load and a resistor 4kT/R, with γ = 2/3 and "
             f"T = 300 K."
         ),
-        "vn_out": "v<sub>n,in</sub> |A<sub>v</sub>|.",
-        "power": "VDD I<sub>D</sub>.",
+        "vn_out": "$v_{n,in} |A_{v}|$.",
+        "power": "$V_{DD} I_{D}$.",
         "area": "W L of M1 plus that of the load device.",
     },
     "source_follower": {
         "Av": (
-            f"{_G}/({_G} + g<sub>mb</sub> + {_GDS} + G<sub>load</sub>), where "
-            f"g<sub>mb</sub> is 0 with the bulk tied to the source."
+            f"{_G}/({_G} + $g_{{mb}}$ + {_GDS} + $G_{{load}}$), where "
+            f"$g_{{mb}}$ is 0 with the bulk tied to the source."
         ),
         "G_out": (
-            f"{_G} + g<sub>mb</sub> + {_GDS} + G<sub>load</sub>, where the "
-            f"page's tail is ideal, so G<sub>load</sub> = 0."
+            f"{_G} + $g_{{mb}}$ + {_GDS} + $G_{{load}}$, where the "
+            f"page's tail is ideal, so $G_{{load}} = 0$."
         ),
-        "C_out": f"C<sub>L</sub> + the follower's source node with its gate following the output, {_NODE}.",
+        "C_out": f"$C_{{L}}$ + the follower's source node with its gate following the output, {_NODE}.",
         "f_3db": (
-            f"Where |({_G} + sC<sub>gs</sub>)/(G<sub>out</sub> + s(C<sub>out</sub> "
-            f"+ C<sub>gs</sub>))| falls 3 dB below its DC value, with C<sub>gs</sub> "
+            f"Where |({_G} + $sC_{{gs}}$)/($G_{{out}}$ + s($C_{{out}}$ "
+            f"+ $C_{{gs}}$))| falls 3 dB below its DC value, with $C_{{gs}}$ "
             f"the coupling of the gate onto the output, and left out above the "
-            f"device's f<sub>T</sub>."
+            f"device's $f_{{T}}$."
         ),
-        "body_effect_loss": "g<sub>mb</sub>/(g<sub>m</sub> + g<sub>mb</sub>).",
+        "body_effect_loss": "$g_{mb}/(g_{m} + g_{mb})$.",
         "V_shift": "VGS of the follower.",
         "V_out_dc": "VSB from the rail, as the output is the follower's source.",
         "V_in_dc": "VSB + VGS, from the rail.",
         "V_drain": "VSB + VDS, from the rail.",
         "vn_in": f"√(4kTγ/{_G}), with γ = 2/3 and T = 300 K.",
-        "power": "VDD I<sub>D</sub>.",
+        "power": "$V_{DD} I_{D}$.",
         "area": "W L.",
     },
     "differential_pair": {
         "Gm": f"{_G} of one device, which is the pair's differential transconductance.",
         "V_gs": f"Solved from the pair's {_GMID} at its VDS.",
-        "V_diff_linear": "√2 V*, the square-law estimate, which is optimistic in weak inversion.",
+        "V_diff_linear": "$√2 V^{*}$, the square-law estimate, which is optimistic in weak inversion.",
         "sigma_offset": (
-            "√2 σ(V<sub>T</sub>), where σ(V<sub>T</sub>) = "
-            "A<sub>VT</sub>/√A<sub>mis</sub> over the mismatch area "
-            "A<sub>mis</sub> of one device."
+            "$√2 σ(V_{T})$, where $σ(V_{T})$ = "
+            "$A_{VT}/√A_{mis}$ over the mismatch area "
+            "$A_{mis}$ of one device."
         ),
         "vn_in": f"√(2 × 4kTγ/{_G}), the two devices' thermal noise.",
-        "power": "VDD I<sub>tail</sub>.",
+        "power": "$V_{DD} I_{tail}$.",
         "area": "2 W L.",
     },
     "cascode_stage": {
         "Gm": f"{_G} of the input device M1.",
-        "Rout": "r<sub>o,in</sub>(1 + gain boost) + r<sub>o,cas</sub>.",
-        "gain_boost": "(g<sub>m,cas</sub> + g<sub>mb,cas</sub>) r<sub>o,cas</sub>.",
-        "Av_ideal_load": "-g<sub>m,in</sub> R<sub>out</sub>, with a load of infinite impedance.",
-        "Av_db": "20 log<sub>10</sub>(g<sub>m,in</sub> R<sub>out</sub>).",
+        "Rout": "$r_{o,in}$(1 + gain boost) + $r_{o,cas}$.",
+        "gain_boost": "$(g_{m,cas} + g_{mb,cas}) r_{o,cas}$.",
+        "Av_ideal_load": "$-g_{m,in} R_{out}$, with a load of infinite impedance.",
+        "Av_db": "$20 log_{10}(g_{m,in} R_{out})$.",
         "C_x": f"M1's drain and M2's source, each with its gate held, {_NODE}.",
-        "f_p2": "(g<sub>m,cas</sub> + g<sub>mb,cas</sub>)/(2π C<sub>x</sub>).",
-        "V_stack": "V* of M1 + V* of M2.",
+        "f_p2": "$(g_{m,cas} + g_{mb,cas})/(2π C_{x})$.",
+        "V_stack": "$V^{*}$ of M1 + $V^{*}$ of M2.",
         "V_out_min": _CASCODE_ENDS["min"],
         "V_out_max": _CASCODE_ENDS["max"],
         "V_bias_cas": "VDS of M1 + VGS of M2, from the rail.",
         "VSB_cas": "VDS of M1, as M2's source is M1's drain, held to the table's largest VSB with a warning.",
-        "gm_in": f"({_GMID}) I<sub>D</sub> of M1.",
-        "gm_cas": f"({_GMID}) I<sub>D</sub> of M2.",
-        "gmb_cas": "(g<sub>mb</sub>/g<sub>m</sub>) g<sub>m</sub> of M2, read from the table.",
-        "ro_in": "1/g<sub>ds</sub> of M1.",
-        "ro_cas": "1/g<sub>ds</sub> of M2.",
-        "power": "VDD I<sub>D</sub>.",
-        "area": "W<sub>in</sub> L<sub>in</sub> + W<sub>cas</sub> L<sub>cas</sub>.",
+        "gm_in": f"({_GMID}) $I_{{D}}$ of M1.",
+        "gm_cas": f"({_GMID}) $I_{{D}}$ of M2.",
+        "gmb_cas": "$(g_{mb}/g_{m}) g_{m}$ of M2, read from the table.",
+        "ro_in": "$1/g_{ds}$ of M1.",
+        "ro_cas": "$1/g_{ds}$ of M2.",
+        "power": "$V_{DD} I_{D}$.",
+        "area": "$W_{in} L_{in} + W_{cas} L_{cas}$.",
     },
     "ota_5t": {
         "Av": (
-            f"({_GMID} of the pair)/({_GDS}/I<sub>D</sub> of the pair + "
-            f"{_GDS}/I<sub>D</sub> of the mirror), which is "
-            f"{_G1} R<sub>out</sub>."
+            f"({_GMID} of the pair)/({_GDS}/$I_{{D}}$ of the pair + "
+            f"{_GDS}/$I_{{D}}$ of the mirror), which is "
+            f"{_G1} $R_{{out}}$."
         ),
         "Gm": f"{_G} of one input device.",
         "G_out": f"{_GDS} of M2 + {_GDS} of M4.",
         "gds_in": f"{_G}/({_G}/{_GDS}) of the input pair.",
         "gds_load": f"{_G}/({_G}/{_GDS}) of the mirror load.",
-        "C_out": f"C<sub>L</sub> + the drains of M2 and M4 with their gates held, {_NODE}.",
-        "f_3db": "GBW/A<sub>v</sub>, which is 1/(2π R<sub>out</sub> C<sub>out</sub>).",
+        "C_out": f"$C_{{L}}$ + the drains of M2 and M4 with their gates held, {_NODE}.",
+        "f_3db": "GBW/$A_{v}$, which is $1/(2π R_{out} C_{out})$.",
         "C_mirror": f"The diode M3, the gate of M4 with its drain held and the drain of M1, {_NODE}.",
-        "f_p_mirror": "g<sub>m3</sub>/(2π C<sub>mirror</sub>).",
-        "PM_est": "90° - atan(GBW/f<sub>p,mirror</sub>), which counts the mirror pole only.",
+        "f_p_mirror": "$g_{m3}/(2π C_{mirror})$.",
+        "PM_est": "90° - atan(GBW/$f_{p,mirror}$), which counts the mirror pole only.",
         "V_drop_load": f"Solved as the VDS at which the gate found from the mirror's {_GMID} equals VDS.",
         "V_out_dc": "The mirror's diode drop from the load rail.",
-        "VDS_in": "V<sub>out,DC</sub> - V<sub>tail</sub>, from the rail.",
-        "V_icm": "V<sub>tail</sub> + VGS of the pair, from the pair's rail.",
+        "VDS_in": "$V_{out,DC} - V_{tail}$, from the rail.",
+        "V_icm": "$V_{tail}$ + VGS of the pair, from the pair's rail.",
         "V_bias_tail": "VGS of the tail, from its rail.",
         "ICMR_min": _ICMR_ENDS["min"],
         "ICMR_max": _ICMR_ENDS["max"],
-        "ICMR": "ICMR<sub>max</sub> - ICMR<sub>min</sub>.",
+        "ICMR": "$ICMR_{max} - ICMR_{min}$.",
         "V_out_min": _OTA_ENDS["min"],
         "V_out_max": _OTA_ENDS["max"],
-        "output_swing": "V<sub>out,max</sub> - V<sub>out,min</sub>.",
+        "output_swing": "$V_{out,max} - V_{out,min}$.",
         "sigma_offset": (
-            "√(2σ(V<sub>T</sub>)<sub>1</sub>² + 2(g<sub>m3</sub>/"
-            "g<sub>m1</sub>)² σ(V<sub>T</sub>)<sub>3</sub>²), "
+            "$\\sqrt{2σ(V_{T})_{1}^{2} + 2(g_{m3}/g_{m1})^{2} "
+            "σ(V_{T})_{3}^{2}}$, "
             "with " + _PELGROM + "."
         ),
         "vn_in": (
-            f"√(2 × 4kTγ/{_G1} × (1 + "
-            f"γ<sub>load</sub>g<sub>m3</sub>/(γ {_G1}))), with "
-            f"γ = 2/3 and T = 300 K."
+            "$\\sqrt{2 × 4kTγ/g_{m1} × (1 + γ_{load} g_{m3}/(γ g_{m1}))}$, with "
+            "γ = 2/3 and T = 300 K."
         ),
-        "power": "VDD I<sub>tail</sub>.",
-        "area": "2 W<sub>in</sub>L<sub>in</sub> + 2 W<sub>load</sub>L<sub>load</sub> + W<sub>tail</sub>L<sub>tail</sub>.",
+        "power": "$V_{DD} I_{tail}$.",
+        "area": "$2 W_{in}L_{in} + 2 W_{load}L_{load} + W_{tail}L_{tail}$.",
     },
     "telescopic_ota": {
-        "Av": "G<sub>m</sub> R<sub>out</sub>.",
+        "Av": "$G_{m} R_{out}$.",
         "Gm": f"{_G} of one input device.",
-        "R_down": "r<sub>o1</sub>(1 + (g<sub>m2</sub> + g<sub>mb2</sub>) r<sub>o2</sub>) + r<sub>o2</sub>.",
-        "R_up": "r<sub>o4</sub>(1 + (g<sub>m3</sub> + g<sub>mb3</sub>) r<sub>o3</sub>) + r<sub>o3</sub>.",
-        "Rout": "R<sub>down</sub> in parallel with R<sub>up</sub>.",
-        "C_out": f"C<sub>L</sub> + the drains of the two cascodes with their gates held, {_NODE}.",
-        "f_3db": "GBW/A<sub>v</sub>, which is 1/(2π R<sub>out</sub> C<sub>out</sub>).",
+        "R_down": "$r_{o1}(1 + (g_{m2} + g_{mb2}) r_{o2}) + r_{o2}$.",
+        "R_up": "$r_{o4}(1 + (g_{m3} + g_{mb3}) r_{o3}) + r_{o3}$.",
+        "Rout": "$R_{down}$ in parallel with $R_{up}$.",
+        "C_out": f"$C_{{L}}$ + the drains of the two cascodes with their gates held, {_NODE}.",
+        "f_3db": "GBW/$A_{v}$, which is $1/(2π R_{out} C_{out})$.",
         "V_stack_required": (
-            "V<sub>tail</sub> plus the VDS given to each of the four devices "
-            "above it, which is its V* + 50 mV, or the table's lowest VDS when "
+            "$V_{tail}$ plus the VDS given to each of the four devices "
+            "above it, which is its $V^{*} + 50$ mV, or the table's lowest VDS when "
             "that is more."
         ),
-        "V_headroom_spare": "VDD - V<sub>stack,req</sub>.",
+        "V_headroom_spare": "$V_{DD} - V_{stack,req}$.",
         "V_out_min": _TELESCOPIC_ENDS["min"],
         "V_out_max": _TELESCOPIC_ENDS["max"],
-        "output_swing": "V<sub>out,max</sub> - V<sub>out,min</sub>.",
-        "V_bias_cas": "V<sub>tail</sub> + VDS of M1 + VGS of M2, from the pair's rail.",
-        "V_icm": "V<sub>tail</sub> + VGS of M1, from the pair's rail.",
+        "output_swing": "$V_{out,max} - V_{out,min}$.",
+        "V_bias_cas": "$V_{tail}$ + VDS of M1 + VGS of M2, from the pair's rail.",
+        "V_icm": "$V_{tail}$ + VGS of M1, from the pair's rail.",
         "vn_in": (
             f"√(2 × 4kTγ/{_G1} × (1 + "
-            f"γ<sub>load</sub>g<sub>m4</sub>/(γ {_G1}))), with "
+            f"$γ_{{load}}$$g_{{m4}}$/(γ {_G1}))), with "
             f"γ = 2/3 and T = 300 K."
         ),
-        "power": "VDD I<sub>tail</sub>.",
+        "power": "$V_{DD} I_{tail}$.",
         "area": "2 W L of each of the four matched pairs + W L of the tail.",
     },
 }
@@ -1400,17 +1440,17 @@ def block_row(block, key):
 
 
 _DEVICE_HOW = {
-    "W": "W<sub>eff</sub> + ΔW.",
+    "W": "$W_{eff} + ΔW$.",
     "W_eff": (
-        "I<sub>D</sub>/(I<sub>D</sub>/W), with the current density read where "
+        "$I_{D}/(I_{D}/W)$, with the current density read where "
         f"its {_GMID} puts the gate."
     ),
     "L": "Given in the form.",
     "ID": "The device's current, from the form.",
-    "gm_id": "Given in the form, as gm/ID or as V*.",
+    "gm_id": "Given in the form, as gm/ID or as $V^{*}$.",
     "VGS": f"Solved from its {_GMID} at its VDS and VSB, where a diode's VDS is its VGS.",
     "vstar": f"2/({_GMID}).",
-    "gm": f"({_GMID}) I<sub>D</sub>.",
+    "gm": f"({_GMID}) $I_{{D}}$.",
     "ro": f"1/{_GDS}, with {_GDS} = {_G}/({_G}/{_GDS}) from the table.",
 }
 
@@ -1427,7 +1467,7 @@ def device_row(block, instance, key):
 
     if block == "current_mirror" and instance == "M2" and key not in ("L", "W"):
         how = {
-            "W_eff": "The ratio times W<sub>eff</sub> of M1.",
+            "W_eff": "The ratio times $W_{eff}$ of M1.",
             "VGS": "M1's VGS, as M2 shares its gate.",
         }.get(key, _MIRROR_OUTPUT)
 
@@ -1439,16 +1479,16 @@ def device_row(block, instance, key):
 _MATCHING_HOW = {
     "L": (
         "The shortest characterised length whose "
-        "σ(I<sub>D</sub>)/I<sub>D</sub> meets the budget."
+        "$σ(I_{D})/I_{D}$ meets the budget."
     ),
     "W": "The drawn width, solved from the rows at that length.",
     "gm_id": f"The {_GMID} of the point solved at that length.",
     "sigma_id_rel": (
-        "√((g<sub>m</sub>/I<sub>D</sub> σ(V<sub>T</sub>))² + "
-        "(σ(β)/β)²), with σ(V<sub>T</sub>) = "
-        "A<sub>VT</sub>/√A<sub>mis</sub> and σ(β)/β = "
-        "A<sub>β</sub>/√A<sub>mis</sub> over the mismatch area "
-        "A<sub>mis</sub> = (L - ΔL<sub>mis</sub>)(W - ΔW<sub>mis</sub>)."
+        "√(($g_{m}$/$I_{D}$ σ($V_{T}$))² + "
+        "(σ(β)/β)²), with $σ(V_{T})$ = "
+        "$A_{VT}/√A_{mis}$ and σ(β)/β = "
+        "$A_{β}/√A_{mis}$ over the mismatch area "
+        "$A_{mis} = (L - ΔL_{mis})(W - ΔW_{mis})$."
     ),
     "sigma": "As for the chosen length, at each length.",
     "gm_gds": "Read off the point solved at that length.",
@@ -1499,10 +1539,10 @@ def corner_row(block, key):
 # ----------------------------------------------------------------------
 
 _START = f"""
-<p>MOSLUT sizes MOS devices by the g<sub>m</sub>/I<sub>D</sub> method, from
+<p>MOSLUT sizes MOS devices by the $g_{{m}}/I_{{D}}$ method, from
 lookup tables of what the simulator reported for one device of each type
 over a grid of lengths and biases, so that what we know about a device
-(its g<sub>m</sub>/I<sub>D</sub>, its length and its current, say) gives
+(its $g_{{m}}/I_{{D}}$, its length and its current, say) gives
 the rest of its operating point without a simulation. The page works on a
 pair of tables, an NFET and a PFET of one technology and corner, which
 <code>moslut characterise</code> builds with ngspice from a PDK profile,
@@ -1515,7 +1555,7 @@ process).</p>
 <li>{_guide("op", "Operating point")} is a calculator for one device, which
 takes whatever we know about it and works out the rest.</li>
 <li>{_guide("block", "Circuit blocks")} analyses one of eight building
-blocks, with every device sized from its g<sub>m</sub>/I<sub>D</sub>, its
+blocks, with every device sized from its $g_{{m}}/I_{{D}}$, its
 current and its length.</li>
 <li>{_guide("plot", "Plots")} draws any quantity of the tables over a
 sweep.</li>
@@ -1528,7 +1568,7 @@ tables are loaded.</li>
 <p>The line under the title says what the tables record about themselves,
 which is</p>
 <ul>
-<li>the technology and the supply VDD, which is the one the tables record,
+<li>the technology and the supply $V_{{DD}}$, which is the one the tables record,
 the one given with <code>--vdd</code>, or the largest VDS they were swept
 to when they record none (and the line then says so), where only Circuit
 blocks and Corners use it, for the rails, the power and the defaults of
@@ -1545,7 +1585,7 @@ the tabs, set to the nominal corner,</li>
 the physical capacitances (with (N) or (P) after it when only one does),
 which {_guide("caps", "Capacitance")} describes.</li>
 </ul>
-<p>A note may follow, for example when VDD was taken from the largest VDS. A
+<p>A note may follow, for example when $V_{{DD}}$ was taken from the largest VDS. A
 folder may also hold an older table of the same device at the same corner,
 such as one built by an earlier version of moslut, which is then set aside
 for the newer one, and a line such as "2 older tables in data were set
@@ -1557,7 +1597,7 @@ device, which is the width every current, conductance and capacitance is
 read at before it is scaled (at the nominal corner, which it names when
 there are others, as another corner may take a different ΔW off the drawn
 width, and a result is always worked out with its own), the threshold mismatch coefficient
-A<sub>VT</sub> of each device as the tables record it, which Matching
+$A_{{VT}}$ of each device as the tables record it, which Matching
 needs, and the folder the tables came from.</p>
 <h3 id="guide-start-values">Typing values</h3>
 <p>A value is a number with an optional prefix and an optional unit, so a
@@ -1569,7 +1609,7 @@ gives one column per value, or one curve per length on Plots, and
 <code>low:high</code> is a sweep, which only Plots draws. A field of a
 block form with a unit beside its name (µA, µm, pF or V) takes a plain
 number in that unit, and an inversion field takes
-g<sub>m</sub>/I<sub>D</sub>, or V* when its chooser is set to V*. A value
+$g_{{m}}/I_{{D}}$, or $V^{{*}}$ when its chooser is set to $V^{{*}}$. A value
 that can't be what was meant, such as a width of <code>2</code>, which is
 2 m, is refused under its field with the same digits at the scale that
 would make sense, and a unit of the wrong kind is refused as well.
@@ -1599,7 +1639,7 @@ sized.</p>
 <ul>
 <li>Device chooses the NFET or the PFET, or both, which works out each from
 the same facts and puts them side by side with an N/P column, so at the
-same g<sub>m</sub>/I<sub>D</sub> and I<sub>D</sub> the columns show what
+same $g_{{m}}/I_{{D}}$ and $I_{{D}}$ the columns show what
 differs between them.</li>
 <li>VDS and VSB are given under Bias, as every operating point needs them
 and neither is solved, with VSB = 0 for a source tied to the body. On a
@@ -1609,7 +1649,7 @@ quantity and the field holds its value. A device at a given VDS and VSB has
 three unknowns, its gate, its length and its width, so three facts fix it,
 and the table that a row's button opens puts the quantities under what they
 set, with a faint colour for each. The gate is set by
-gm/ID, V* or VGS, the length by L, and the width by any quantity that scales
+gm/ID, $V^{{*}}$ or VGS, the length by L, and the width by any quantity that scales
 with it (ID, W, gm, gds, a capacitance such as cgg_tot, or ro). A quantity
 that doesn't depend on the width (gm_gds, ft, id_w, vth and so on) sets the
 gate, or the length when another row sets the gate, so gm/ID with gm_gds
@@ -1629,13 +1669,13 @@ of the form when a row names it.</li>
 <li>Without a row that sets the width, the currents, conductances,
 capacitances and charges are those of the characterised device (the width
 in the footer), and the result says so, while the ratios, densities,
-voltages and f<sub>T</sub> are the same at any width.</li>
+voltages and $f_{{T}}$ are the same at any width.</li>
 <li>One row, or VDS or VSB, may hold a comma list, which gives one column
 per value.</li>
 <li>Also report takes expressions in the quantities, separated by commas,
 which are worked out at the result and only reported, so a quantity to hold
-is chosen in a row instead (2*ID/gm is V*). They may use sqrt, log10, log,
-exp and abs, and as there is no π, f<sub>T</sub> by hand is
+is chosen in a row instead (2*ID/gm is $V^{{*}}$). They may use sqrt, log10, log,
+exp and abs, and as there is no π, $f_{{T}}$ by hand is
 <code>gm/(6.2832*cgg_tot)</code>. An expression that is a quantity written
 another way (gm/iD is gm/ID) is shown as that quantity, with its unit and its
 help, and given when that quantity is. Any other expression takes the unit
@@ -1644,12 +1684,12 @@ fF/µm, and that expression is shown without a unit when the unit is
 none the page names, or 1/s, as gm/cgd_tot is an angular frequency (a 2π
 in it, as in gm/(6.2832*cgg_tot), makes it a frequency in Hz).</li>
 <li>Restrict to valid region, set to yes, looks for a gate found from gm/ID,
-V* or gm with ID only among the points where the device carries at least 1
-nA/µm, its g<sub>m</sub> is positive and its VDS is above its saturation
+$V^{{*}}$ or gm with ID only among the points where the device carries at least 1
+nA/µm, its $g_{{m}}$ is positive and its VDS is above its saturation
 voltage, and above 50 mV in any case (which is what decides in weak
 inversion, where the saturation voltage falls below it), and leaves every
 other fact alone.</li>
-<li>When a fact other than gm/ID, V* or gm with ID is met at two gate
+<li>When a fact other than gm/ID, $V^{{*}}$ or gm with ID is met at two gate
 voltages, or a fact is met at two lengths, the lower gate or the shorter
 length is used and a note lists every one that was found, so VGS or L can
 be given to choose between them.</li>
@@ -1661,7 +1701,7 @@ be given to choose between them.</li>
 <p>The calculator first sorts the facts without solving anything. VDS and
 VSB, and VGS and L when they are given, are biases that pin the point. A
 quantity that doesn't depend on the width at a fixed bias is a fact that
-sets the gate or the length, where gm/ID, V* = 2/(gm/ID) and gm with ID
+sets the gate or the length, where gm/ID, $V^{{*}} = 2$/(gm/ID) and gm with ID
 (which is gm/ID) are taken by the table's own gm/ID solve and any other is
 met by a search. A quantity that
 scales with a power p of the width (ID, gm, gds, gmb, every capacitance and
@@ -1674,13 +1714,13 @@ exactly two, which is what the line under the rows checks.</p>
 <li>With VGS and L given, the table is read at that point and nothing is
 solved.</li>
 <li>With L given, the gate is solved from the one fact left, by the gm/ID
-solve for gm/ID, V* or gm with ID, and otherwise by scanning every gate
+solve for gm/ID, $V^{{*}}$ or gm with ID, and otherwise by scanning every gate
 voltage of the table for a change of sign of the fact less its target and
 refining each one by Brent's method, where the lowest root is taken and a
 note lists the others.</li>
 <li>With VGS given, the length is solved in the same way over the
 characterised lengths, and the shortest root is taken.</li>
-<li>With neither, the gate is solved from one fact (gm/ID, V* or gm with ID,
+<li>With neither, the gate is solved from one fact (gm/ID, $V^{{*}}$ or gm with ID,
 when one of them is given) at the characterised lengths, the second fact is
 read there, and the length at which it is met is found by the same search.
 A gate that has to be searched for is first found at every other length
@@ -1689,15 +1729,15 @@ at the length found.</li>
 </ul>
 <p>A value is read from the table by linear interpolation in each of L, VSB,
 VDS and VGS between its grid points, and nothing is extrapolated, so a
-point outside the grid is refused with the table's range. A gm/ID or a V*
+point outside the grid is refused with the table's range. A gm/ID or a $V^{{*}}$
 is solved at each grid corner around the point and the corners are then
 averaged, and a ratio such as gm/gds is formed from the interpolated gm and
 gds rather than interpolated itself. A target that the table doesn't reach
 is refused with the span that it does reach.</p>
 <p>The width then follows from the first size fact, as r = (target / its
 value at the characterised width)<sup>1/p</sup>, and every quantity that
-scales with the width is multiplied by r<sup>p</sup>, so W<sub>eff</sub> =
-r W<sub>eff,char</sub>, the drawn W = W<sub>eff</sub> + ΔW (where
+scales with the width is multiplied by $r^{{p}}$, so $W_{{eff}}$ =
+r $W_{{eff,char}}$, the drawn $W = W_{{eff}} + ΔW$ (where
 ΔW is the drawn less the effective width at the corner in use, which the
 footer gives at the nominal corner) and the area is
 W L. A row of the result is tagged given when it was typed and solved when
@@ -1720,11 +1760,11 @@ form (the current mirror, the diode load, the common-source stage, the
 source follower, the differential pair, the cascode stage, the
 five-transistor OTA and the telescopic OTA), from the inversion level, the
 current and the length of each device, which is how a block is designed by
-the g<sub>m</sub>/I<sub>D</sub> method.</p>
+the $g_{{m}}/I_{{D}}$ method.</p>
 <h3 id="guide-block-fill">How to fill it in</h3>
 <ul>
 <li>Topology chooses the block, and each has a form of its own beneath,
-with defaults that follow the tables, as each voltage is a fraction of VDD
+with defaults that follow the tables, as each voltage is a fraction of $V_{{DD}}$
 and each length a multiple of the shortest one.</li>
 <li>A number field takes a plain number in the unit beside its name, µA
 for currents, µm for lengths, pF for the load capacitance and V for
@@ -1732,8 +1772,8 @@ voltages, or a number with a prefix or the SI unit after it, which is read
 in SI units, so <code>40</code>, <code>40u</code>, <code>40uA</code> and
 <code>0.04mA</code> are all 40 µA in Tail current, and the line under the
 field says how it was read.</li>
-<li>An inversion field takes g<sub>m</sub>/I<sub>D</sub> in 1/V, or with its
-chooser set to V*, V* = 2/(g<sub>m</sub>/I<sub>D</sub>) as a voltage, such
+<li>An inversion field takes $g_{{m}}/I_{{D}}$ in 1/V, or with its
+chooser set to $V^{{*}}$, $V^{{*}} = 2/(g_{{m}}/I_{{D}})$ as a voltage, such
 as <code>150m</code> or <code>150mV</code>, and it starts empty when its
 chooser is changed, as the number it held was for the other.</li>
 <li>The common-source stage hides the fields its load doesn't use, the
@@ -1744,7 +1784,7 @@ such as the diode drop for the output VDS of the current mirror, while a
 field the block can't do without (a current, a length, an inversion level,
 the load capacitance, a VDS the block doesn't work out itself, or a field
 of the load that the chosen load needs) is refused under it, as is a
-number that can't be read, a unit of the wrong kind and a V* the tables
+number that can't be read, a unit of the wrong kind and a $V^{{*}}$ the tables
 don't reach.</li>
 <li>Analyse gives the gain, the frequency response, the bias, the headroom,
 the current and power, the capacitances, the geometry and the mismatch and
@@ -1756,28 +1796,28 @@ warnings and the assumptions that applied.</li>
 <div data-examples="block"></div>
 <h3 id="guide-block-how">How it is calculated</h3>
 <p>Every device of a block is sized in the same way, from its
-g<sub>m</sub>/I<sub>D</sub>, its current and its length, at the VDS and VSB
+$g_{{m}}/I_{{D}}$, its current and its length, at the VDS and VSB
 that the block puts it at. The gate is found from
-g<sub>m</sub>/I<sub>D</sub> by the table's own solve, the effective width is
-W<sub>eff</sub> = I<sub>D</sub>/(I<sub>D</sub>/W) with the current density
-read at that gate, the drawn width is W<sub>eff</sub> + ΔW, and then
-g<sub>m</sub> = (g<sub>m</sub>/I<sub>D</sub>) I<sub>D</sub>,
-g<sub>ds</sub> = g<sub>m</sub>/(g<sub>m</sub>/g<sub>ds</sub>) and
-r<sub>o</sub> = 1/g<sub>ds</sub>. A diode-connected device has VDS = VGS,
+$g_{{m}}/I_{{D}}$ by the table's own solve, the effective width is
+$W_{{eff}} = I_{{D}}/(I_{{D}}/W)$ with the current density
+read at that gate, the drawn width is $W_{{eff}} + ΔW$, and then
+$g_{{m}} = (g_{{m}}/I_{{D}}) I_{{D}}$,
+$g_{{ds}} = g_{{m}}/(g_{{m}}/g_{{ds}})$ and
+$r_{{o}} = 1/g_{{ds}}$. A diode-connected device has VDS = VGS,
 which is solved as the VDS at which the gate found from its
-g<sub>m</sub>/I<sub>D</sub> equals that VDS. What differs between the
+$g_{{m}}/I_{{D}}$ equals that VDS. What differs between the
 blocks is where each device's VDS and VSB come from, which for the 5T OTA
 is the mirror's diode drop first, which puts the output a drop below the
 load rail, then the tail at the tail node, then the pair at the output less
 the tail node, with its bulk at the rail.</p>
 <p>The gains are written in the ratio form, in which the current cancels, as
-in A<sub>v</sub> = (g<sub>m</sub>/I<sub>D</sub>) / (g<sub>ds</sub>/I<sub>D</sub>
-of the driver + g<sub>ds</sub>/I<sub>D</sub> of the load) for a
+in $A_{{v}}$ = ($g_{{m}}$/$I_{{D}}$) / ($g_{{ds}}$/$I_{{D}}$
+of the driver + $g_{{ds}}/I_{{D}}$ of the load) for a
 common-source stage with a current-source load. The input-referred thermal
-noise is 4kTγ/g<sub>m</sub> with γ = 2/3, with the load's noise
-referred to the input through g<sub>m,load</sub>/g<sub>m</sub>, and flicker
-noise is not modelled. The headroom and the swing come from V*, VGS and
-V<sub>TH</sub>, the offset from Pelgrom's law over each device's area (as on
+noise is 4kT$γ/g_{{m}}$ with γ = 2/3, with the load's noise
+referred to the input through $g_{{m,load}}/g_{{m}}$, and flicker
+noise is not modelled. The headroom and the swing come from $V^{{*}}$, VGS and
+$V_{{TH}}$, the offset from Pelgrom's law over each device's area (as on
 Matching), the power is the supply times the current, and the area counts
 both devices of a matched pair. The capacitance of each node and the
 bandwidths that follow from it are described under
@@ -1791,7 +1831,7 @@ result gives its own formula when it is pointed at.</p>
 
 _PLOT = f"""
 <p>The Plots tab draws any quantity of the tables over a sweep, so that the
-trade-offs behind a choice of g<sub>m</sub>/I<sub>D</sub> and length can be
+trade-offs behind a choice of $g_{{m}}/I_{{D}}$ and length can be
 seen rather than worked out point by point.</p>
 <h3 id="guide-plot-fill">How to fill it in</h3>
 <ul>
@@ -1799,7 +1839,7 @@ seen rather than worked out point by point.</p>
 <code>low:high</code> sweeps it, and the swept row is the x axis. An empty
 row is not used.</li>
 <li>Choosing a quantity in a row fills in its whole range, which can be
-shortened to zoom in. A quantity other than gm/ID, V*, VGS, L, VDS, VSB, ID
+shortened to zoom in. A quantity other than gm/ID, $V^{{*}}$, VGS, L, VDS, VSB, ID
 and W can only be swept, which puts it on the x axis while whichever bias
 is free moves underneath it.</li>
 <li>Only L takes a comma list, which draws one curve per length, and ranges
@@ -1826,7 +1866,7 @@ reads the curves there.</li>
 <h3 id="guide-plot-how">How it is calculated</h3>
 <p>A chart reads the table point by point rather than through the
 calculator, although the numbers are the same at the same point. With gm/ID
-or V* held or swept, each point is the table's gm/ID solve at that length
+or $V^{{*}}$ held or swept, each point is the table's gm/ID solve at that length
 and bias, and with VGS held or swept, each point is read at that gate. A
 gm/ID sweep takes 200 points and a length sweep 200 lengths spaced
 geometrically, and a point the device can't reach is left out, so a sweep
@@ -1837,8 +1877,8 @@ them swept the density follows it, so the device at each point is the one
 of that ID and that W.</p>
 <p>A chart is drawn at the width of its W row when W is held, which scales
 every trace that depends on the width by a constant, and with ID held
-beside a gate row the width follows the bias, as W<sub>eff</sub> =
-I<sub>D</sub>/(I<sub>D</sub>/W) at each point, so W grows along a gm/ID
+beside a gate row the width follows the bias, as $W_{{eff}}$ =
+$I_{{D}}/(I_{{D}}/W)$ at each point, so W grows along a gm/ID
 sweep. Without either, the traces are those of the characterised device,
 and a line under the chart names each one that depends on the width and how
 it scales, so it can be scaled by hand. A held bias outside the tables is
@@ -1858,14 +1898,14 @@ cost in area and speed.</p>
 <ul>
 <li>Device, VDS and VSB are as on Operating point, with one value each.</li>
 <li>The rows describe the device less its length, which the tab chooses
-itself, so they set the gate (gm/ID, V*, VGS or a quantity that doesn't
+itself, so they set the gate (gm/ID, $V^{{*}}$, VGS or a quantity that doesn't
 depend on the width) and the width (ID, W, gm and so on), and the line under
 the rows says what each one sets.</li>
-<li>Mismatch budget is the largest σ(I<sub>D</sub>)/I<sub>D</sub> of one
+<li>Mismatch budget is the largest $σ(I_{{D}})/I_{{D}}$ of one
 device, in per cent. A matched pair's difference is √2 larger, so to
 keep a pair within 2 % we give 1.41.</li>
-<li>It needs the Pelgrom coefficients A<sub>VT</sub> and A<sub>β</sub>
-in the tables (the footer gives A<sub>VT</sub>), as the page takes them from
+<li>It needs the Pelgrom coefficients $A_{{VT}}$ and $A_{{β}}$
+in the tables (the footer gives $A_{{VT}}$), as the page takes them from
 nowhere else.</li>
 </ul>
 <h3 id="guide-match-example">Worked examples</h3>
@@ -1876,18 +1916,18 @@ nowhere else.</li>
 that length, so the gate and the width are solved at each as the rows say,
 and a length they can't be solved at is skipped. Pelgrom's law is then
 applied to the drawn W and L of each point, over the mismatch area
-A<sub>mis</sub> = (L - ΔL<sub>mis</sub>)(W - ΔW<sub>mis</sub>), whose
+$A_{{mis}} = (L - ΔL_{{mis}})(W - ΔW_{{mis}})$, whose
 offsets are those the profile records (150 nm and -100 nm on GF180MCU),
 as</p>
-<p class="eq">σ(V<sub>T</sub>) = A<sub>VT</sub>/√A<sub>mis</sub>,
-σ(β)/β = A<sub>β</sub>/√A<sub>mis</sub>,
-σ(I<sub>D</sub>)/I<sub>D</sub> =
-√((g<sub>m</sub>/I<sub>D</sub> σ(V<sub>T</sub>))² +
+<p class="eq">$σ(V_{{T}}) = A_{{VT}}/√A_{{mis}}$,
+$σ(β)/β = A_{{β}}/√A_{{mis}}$,
+$σ(I_{{D}})/I_{{D}}$ =
+√(($g_{{m}}$/$I_{{D}}$ σ($V_{{T}}$))² +
 (σ(β)/β)²),</p>
-<p>with the g<sub>m</sub>/I<sub>D</sub> of the solved point, and the length
-chosen is the shortest whose σ(I<sub>D</sub>)/I<sub>D</sub> meets the
+<p>with the $g_{{m}}/I_{{D}}$ of the solved point, and the length
+chosen is the shortest whose $σ(I_{{D}})/I_{{D}}$ meets the
 budget. The table beneath gives every length with its width,
-g<sub>m</sub>/I<sub>D</sub>, σ, g<sub>m</sub>/g<sub>ds</sub> and area.
+$g_{{m}}/I_{{D}}$, σ, $g_{{m}}/g_{{ds}}$ and area.
 With ID and gm/ID held, W grows roughly in proportion to L, so the area
 grows as about L² and the mismatch falls as about 1/L, while without a
 row that sets the width, the width is the characterised one at every
@@ -1914,11 +1954,11 @@ unless <code>--corner</code> picks some, for example <code>--corner ff
 <div data-examples="corner"></div>
 <h3 id="guide-corner-how">How it is calculated</h3>
 <p>Each corner sizes its devices again from the same
-g<sub>m</sub>/I<sub>D</sub>, currents and lengths, so the envelope is that
-of the same g<sub>m</sub>/I<sub>D</sub> design taken to each corner, not of
-one set of widths. Therefore G<sub>m</sub> =
-(g<sub>m</sub>/I<sub>D</sub>) I<sub>D</sub> is the same at every corner,
-while the widths, VGS, g<sub>ds</sub>, the diode drops and the capacitances
+$g_{{m}}/I_{{D}}$, currents and lengths, so the envelope is that
+of the same $g_{{m}}/I_{{D}}$ design taken to each corner, not of
+one set of widths. Therefore $G_{{m}}$ =
+$(g_{{m}}/I_{{D}}) I_{{D}}$ is the same at every corner,
+while the widths, VGS, $g_{{ds}}$, the diode drops and the capacitances
 move. For every number the block reports, the row gives the lowest and the
 highest value over the corners with the corner of each (or "all" when
 every corner gives the row, and gives it the same value), the value at the
@@ -1941,8 +1981,8 @@ describe here what the tables hold and how each tab uses it.</p>
 capacitance, each of the whole characterised device rather than per unit of
 width.</p>
 <ul>
-<li>The intrinsic charge matrix, C<sub>tu</sub> =
-∂Q<sub>t</sub>/∂V<sub>u</sub> for t and u among the gate, drain,
+<li>The intrinsic charge matrix, $C_{{tu}}$ =
+$∂Q_{{t}}/∂V_{{u}}$ for t and u among the gate, drain,
 source and bulk (cgg, cgd, and so on to cbb), which are the charge-model
 terms that BSIM reports, without the overlaps and the junctions, with the
 model's own signs. The diagonal entries are positive, the other entries of
@@ -1961,7 +2001,7 @@ csb_tot = |csb| + capbs and cgg_tot = |cgg| + cgso + cgdo.</li>
 </ul>
 <p>Every one of them scales in proportion to the effective width, so a sized
 device has each capacitance of the characterised one times
-W<sub>eff</sub>/W<sub>eff,char</sub>. The junctions are the least exact
+$W_{{eff}}/W_{{eff,char}}$. The junctions are the least exact
 under this, as the deck gives the device the perimeter of a single finger,
 so a folded layout with shared diffusions has less drain junction than
 this.</p>
@@ -1972,10 +2012,10 @@ of each pair when the table gives one and otherwise the intrinsic term plus
 its partner, and its note says which they are. The matrix and the parts are
 in folds beneath it, at the sized width as well. The physical ones are the
 ones to design with.</li>
-<li>f<sub>T</sub> = g<sub>m</sub>/(2π C<sub>gg,total</sub>) includes the
-overlaps and is the one to use, while f<sub>T,est</sub> =
-g<sub>m</sub>/(2π C<sub>gg</sub>) and C<sub>gg</sub>/W under Per-width
-densities take the intrinsic cgg, so f<sub>T,est</sub> is optimistic. Both
+<li>$f_{{T}} = g_{{m}}/(2π C_{{gg,total}})$ includes the
+overlaps and is the one to use, while $f_{{T,est}}$ =
+$g_{{m}}/(2π C_{{gg}})$ and $C_{{gg}}/W$ under Per-width
+densities take the intrinsic cgg, so $f_{{T,est}}$ is optimistic. Both
 are quasi-static estimates rather than the frequency at which the current
 gain of an AC analysis falls to one.</li>
 <li>A capacitance in a row sets the width, so to size by the gate
@@ -1996,37 +2036,37 @@ for one device is the sum of its matrix entries over the terminals on the
 node, plus the overlap and junction parts between a terminal on the node
 and one off it. For the nodes the blocks have, this gives</p>
 <table class="eqs">
-<tr><td>a drain with its gate held</td><td>C<sub>dd</sub> + cgdo + capbd</td></tr>
-<tr><td>a diode, its gate and drain together</td><td>C<sub>gg</sub> +
-C<sub>gd</sub> + C<sub>dg</sub> + C<sub>dd</sub> + cgso + cgbo + capbd</td></tr>
-<tr><td>a source with its gate held</td><td>C<sub>ss</sub> + cgso + capbs</td></tr>
-<tr><td>a gate with its drain held</td><td>C<sub>gg</sub> + cgso + cgdo +
+<tr><td>a drain with its gate held</td><td>$C_{{dd}}$ + cgdo + capbd</td></tr>
+<tr><td>a diode, its gate and drain together</td><td>$C_{{gg}}$ +
+$C_{{gd}} + C_{{dg}} + C_{{dd}}$ + cgso + cgbo + capbd</td></tr>
+<tr><td>a source with its gate held</td><td>$C_{{ss}}$ + cgso + capbs</td></tr>
+<tr><td>a gate with its drain held</td><td>$C_{{gg}}$ + cgso + cgdo +
 cgbo</td></tr>
 </table>
 <p>at each device's sized width, where a drain in saturation is about its
-overlap and its junction alone, as C<sub>dd</sub> is about zero there, and
+overlap and its junction alone, as $C_{{dd}}$ is about zero there, and
 a diode adds its whole gate, which is why a diode load or a mirror node is
-much larger than a drain. The load capacitance C<sub>L</sub> of the form is
+much larger than a drain. The load capacitance $C_{{L}}$ of the form is
 added at the output. From these,</p>
 <ul>
-<li>C<sub>out</sub> takes the devices on the output, and gives f<sub>3dB</sub>
-= 1/(2π R<sub>out</sub> C<sub>out</sub>), GBW =
-G<sub>m</sub>/(2π C<sub>out</sub>) and SR = I<sub>tail</sub>/C<sub>out</sub>,
+<li>$C_{{out}}$ takes the devices on the output, and gives $f_{{3dB}}$
+= $1/(2π R_{{out}} C_{{out}})$, GBW =
+$G_{{m}}/(2π C_{{out}})$ and SR = $I_{{tail}}/C_{{out}}$,
 for a single dominant pole,</li>
-<li>C<sub>in</sub> of the common-source stage is cgs_tot + cgb + cgd_tot
-(1 + |A<sub>v</sub>|), whose Miller term takes the DC gain, so it holds well
-below f<sub>3dB</sub>,</li>
-<li>C<sub>x</sub>, between the input device and the cascode, gives
-f<sub>p2</sub> = (g<sub>m</sub> + g<sub>mb</sub>)/(2π C<sub>x</sub>) of
+<li>$C_{{in}}$ of the common-source stage is cgs_tot + cgb + cgd_tot
+$(1 + |A_{{v}}|)$, whose Miller term takes the DC gain, so it holds well
+below $f_{{3dB}}$,</li>
+<li>$C_{{x}}$, between the input device and the cascode, gives
+$f_{{p2}} = (g_{{m}} + g_{{mb}})/(2π C_{{x}})$ of
 the cascode,</li>
-<li>C<sub>mirror</sub> of the 5T OTA, which is the diode, the gate of its
-partner and the drain of the input device, gives f<sub>p,mirror</sub> =
-g<sub>m3</sub>/(2π C<sub>mirror</sub>) and PM<sub>est</sub> = 90° -
-atan(GBW/f<sub>p,mirror</sub>), which counts the mirror pole only,</li>
-<li>the source follower's f<sub>3dB</sub> takes its output pole and the zero
+<li>$C_{{mirror}}$ of the 5T OTA, which is the diode, the gate of its
+partner and the drain of the input device, gives $f_{{p,mirror}}$ =
+$g_{{m3}}/(2π C_{{mirror}})$ and $PM_{{est}} = 90°$ -
+atan(GBW/$f_{{p,mirror}}$), which counts the mirror pole only,</li>
+<li>the source follower's $f_{{3dB}}$ takes its output pole and the zero
 of its gate's coupling onto the output, and is left out above its
-f<sub>T</sub>, where the quasi-static capacitances no longer hold,</li>
-<li>and f<sub>T,in</sub> is the f<sub>T</sub> of the input device.</li>
+$f_{{T}}$, where the quasi-static capacitances no longer hold,</li>
+<li>and $f_{{T,in}}$ is the $f_{{T}}$ of the input device.</li>
 </ul>
 <p>A table with less costs only the metrics that need what it lacks, and a
 warning says which. With totals only (a Spectre table), each node adds up
@@ -2050,13 +2090,13 @@ granted and where it stops holding, which is mostly for narrow devices and
 for the FinFET and nanosheet devices of the newest nodes (7 nm, 5 nm and
 below).</p>
 <h3 id="guide-width-how">What the scaling takes for granted</h3>
-<p>A table holds one device at one width, W<sub>char</sub> (the footer gives
+<p>A table holds one device at one width, $W_{char}$ (the footer gives
 it), and a device of another width is taken to be the same device made wider
 or narrower. Every quantity that grows with the width (the currents,
 conductances, capacitances and charges) is that of the characterised device
-times r = W<sub>eff</sub>/W<sub>eff,char</sub>, r<sub>o</sub> is divided by
-r, and every quantity that has no width in it (g<sub>m</sub>/I<sub>D</sub>,
-V*, V<sub>TH</sub>, f<sub>T</sub>, g<sub>m</sub>/g<sub>ds</sub> and the
+times $r = W_{eff}/W_{eff,char}$, $r_{o}$ is divided by
+r, and every quantity that has no width in it ($g_{m}/I_{D}$,
+$V^{*}$, $V_{TH}$, $f_{T}$, $g_{m}/g_{ds}$ and the
 current density) is taken to be the same at any width. The effective width
 is the drawn width less the offset ΔW that the model takes off it, which on
 gf180mcu is about 20 nm. In other words, we treat the device as a strip
@@ -2070,8 +2110,8 @@ length modulation) are in the table as they were simulated.</p>
 <li>Narrow devices. Near the edges of the active area the threshold voltage
 is not that of the middle of the channel (the narrow-width and inverse
 narrow-width effects), so a device a lot narrower than the characterised
-one has a different V<sub>TH</sub>, and therefore a different gate voltage
-for the same g<sub>m</sub>/I<sub>D</sub>, which the scaling can't see.
+one has a different $V_{TH}$, and therefore a different gate voltage
+for the same $g_{m}/I_{D}$, which the scaling can't see.
 The same holds the other way round for a table characterised at a narrow
 width and used for a wide device, although less so.</li>
 <li>Fingers and layout. A wide device is drawn as fingers, and the stress
@@ -2102,7 +2142,7 @@ _GLOSSARY = """
 in a row of What is known (- for a name no row offers, which Plots can
 still draw), and whether the tables in use carry it. A name is typed as it
 is given here, in a row, in Also report and in Y-Expr, apart from gm/ID and
-V*, which an expression writes gm_id and vstar, as it would read gm/ID as
+$V^{*}$, which an expression writes gm_id and vstar, as it would read gm/ID as
 gm over ID, and its case doesn't matter.</p>
 <div data-glossary></div>
 """
@@ -2335,7 +2375,7 @@ EXAMPLES = {
             "label": "A common-source stage with a diode load",
             "note": (
                 "The diode sets the output level and its whole node loads "
-                "the output, so the gain is low and C<sub>out</sub> large."
+                "the output, so the gain is low and $C_{out}$ large."
             ),
             "block": "common_source",
             "values": {"load": "diode"},
@@ -2431,7 +2471,7 @@ MESSAGES = (
         "do": (
             "Take away one of the rows it names, as the other rows already "
             "set the gate and the length. Where the two both fix gm/ID "
-            "(gm/ID and V*, say) and no row sets the length, one of them can "
+            "(gm/ID and $V^{*}$, say) and no row sets the length, one of them can "
             "instead be changed to a quantity that doesn't depend on the "
             "width, such as gm_gds, which then solves the length."
         ),
@@ -2538,7 +2578,7 @@ MESSAGES = (
         "where": "Under Also report.",
         "do": (
             "Choose the quantity in a row of What is known instead, which "
-            "for 2*ID/gm is V*."
+            "for 2*ID/gm is $V^{*}$."
         ),
     },
     {
@@ -2596,7 +2636,7 @@ MESSAGES = (
         "where": "Among the warnings of a block.",
         "do": (
             "Give the device more VDS (the output level or the tail node), "
-            "or a higher gm/ID, which lowers its V*."
+            "or a higher gm/ID, which lowers its $V^{*}$."
         ),
     },
     {

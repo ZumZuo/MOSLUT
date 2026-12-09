@@ -1,10 +1,11 @@
 """
 The single-page front end for moslut.ui.
 
-It is kept as one string so that the package ships without data
-files. The page renders its own controls from the form descriptions
-the server sends, so adding a block or a parameter needs no change
-here.
+It is kept as one string, apart from what it loads from moslut/static
+(KaTeX, which sets its equations, and the drawings of the devices and
+the blocks). The page renders its own controls from the form
+descriptions the server sends, so adding a block or a parameter needs no
+change here.
 """
 
 PAGE = r"""<!doctype html>
@@ -13,6 +14,8 @@ PAGE = r"""<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MOSLUT</title>
+<link rel="stylesheet" href="static/katex/katex.min.css">
+<script src="static/katex/katex.min.js"></script>
 <style>
   :root {
     --mint-pale:  #f4fbf7;
@@ -583,6 +586,8 @@ PAGE = r"""<!doctype html>
 
   /* The formulas of the starred quantities that the rows name. */
   .formulas { margin: 10px 0 0; font-size: 13px; color: var(--muted); }
+  .gloss .written { display: block; font-size: 12.5px; color: var(--muted); }
+  .katex { font-size: 1.08em; }
   .formulas span { display: block; }
   .formulas:empty { display: none; }
 
@@ -1076,6 +1081,89 @@ PAGE = r"""<!doctype html>
 let STATE = null;
 
 let HELP = null;
+
+// ----------------------------------------------------------------------
+// Equations
+//
+// Symbols and equations are written in LaTeX between dollar signs, as
+// $g_{m}/I_{D}$, wherever they come from (the server's labels, help and
+// messages, and the page's own text), and KaTeX, which the package
+// carries, sets them. A subscript is a label rather than a variable, and
+// so is a name of several letters (ICMR, GBW), so both are set upright
+// here, which keeps the LaTeX of the sources short.
+// ----------------------------------------------------------------------
+
+function texOf(source) {
+  return source
+    .replace(/_\{([^{}\\]+)\}/g, "_{\\mathrm{$1}}")
+    .replace(/_([A-Za-z0-9])/g, "_{\\mathrm{$1}}")
+    .replace(/(^|[^\\A-Za-z{,])([A-Za-z]{2,})/g, "$1\\mathrm{$2}");
+}
+
+// Text where an equation can't be set (a field, a list's option, code,
+// a chart's own drawing) is left as it is.
+const MATH_SKIP = new Set(["SCRIPT", "STYLE", "TEXTAREA", "OPTION", "SELECT",
+  "INPUT", "CODE", "PRE", "TITLE"]);
+
+function setMath(root) {
+  if (!window.katex || !root) return;
+  if (root.nodeType === Node.TEXT_NODE) root = root.parentNode;
+  if (!root || root.nodeType !== Node.ELEMENT_NODE) return;
+
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      if (!/\$[^$]+\$/.test(node.nodeValue)) return NodeFilter.FILTER_REJECT;
+      for (let up = node.parentNode; up && up !== document; up = up.parentNode) {
+        if (MATH_SKIP.has(up.nodeName) || up instanceof SVGElement ||
+            (up.classList && up.classList.contains("katex"))) {
+          return NodeFilter.FILTER_REJECT;
+        }
+      }
+      return NodeFilter.FILTER_ACCEPT;
+    },
+  });
+
+  const found = [];
+  while (walker.nextNode()) found.push(walker.currentNode);
+
+  found.forEach(node => {
+    const parts = node.nodeValue.split(/\$([^$]+)\$/);
+    const made = document.createDocumentFragment();
+    parts.forEach((part, i) => {
+      if (i % 2 === 0) {
+        if (part) made.appendChild(document.createTextNode(part));
+        return;
+      }
+      const math = document.createElement("span");
+      math.className = "math";
+      try {
+        katex.render(texOf(part), math, {throwOnError: false, strict: "ignore"});
+      } catch (e) {
+        math.textContent = part;
+      }
+      made.appendChild(math);
+    });
+    node.parentNode.replaceChild(made, node);
+  });
+}
+
+// Whatever the page draws later (a result, a note, the Guide) is set as
+// it arrives.
+const MATH_WATCH = new MutationObserver(records => {
+  records.forEach(record => record.addedNodes.forEach(node => setMath(node)));
+});
+
+// An equation as plain text, for an aria-label or a title, which can't
+// hold markup, as $g_{m}/I_{D}$ is gm/ID.
+function plainMath(text) {
+  return String(text).replace(/\$([^$]+)\$/g, (_, tex) => tex
+    .replace(/\\(?:mathrm|text)\{([^{}]*)\}/g, "$1")
+    .replace(/\\sqrt/g, "\u221a")
+    .replace(/[_^]\{([^{}]*)\}/g, "$1")
+    .replace(/[_^](.)/g, "$1")
+    .replace(/\\,/g, " ")
+    .replace(/[{}\\]/g, ""));
+}
 
 const TABS = [
   ["op", "Operating point"],
@@ -1733,7 +1821,13 @@ function roleLabel(role) {
 function formulaOf(quantity) {
   const found = HELP && HELP.quantities[quantity];
   // gm/ID is its own formula, which says nothing.
-  return found && found.formula && found.formula !== quantity ? found.formula : null;
+  return found && found.formula && found.formula !== found.symbol ? found.formula : null;
+}
+
+// The symbol a quantity is set with, as $f_{T,est}$ for ft_est.
+function symbolOf(quantity) {
+  const found = HELP && HELP.quantities[quantity];
+  return found && found.symbol ? found.symbol : escapeHtml(quantity);
 }
 
 function quantityName(quantity) {
@@ -1751,7 +1845,8 @@ function showFormulas(form) {
     if (formulaOf(button.value) && !named.includes(button.value)) named.push(button.value);
   });
   foot.innerHTML = named.map(q =>
-    `<span><sup>*</sup>${escapeHtml(q)} = ${escapeHtml(formulaOf(q))}</span>`).join("");
+    `<span><sup>*</sup>${escapeHtml(q)}: ${symbolOf(q)} = ${formulaOf(q)}</span>`).join("")
+    .replace(/\$ = \$/g, " = ");
 }
 
 // What a row of What is known (or of Matching) may name: the quantities
@@ -1866,7 +1961,8 @@ function aboutQuantity(q) {
   const found = HELP && HELP.quantities[q];
   if (!found) return escapeHtml(q);
   const unit = found.unit ? `, in ${escapeHtml(found.unit)}` : ", without a unit";
-  const formula = formulaOf(q) ? ` &middot; ${escapeHtml(q)} = ${escapeHtml(formulaOf(q))}` : "";
+  const formula = formulaOf(q)
+    ? ` &middot; ${(symbolOf(q) + " = " + formulaOf(q)).replace(/\$ = \$/, " = ")}` : "";
   return `<b>${escapeHtml(q)}</b> ${found.meaning}${unit}${formula}`;
 }
 
@@ -2738,7 +2834,7 @@ function escapeHtml(text) {
 function plainText(markup) {
   const holder = document.createElement("div");
   holder.innerHTML = markup;
-  return holder.textContent;
+  return plainMath(holder.textContent);
 }
 
 function traceName(quantity) {
@@ -4048,7 +4144,7 @@ function glossaryTable() {
     `<th>unit</th><th>in a row</th><th>NFET</th><th>PFET</th></tr>` +
     HELP.glossary.map(q =>
       `<tr><td><code>${q.name}</code>` +
-      (q.written ? ` (<code>${q.written}</code> in an expression)` : "") +
+      (q.written ? `<span class="written"><code>${q.written}</code> in an expression</span>` : "") +
       `</td><td>${q.symbol || ""}</td>` +
       `<td>${q.meaning}${q.formula ? `, ${q.formula}` : ""}</td>` +
       `<td>${q.unit || "-"}</td>` +
@@ -4196,7 +4292,7 @@ function mismatchText(c) {
     return "Mismatch: no mismatch data in these tables. ";
   }
 
-  return `Mismatch A<sub>VT</sub> ${nText === null ? "no mismatch data" : nText + " mV&middot;&micro;m"} (N) / ` +
+  return `Mismatch $A_{VT}$ ${nText === null ? "no mismatch data" : nText + " mV&middot;&micro;m"} (N) / ` +
     `${pText === null ? "no mismatch data" : pText + " mV&middot;&micro;m"} (P). `;
 }
 
@@ -4212,6 +4308,8 @@ async function boot() {
     `<button id="nav-${id}" class="${id === 'op' ? 'active' : ''}"
       onclick="showTab('${id}')"${id === "op" ? ' aria-current="page"' : ""}>${label}</button>`).join("");
 
+  MATH_WATCH.observe(document.body, {childList: true, subtree: true});
+  setMath(document.body);
   initHelp();
   initPicker();
   initRows();

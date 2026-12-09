@@ -61,7 +61,9 @@ def demo(tmp_path_factory):
 
 
 def _script():
-    return PAGE[PAGE.index("<script>"):PAGE.index("</script>")]
+    # The page's own script, after the one that loads KaTeX.
+    start = PAGE.index("<script>")
+    return PAGE[start:PAGE.index("</script>", start)]
 
 
 def _calls(text, name):
@@ -141,7 +143,7 @@ def test_a_block_field_takes_its_unit_and_example_from_its_form(api):
     assert "A number in the unit beside the name" in (
         fields["block.ota_5t.ID_tail"]["typing"]
     )
-    assert "V*" in fields["block.ota_5t.gm_id_in"]["typing"]
+    assert "$V^{*}$" in fields["block.ota_5t.gm_id_in"]["typing"]
 
 
 # ----------------------------------------------------------------------
@@ -171,14 +173,17 @@ def test_the_glossary_is_the_table_format_s_own(api):
     for quantity in database.QUANTITIES:
         entry = glossary[quantity.key]
 
-        assert entry["meaning"] == quantity.meaning
+        # With its maths in LaTeX (dQ_gate/dV_gate is ∂Q_G/∂V_G).
+        assert entry["meaning"] == ui_help._meaning_tex(quantity.meaning)
         assert entry["unit"] == quantity.unit.replace("^2", "²")
         assert entry["source"] == "stored"
 
     for name, (unit, meaning, formula) in MOSLUT.DERIVED_MEANINGS.items():
-        assert glossary[name]["meaning"] == meaning
+        assert glossary[name]["meaning"] == ui_help._meaning_tex(meaning)
         assert glossary[name]["unit"] == unit
-        assert glossary[name]["formula"] == formula
+        # In LaTeX for the page, where the library writes it plainly.
+        assert glossary[name]["formula"] == ui_help._FORMULA_TEX[name]
+        assert formula
 
     for axis in database.AXES:
         assert glossary[axis]["meaning"] == database.AXIS_MEANINGS[axis]
@@ -465,7 +470,7 @@ def test_a_row_says_whether_it_was_given_solved_read_or_scaled(api):
     assert "scaled to this width by r" in rows["gm"]
     assert "1/r" in rows["ro"]
     assert rows["gm_id"].startswith("Given")
-    assert rows["gds_id"].startswith("Worked out as gds/ID")
+    assert rows["gds_id"].startswith("Worked out as $g_{ds}/I_{D}$")
     assert "doesn't depend on the width" in rows["gds_id"]
     assert "|cgg| + cgso + cgdo" in rows["cgg_tot"]
 
@@ -489,7 +494,7 @@ def test_the_gate_says_which_fact_set_it_and_the_width_its_ratio(api):
     assert "which together are gm/ID, by the table's own solve" in gate
 
     gate = _how(api, ("V*", "133m"), ("L", "1u"), ("ID", "100u"))["VGS"]
-    assert gate.startswith("Solved from V* (as gm/ID = 2/V*)")
+    assert gate.startswith("Solved from $V^{*}$ (as $g_{m}/I_{D} = 2/V^{*}$)")
 
     # A gate given as VGS is read where it is, between the grid points.
     read = _how(api, ("VGS", "1"), ("L", "1u"), ("ID", "100u"))["gm"]

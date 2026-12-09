@@ -851,7 +851,7 @@ def _set_aside_summary(count, data_dir, *, older):
 # an explicit list rather than a pattern, as "use_valid" and
 # "scale_to_width" also contain underscores and must be left alone.
 _PROSE_SYMBOLS = (
-    "ICMR_max", "ICMR_min", "GBW",
+    "ICMR_max", "ICMR_min", "GBW", "Gm",
     "V_DS", "V_GS", "V_SB", "V_TH", "V_D", "V_G", "V_S", "V_B",
     "V_tail", "V_out", "V_in", "V_diff,lin", "V_dsat", "V_ov",
     "VSB_in", "VSB_cas", "VDS_in", "VDS_out",
@@ -965,11 +965,89 @@ def typeset(text):
 
         return _sub(base, subscript)
 
-    return _PROSE_PATTERN.sub(replace, text)
+    return _joined_math(_PROSE_PATTERN.sub(replace, text))
 
 
 def _sub(base, subscript):
-    return f"{base}<sub>{subscript}</sub>"
+    """
+    A symbol with a subscript, in the LaTeX the page sets with KaTeX,
+    where the page sets the subscript (and a base of several letters,
+    such as ICMR) upright, so neither needs \\mathrm here.
+    """
+
+    return f"${base}_{{{subscript}}}$"
+
+
+# A stretch of an equation around its LaTeX: numbers, operators,
+# brackets and spaces, as in "= 1 / (2π · " before R_out.
+_EQUATION = re.compile(
+    r"(?:\$[^$]+\$|(?<![A-Za-z0-9])[0-9]+(?:\.[0-9]+)?|[()/*+=·−≈≤≥πσΔβγ√²°|-]|\s"
+    # A single letter is a variable where it touches an operator or a
+    # bracket, as W in (I_D/W) or W = ..., but not where it stands
+    # between words, as the article a does.
+    r"|(?:(?<=[/*(·|=+Δ−-])|(?<=[/*(·|=+−-] ))[A-Za-z](?![A-Za-z0-9])"
+    r"|(?<![A-Za-z0-9])[A-Za-z](?= ?[/*)·|=+−-]))+"
+)
+_OPERATOR = re.compile(r"[/*+=·−≈≤≥√²-]")
+_ISLAND = re.compile(r"\$[^$]+\$")
+
+
+def _equation(run):
+    """
+    One stretch that _EQUATION found, with its LaTeX made one equation
+    when it is one (two symbols, or a symbol and an operator), and the
+    spaces, the full stop and the brackets that it doesn't close left
+    outside.
+    """
+
+    if len(_ISLAND.findall(run)) < 2 and not _OPERATOR.search(_ISLAND.sub("", run)):
+        return run
+
+    start, end = 0, len(run)
+
+    def trim():
+        nonlocal start, end
+        changed = True
+
+        while changed and start < end:
+            changed = False
+            body = run[start:end]
+
+            if body[0] in " \n=/*+·)" or (
+                body[0] == "(" and body.count("(") > body.count(")")
+            ):
+                start += 1
+                changed = True
+            elif body[-1] in " \n/*+=·−-(" or (
+                body[-1] == ")" and body.count(")") > body.count("(")
+            ) or (body[-1] == "." and not body[-2:-1].isdigit()):
+                end -= 1
+                changed = True
+
+    trim()
+    body = run[start:end]
+
+    # A stretch whose brackets or bars don't pair up runs into the words
+    # around it, so it is left as it was.
+    if (
+        "$" not in body
+        or body.count("(") != body.count(")")
+        or body.count("|") % 2
+    ):
+        return run
+
+    return run[:start] + "$" + body.replace("$", "") + "$" + run[end:]
+
+
+def _joined_math(text):
+    """
+    Join the pieces of LaTeX in `text` that make one equation, with the
+    numbers, operators and brackets between and around them, so that
+    "$f_{3dB}$ = 1 / (2π · $R_{out}$ · $C_{out}$)" is set as one
+    equation rather than as symbols in plain text.
+    """
+
+    return _EQUATION.sub(lambda match: _equation(match.group(0)), text)
 
 
 def _build_labels():
@@ -981,7 +1059,7 @@ def _build_labels():
         "V_gs": _sub("V", "GS"),
         "vth": _sub("V", "TH"),
         "vov": _sub("V", "ov"),
-        "vstar": "V*",
+        "vstar": "$V^{*}$",
         "vdsat": _sub("V", "dsat"),
         "vdseff": _sub("V", "ds,eff"),
         "VDS_in": _sub("V", "DS,in"),
@@ -1072,20 +1150,20 @@ def _build_labels():
         "gm_gds": f"{_sub('g', 'm')}/{_sub('g', 'ds')}",
         "gds_id": f"{_sub('g', 'ds')}/{_sub('I', 'D')}",
         "gmb_gm": f"{_sub('g', 'mb')}/{_sub('g', 'm')}",
-        "id_w": f"{_sub('I', 'D')}/W",
-        "gm_w": f"{_sub('g', 'm')}/W",
-        "gds_w": f"{_sub('g', 'ds')}/W",
-        "cgg_w": f"{_sub('C', 'gg')}/W",
+        "id_w": "$I_{D}/W$",
+        "gm_w": "$g_{m}/W$",
+        "gds_w": "$g_{ds}/W$",
+        "cgg_w": "$C_{gg}/W$",
 
         # Frequency and dynamics
         "ft": _sub("f", "T"),
         "ft_est": _sub("f", "T,est"),
         "ft_in": _sub("f", "T,in"),
-        "GBW": "GBW",
+        "GBW": "$GBW$",
         "f_3db": _sub("f", "3dB"),
         "f_p_mirror": _sub("f", "p,mirror"),
         "f_p2": _sub("f", "p2"),
-        "SR": "SR",
+        "SR": "$SR$",
         "PM_est": _sub("PM", "est"),
 
         # Gain
@@ -1099,7 +1177,7 @@ def _build_labels():
         "W_eff": _sub("W", "eff"),
         "W_char": _sub("W", "char"),
         "W_char_eff": _sub("W", "char,eff"),
-        "W_offset": "&Delta;W",
+        "W_offset": "$ΔW$",
         "W_unit": _sub("W", "unit"),
         "W_in": _sub("W", "in"),
         "W_out": _sub("W", "out"),
@@ -1117,10 +1195,10 @@ def _build_labels():
         "area": "Area",
 
         # Mismatch and noise
-        "sigma_vth_in": f"&sigma;({_sub('V', 'TH')}), in",
-        "sigma_vth_out": f"&sigma;({_sub('V', 'TH')}), out",
-        "sigma_id_rel": f"&sigma;({_sub('I', 'D')})/{_sub('I', 'D')}",
-        "sigma_offset": _sub("&sigma;", "OS"),
+        "sigma_vth_in": "$σ(V_{TH})$, in",
+        "sigma_vth_out": "$σ(V_{TH})$, out",
+        "sigma_id_rel": "$σ(I_{D})/I_{D}$",
+        "sigma_offset": _sub("σ", "OS"),
         "vn_in": _sub("v", "n,in"),
         "vn_out": _sub("v", "n,out"),
         "sth": _sub("S", "th"),
@@ -1158,7 +1236,7 @@ def _build_labels():
             "C", f"{intrinsic[1:]},total"
         )
 
-    return labels
+    return {key: _joined_math(label) for key, label in labels.items()}
 
 
 LABELS = _build_labels()
@@ -1790,55 +1868,22 @@ def _figure_to_png(fig):
 # contour maps) reports None, and the caller then keeps the PNG.
 # ----------------------------------------------------------------------
 
-_MATH_SYMBOLS = {
-    "mu": "\u03bc",
-    "Omega": "\u03a9",
-    "sigma": "\u03c3",
-    "Sigma": "\u03a3",
-    "pi": "\u03c0",
-    "Delta": "\u0394",
-    "lambda": "\u03bb",
-    "times": "\u00d7",
-    "cdot": "\u00b7",
-    "infty": "\u221e",
-}
-
-
 def _math_to_html(text):
     """
-    The subset of mathtext the labels use, as HTML the page can show.
-
-    Labels are written for matplotlib (such as "$g_m/I_D$ [1/V]"), and
-    the browser has to render the same thing beside an axis it drew
-    itself.
+    A label written for matplotlib (such as "$g_m/I_D$ [1/V]"), for the
+    page, which sets its mathtext as LaTeX with KaTeX beside an axis it
+    drew itself, so only the markup characters need escaping.
     """
 
     if not text:
         return ""
 
-    out = (
+    return (
         str(text)
         .replace("&", "&amp;")
         .replace("<", "&lt;")
         .replace(">", "&gt;")
     )
-
-    out = re.sub(r"\\sqrt\{([^{}]*)\}", "\u221a(\\1)", out)
-    out = re.sub(r"\\(?:mathrm|mathit|text)\{([^{}]*)\}", r"\1", out)
-    out = out.replace("\\,", "\u2009").replace("\\ ", " ")
-
-    out = re.sub(
-        r"\\([A-Za-z]+) ?",
-        lambda m: _MATH_SYMBOLS.get(m.group(1), m.group(1)),
-        out,
-    )
-
-    out = re.sub(r"_\{([^{}]*)\}", r"<sub>\1</sub>", out)
-    out = re.sub(r"\^\{([^{}]*)\}", r"<sup>\1</sup>", out)
-    out = re.sub(r"_(\w)", r"<sub>\1</sub>", out)
-    out = re.sub(r"\^([\w*])", r"<sup>\1</sup>", out)
-
-    return out.replace("$", "")
 
 
 _DASH_PATTERNS = {
@@ -4551,8 +4596,8 @@ def _calculation_report(cases, expressions=()):
             f"No size was given (ID, W, gm, cgg_tot, ...), so currents, "
             f"conductances, capacitances and charges are for the "
             f"characterised W = {width}, where each scales with W and "
-            f"r<sub>o</sub> with 1/W. Ratios, densities, voltages and "
-            f"f<sub>T</sub> do not depend on it."
+            f"$r_{{o}}$ with 1/W. Ratios, densities, voltages and "
+            f"$f_{{T}}$ do not depend on it."
         )
 
     notes.extend(_left_out_notes(cases))
@@ -5900,6 +5945,56 @@ def _named_host(value, *, is_origin):
         return None
 
 
+def _as_equations(value):
+    """
+    A reply with the LaTeX of each of its strings joined into equations
+    (_joined_math), as much of the help is put together from pieces,
+    such as "$g_{m}$" and "/$(2π C_{out})$", that read as one.
+    """
+
+    if isinstance(value, str):
+        return _joined_math(value) if "$" in value else value
+
+    if isinstance(value, dict):
+        return {key: _as_equations(item) for key, item in value.items()}
+
+    if isinstance(value, (list, tuple)):
+        return [_as_equations(item) for item in value]
+
+    return value
+
+
+# The files the page loads besides itself, which are KaTeX (to set the
+# equations) and the drawings of the devices and the blocks, all inside
+# the package, so the page needs no internet.
+STATIC = Path(__file__).resolve().parent / "static"
+
+_STATIC_TYPES = {
+    ".js": "text/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".woff2": "font/woff2",
+    ".svg": "image/svg+xml",
+}
+
+
+def _static_file(name):
+    """
+    The file of moslut/static that `name` names, or None for a name that
+    is not one of them (one that climbs out of the folder, say).
+    """
+
+    found = (STATIC / name).resolve()
+
+    if (
+        STATIC not in found.parents
+        or found.suffix not in _STATIC_TYPES
+        or not found.is_file()
+    ):
+        return None
+
+    return found
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "moslut"
 
@@ -5967,6 +6062,13 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, PAGE, "text/html; charset=utf-8")
             return
 
+        if path.startswith("/static/"):
+            found = _static_file(path[len("/static/"):])
+
+            if found is not None:
+                self._send(200, found.read_bytes(), _STATIC_TYPES[found.suffix])
+                return
+
         self._send(404, "not found", "text/plain; charset=utf-8")
 
     def do_POST(self):
@@ -6023,7 +6125,7 @@ class Handler(BaseHTTPRequestHandler):
 
             self._send(
                 200,
-                json.dumps(result, allow_nan=False, default=float),
+                json.dumps(_as_equations(result), allow_nan=False, default=float),
                 "application/json",
             )
 

@@ -470,7 +470,7 @@ def test_an_expression_that_is_a_quantity_reads_as_that_quantity(api):
 
     assert gm_id["at"] == "given"
     assert gm_id["values"] == ["15 1/V"]
-    assert "<code>gm/iD</code> is g<sub>m</sub>/I<sub>D</sub>." in gm_id["help"]["what"]
+    assert "<code>gm/iD</code> is $g_{m}/I_{D}$." in gm_id["help"]["what"]
     assert gm_id["help"]["how"] == "Given in a row of What is known."
 
     assert vstar["at"] == ""
@@ -1024,7 +1024,7 @@ def test_a_derived_quantity_is_starred_with_its_formula_at_the_foot():
     """
 
     assert '"<sup>*</sup>"' in _function("quantityName")
-    assert "found.formula !== quantity" in _function("formulaOf")
+    assert "found.formula !== found.symbol" in _function("formulaOf")
 
     shown = _function("showFormulas")
 
