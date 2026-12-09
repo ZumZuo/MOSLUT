@@ -456,6 +456,10 @@ def test_a_row_says_whether_it_was_given_solved_read_or_scaled(api):
     assert "<code>gm_gds</code> holds" in rows["L"]
     assert "Solved for from <code>ID</code>" in rows["W"]
     assert rows["gm"].startswith("Read from the table")
+    # The gate came from gm/ID, so every quantity is the average of the
+    # grid corners, each read at the gate it solves for.
+    assert "averaged over the corners" in rows["gm"]
+    assert "averaged over the corners" in rows["cgg_tot"]
     assert "scaled to this width by r" in rows["gm"]
     assert "1/r" in rows["ro"]
     assert rows["gm_id"].startswith("Given")
@@ -484,6 +488,11 @@ def test_the_gate_says_which_fact_set_it_and_the_width_its_ratio(api):
 
     gate = _how(api, ("V*", "133m"), ("L", "1u"), ("ID", "100u"))["VGS"]
     assert gate.startswith("Solved from V* (as gm/ID = 2/V*)")
+
+    # A gate given as VGS is read where it is, between the grid points.
+    read = _how(api, ("VGS", "1"), ("L", "1u"), ("ID", "100u"))["gm"]
+    assert "by linear interpolation between its grid points" in read
+    assert "averaged" not in read
 
     # ro falls as the width grows, so r is the other way up.
     width = _how(api, ("gm/ID", "15"), ("L", "1u"), ("ro", "100k"))["W"]

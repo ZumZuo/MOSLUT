@@ -674,6 +674,26 @@ def _scaled(power, width_given, width_by):
     )
 
 
+def _read(context):
+    """
+    How a stored quantity is read at the point, where a gate solved from
+    gm/ID (or V*, or gm with ID) is solved at each grid corner around
+    the point and averaged, and every quantity is read in the same way.
+    """
+
+    if context.get("gate_by_gm_id"):
+        return (
+            "read from the table at the gate that each grid corner around "
+            "the point solves for, and averaged over the corners as the "
+            "gate is"
+        )
+
+    return (
+        "read from the table at this operating point, by linear "
+        "interpolation between its grid points"
+    )
+
+
 def calculation_row(key, *, at, section, context, expression=None):
     """
     The help of one row of a calculator result, as {"what", "how"}.
@@ -822,15 +842,15 @@ def calculation_row(key, *, at, section, context, expression=None):
         parts = database.TOTALS_FROM_PARTS.get(key)
 
         if form == "stored" or not parts:
-            how = "Read from the table, which stores the total, at this operating point."
+            how = f"The total the table stores, {_read(context)}."
         else:
             terms = " + ".join(
                 f"|{part}|" if index == 0 else part
                 for index, part in enumerate(parts)
             )
             how = (
-                f"Assembled from the table's parts at this operating point, as "
-                f"{terms}."
+                f"Assembled from the table's parts as {terms}, each "
+                f"{_read(context)}."
             )
 
         return {"what": what, "how": f"{how} {scaled}"}
@@ -841,14 +861,13 @@ def calculation_row(key, *, at, section, context, expression=None):
 
         if form == "intrinsic" or partner is None:
             how = (
-                f"The magnitude of the intrinsic {key}, read from the table "
-                f"at this operating point, as the table has no overlap or junction for "
-                f"it."
+                f"The magnitude of the intrinsic {key}, {_read(context)}, as "
+                f"the table has no overlap or junction for it."
             )
         else:
             how = (
                 f"|{key}| + {partner}, the intrinsic term with its overlap "
-                f"or junction, read from the table at this operating point."
+                f"or junction, {_read(context)}."
             )
 
         return {"what": what, "how": f"{how} {scaled}"}
@@ -858,10 +877,8 @@ def calculation_row(key, *, at, section, context, expression=None):
     if found is not None and found["formula"]:
         how = f"Worked out as {found['formula']} from the table's values at this operating point."
     elif found is not None and found["source"] == "stored":
-        how = (
-            "Read from the table at this operating point, by linear interpolation "
-            "between its grid points."
-        )
+        how = _read(context)
+        how = how[0].upper() + how[1:] + "."
         if database.BY_KEY[found["key"]].group == "matrix":
             how += " It keeps the model's sign."
     else:
