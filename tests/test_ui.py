@@ -491,6 +491,38 @@ def test_plot_sweeps_a_current_at_a_held_width(api):
         api.plot({"charts": [_chart(lut, {**rows, "ID": "", "W": "1u:10u"})]})
 
 
+def test_plot_sweeps_a_width_at_a_held_current(api):
+    """
+    W swept with ID held is the device of that current at each width,
+    so W is read back onto the axis as swept and ID stays where it is
+    held, where the characterised device would report its own width and
+    a current that falls as W grows.
+    """
+
+    lut = api.session.lut("nfet")
+
+    rows = {
+        "gm/ID": "",
+        "ID": "10u",
+        "W": "1u:100u",
+        "L": f"{lut.L[1]:.4g}",
+        "VDS": f"{lut.VDS[2]:.4g}",
+        "VSB": "0",
+    }
+
+    result = api.plot({"charts": [_chart(lut, rows, quantities=["ID"])]})
+    panel = result["chart"]["panels"][0]
+    current = panel["series"][0]
+    widths = [x for x in current["x"] if x is not None]
+
+    assert panel["xlabel"].startswith("W")
+    assert len(widths) > 10
+    assert widths[0] < 2 and widths[-1] > 50
+    assert all(
+        abs(y - 10) < 1e-6 for y in current["y"] if y is not None
+    )
+
+
 def test_plot_reports_the_characterised_device_as_ID(api):
     """
     "As characterised" is a device (the one the deck simulated), so

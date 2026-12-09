@@ -3089,12 +3089,16 @@ def _plan_chart(kit, slots, device):
     # The width is what the table is rescaled to, where a device at a
     # held W reports at that W, one sized for a current reports at the
     # width that current implies, and a density at the characterised
-    # width is the characterised device itself.
+    # width is the characterised device itself. A swept W with ID held
+    # is sized for that current as well, as the gate is solved from
+    # ID/(W - ΔW) at each point, so the width the current implies there
+    # is the W of the sweep, where the characterised device would report
+    # its own width and a current that falls as W grows.
     sized = kit
 
     if W_held is not None:
         sized = SizedKit(kit, W=W_held)
-    elif ID_held is not None and density is None:
+    elif ID_held is not None and (density is None or swept_size == ["W"]):
         sized = SizedKit(kit, ID=ID_held)
 
     devices = _devices_for(sized, device or "nfet")

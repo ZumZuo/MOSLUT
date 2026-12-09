@@ -1663,7 +1663,8 @@ is free moves underneath it.</li>
 on both gm/ID and L draw a map of the first trace over the gm/ID and length
 plane.</li>
 <li>ID and W together hold the current density, from which the gate or the
-length is solved, and ID can be swept while W is held.</li>
+length is solved, and either of them can be swept while the other is
+held.</li>
 <li>Plot beside a quantity puts it on the current chart, where several share
 an axis when they share a unit and take the right-hand axis otherwise, and
 its button under Traces on this chart takes it off again.
@@ -1687,7 +1688,9 @@ gm/ID sweep takes 200 points and a length sweep 200 lengths spaced
 geometrically, and a point the device can't reach is left out, so a sweep
 past what the device reaches simply stops. With ID and W both held, the
 current density ID/(W - ΔW) is held and the gate is solved from it at
-each point, or the length when the gate is held or swept.</p>
+each point, or the length when the gate is held or swept, and with one of
+them swept the density follows it, so the device at each point is the one
+of that ID and that W.</p>
 <p>A chart is drawn at the width of its W row when W is held, which scales
 every trace that depends on the width by a constant, and with ID held
 beside a gate row the width follows the bias, as W<sub>eff</sub> =
