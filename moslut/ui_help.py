@@ -163,8 +163,9 @@ PAGE_FIELDS = {
     "op.use_valid": _field(
         "Restrict to valid region",
         "With yes, a gate found from gm/ID, V* or gm with ID is looked for "
-        "only where the device carries at least 1 nA/µm and its VDS is "
-        "above its saturation voltage. Other facts are not restricted.",
+        "only where the device carries at least 1 nA/µm, its gm is "
+        "positive and its VDS is above its saturation voltage, and above "
+        "50 mV in any case. Other facts are not restricted.",
         "choice", "no", "op-fill",
     ),
     "block.topology": _field(
@@ -1504,7 +1505,8 @@ beside its name, which opens a short note on what the field is, its unit,
 how to type it and an example, with a link to the section of this Guide
 that it belongs to. A row of What is known says under it what its quantity
 is and what it sets, and its dropdown groups the quantities by what they
-set, with a few words on each beside its name. On a result, the name of each row explains itself when it is pointed
+set, with a few words beside each name that doesn't say it alone, such as
+gm_gds (intrinsic gain). On a result, the name of each row explains itself when it is pointed
 at, focused or clicked, with what the quantity is and how its value was
 found (given, solved for, read from the table, worked out from other
 quantities or scaled with the width). Escape closes a note, Back in the
@@ -1556,12 +1558,14 @@ exp and abs, and as there is no π, f<sub>T</sub> by hand is
 <code>gm/(6.2832*cgg_tot)</code>.</li>
 <li>Restrict to valid region, set to yes, looks for a gate found from gm/ID,
 V* or gm with ID only among the points where the device carries at least 1
-nA/µm and its VDS is above its saturation voltage, and leaves every other
-fact alone.</li>
+nA/µm, its g<sub>m</sub> is positive and its VDS is above its saturation
+voltage, and above 50 mV in any case (which is what decides in weak
+inversion, where the saturation voltage falls below it), and leaves every
+other fact alone.</li>
 <li>When a fact other than gm/ID, V* or gm with ID is met at two gate
 voltages, or a fact is met at two lengths, the lower gate or the shorter
-length is used and a note lists the others, so VGS or L can be given to
-choose between them.</li>
+length is used and a note lists every one that was found, so VGS or L can
+be given to choose between them.</li>
 </ul>
 <h3 id="guide-op-example">Worked examples</h3>
 <p>Each button fills in the tab with the example and calculates it.</p>
@@ -1879,9 +1883,10 @@ gain of an AC analysis falls to one.</li>
 <li>A capacitance in a row sets the width, so to size by the gate
 capacitance we choose cgg_tot (<code>100f</code>, say), as cgg is the
 intrinsic term alone, and 100f of it gives a device whose real gate
-capacitance is larger. A ratio with no width in it, such as gm/cgd_tot, can
-set the gate or the length, and either can be reported under Also
-report.</li>
+capacitance is larger. A capacitance beside gm (gm and cgd_tot in two
+rows, say) counts as their ratio, which has no width in it and so sets the
+gate or the length, while the first of the two sets the width, and a ratio
+such as gm/cgd_tot can be reported under Also report.</li>
 <li>On Plots, a capacitance is drawn for the characterised device unless an
 ID or a W row sizes the chart, and the line under the chart says how it
 scales. Matching reports no capacitance.</li>

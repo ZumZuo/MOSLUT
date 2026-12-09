@@ -417,7 +417,8 @@ Guide, every field has an i beside its name that says what it is, its
 unit, how to type it and an example, a row of the Operating point,
 Plots and Matching panels says under it what its quantity is and what
 it sets (the gate, the length or the width), with its dropdown grouped
-by that and a few words on each quantity beside its name, and the name
+by that and a few words beside each name that doesn't say it alone, and
+the name
 of each row of a result says what it is and how
 its value was found when it is pointed at or clicked. The Guide adds,
 for each panel, worked examples that fill the panel in and run it and

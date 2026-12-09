@@ -104,8 +104,9 @@ Escape closes the note and gives the focus back.
 A row of What is known, and of the Plots and Matching tabs, says under
 it what its quantity is, in which unit, and what it sets (the gate, the
 length or the width, or a bias), and its dropdown groups the quantities
-by what they set and gives a few words on each beside its name, such as
-gm_gds (intrinsic gain) or cgg_tot (total gate capacitance), so it can
+by what they set and gives a few words beside each name that doesn't
+say it alone, such as gm_gds (intrinsic gain) or cgg_tot (total gate
+capacitance), so it can
 be seen which quantity can take the place of another. A second row that
 scales with the width counts as its ratio to the first, so under ID
 beside a W row the line says "with W, sets the gate", as the line under
@@ -236,7 +237,7 @@ device is the characterised one, 2.8 µm wide on these tables, which
 the line under the rows says before Calculate, and a note in the result
 says that the currents, conductances, capacitances and charges are for
 that width. A target that is met at more than one gate voltage is
-solved at the lowest, with a note that lists the others, so that VGS
+solved at the lowest, with a note that lists every one found, so that VGS
 can be pinned to choose another one. For example, `gm_gds` = 300 in
 place of gm/ID, with L = 1 µm and ID = 100 µA, is met at 0.524 V,
 0.579 V and 0.925 V, and the lowest of these is a device 12.85 mm wide
