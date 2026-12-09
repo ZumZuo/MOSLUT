@@ -149,6 +149,17 @@ table at the operating point, worked out from other quantities (gm/gds,
 say), scaled with the width, or for a block a metric with its own
 formula.
 
+Every symbol and equation of the page is typeset in LaTeX, with KaTeX,
+which moslut carries so that the page works without the internet, and a
+result takes the larger of two SI prefixes from 0.3 of it upwards, so
+300 fF is shown as 0.3 pF and 948.2 nm as 0.9482 µm. Under the button of
+each tab is a drawing of what the tab sizes, which is the NFET or the
+PFET with its gate, drain, source and bulk named on Operating point,
+Plots and Matching, and the circuit block of the form, of the type of
+its input device and with its devices and nodes named as the result
+names them, on Circuit blocks and Corners, and a click on the drawing
+shows it larger.
+
 The Guide has a section on getting started, which says what the page
 does, where the tables come from and what the header and the footer say
 (the line for tables set aside included), then one section for each tab
@@ -183,7 +194,7 @@ under Bias, where VDS starts about a third of the way up the drain range
 of the tables, and gm/ID 15, L 1u and ID 100u under What is known,
 where the line under the rows says that
 "gm/ID sets the gate, L the length and ID the width". Pressing Calculate
-gives an NFET 148.910 µm wide at V<sub>GS</sub> = 0.7376 V, with
+gives an NFET 148.9 µm wide at V<sub>GS</sub> = 0.7376 V, with
 g<sub>m</sub> = 1.5 mS, an intrinsic gain g<sub>m</sub>/g<sub>ds</sub>
 of 355.82, f<sub>T</sub> = 626.9 MHz and C<sub>gg,total</sub> =
 380.8 fF, and each row that was typed is tagged given, while the gate
@@ -223,7 +234,7 @@ doesn't depend on the width is) with the value 200
 asks for the length at which g<sub>m</sub>/g<sub>ds</sub> = 200 at this
 g<sub>m</sub>/I<sub>D</sub>, and the line under the rows then says that
 "gm/ID sets the gate, gm_gds the length and ID the width". Calculate
-gives L = 0.550 µm, tagged solved, with a width of 80.675 µm and
+gives L = 0.5504 µm, tagged solved, with a width of 80.68 µm and
 V<sub>GS</sub> = 0.7472 V. This is the Guide's case of gm/ID with gm_gds
 finding the length for an intrinsic gain, and any other quantity that
 does not depend on the width, such as `ft`, can set the length in the
@@ -234,19 +245,19 @@ same way.
 A comma list in one row, or in VDS or VSB, gives one column per value,
 so with L back in its row and `0.5u, 1u, 2u` in it there are three
 columns, where the width
-goes from 73.275 µm to 148.910 µm and 335.543 µm, the intrinsic gain from
+goes from 73.28 µm to 148.9 µm and 0.3355 mm, the intrinsic gain from
 165.1 to 355.82 and 539.48, and f<sub>T</sub> from 2.287 GHz to
 626.9 MHz and 142.2 MHz, which is the trade between gain and speed that
 the length sets. With L at `1u` and Device set to both, the NFET and
 the PFET are side by side with an N/P column, and at the same
 g<sub>m</sub>/I<sub>D</sub> and I<sub>D</sub> both have g<sub>m</sub> =
-1.5 mS, while the PFET is 669.173 µm wide (N/P of 0.2225) and its
+1.5 mS, while the PFET is 0.6692 mm wide (N/P of 0.2225) and its
 f<sub>T</sub> is 107.3 MHz (N/P of 5.843).
 
 ### 2.4 Sizing by capacitance
 
 Changing the ID row to `cgg_tot` with the value `100f` sizes the NFET
-by its gate capacitance instead, which gives a width of 39.118 µm and
+by its gate capacitance instead, which gives a width of 39.12 µm and
 I<sub>D</sub> = 26.26 µA at the same V<sub>GS</sub>. We use `cgg_tot`
 here rather than `cgg`, as `cgg` is the intrinsic charge-model term,
 while the quantities that end in `_tot` include the overlap or junction
@@ -319,7 +330,7 @@ and 1 µm, the tail at 10 and 2 µm and the tail node at 0.3 V. Pressing
 Analyse gives a gain of 248.02 (47.89 dB), GBW = 11.77 MHz, the mirror
 pole at 113.3 MHz with an estimated phase margin of 84.1°, a slew
 rate of 9.86 V/µs and an input common-mode range from 1.0416 V to
-3.1519 V, with widths of 14.889 µm, 20.007 µm and 20.203 µm for the
+3.1519 V, with widths of 14.89 µm, 20.01 µm and 20.2 µm for the
 pair, the load and the tail, an offset of σ<sub>OS</sub> = 2.272 mV and
 an input-referred noise of 15.67 nV/√Hz. These are the numbers of the
 Python example in the [README](../README.md), and
@@ -345,19 +356,19 @@ figures are left out with a warning that says so.
 Making the load 2 µm long shows the trade between gain and phase margin
 that the length of the load sets, as the gain goes up to 307.96, since
 the g<sub>ds</sub> of the load halves (from 237.6 nS to 120 nS), but
-the mirror devices are then 43.864 µm wide and the mirror node is
-513.2 fF, so the mirror pole falls from 113.3 MHz to 31.01 MHz and the
+the mirror devices are then 43.86 µm wide and the mirror node is
+0.5132 pF, so the mirror pole falls from 113.3 MHz to 31.01 MHz and the
 phase margin from 84.1° to 69.4°. Back at the form as it opens,
 setting the chooser of the input inversion to V* and typing `150m`
 biases the pair at g<sub>m</sub>/I<sub>D</sub> = 13.33 instead, which
 gives G<sub>m</sub> = 133.3 µS and GBW = 10.48 MHz, with a narrower
-pair (10.075 µm) and a larger offset (2.714 mV).
+pair (10.08 µm) and a larger offset (2.714 mV).
 
 The other topologies work in the same way. For example, `common_source`
 as it opens, which is an NFET at 50 µA with a current-source load and a
 1 pF load capacitance, gives a gain of -300.79, GBW = 79.55 MHz and
-C<sub>out</sub> = 1200 fF, and with its load set to diode it gives a
-gain of -1.195 with C<sub>out</sub> = 2125 fF, as the diode's own gate
+C<sub>out</sub> = 1.2 pF, and with its load set to diode it gives a
+gain of -1.195 with C<sub>out</sub> = 2.125 pF, as the diode's own gate
 is then on the output.
 
 ---
@@ -438,7 +449,7 @@ The tab opens as in Figure 4, with an NFET at VDS 1.22 and VSB 0 under
 Bias, gm/ID 10 and ID 20u in its rows, and
 a budget of 2 %, where the line under the rows says that "gm/ID sets
 the gate and ID the width at each length". Pressing Choose a length
-gives L = 0.948 µm and a drawn width of 8.803 µm, for
+gives L = 0.9482 µm and a drawn width of 8.803 µm, for
 σ(I<sub>D</sub>)/I<sub>D</sub> = 1.905 % and a gate area of 8.347 µm²,
 and the table beneath has one row per length, where the shortest
 length, 0.28 µm, gives 8.067 % with an intrinsic gain of 29, and the
@@ -455,7 +466,7 @@ so a quantity such as `gm_gds` given in place of ID is refused, with
 them should be left empty", and the rows don't offer L at all, as the
 length is what the tab chooses.
 
-With a budget of 1 %, the length is 1.703 µm and the width 16.649 µm,
+With a budget of 1 %, the length is 1.703 µm and the width 16.65 µm,
 for σ(I<sub>D</sub>)/I<sub>D</sub> = 0.996 % and 28.35 µm² of gate, as
 halving the spread takes about (1.905/0.996)² ≈ 3.7 times the mismatch
 area, which on GF180MCU is (L − 150 nm)(W + 100 nm)

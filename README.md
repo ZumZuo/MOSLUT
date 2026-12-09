@@ -2,7 +2,8 @@
 
 Disclaimer: The lookup table generation was mostly done by Ziad Elgendy, the rest of this utility has been made by ChatGPT+Claude, with Ziad directing how it should behave and look. Its validity on Spectre hasn't been tested yet.
 
-MOSLUT is a CMOS sizing assistant, a toolkit for sizing analogue CMOS
+MOSLUT is short for MOSFET lookup table. It is a CMOS sizing assistant,
+a toolkit for sizing analogue CMOS
 circuits by g<sub>m</sub>/I<sub>D</sub> from lookup tables, where its
 Python package and its command are both called moslut, in lower case, as
 in the rest of this page and in the code.
@@ -431,10 +432,14 @@ for each panel, worked examples that fill the panel in and run it and
 how its numbers are calculated, with a section on how the capacitances
 are used, a section on where scaling with the width stops holding (for
 narrow devices and for FinFET nodes), a glossary of every quantity and
-the messages a user is likely to meet. The results are typeset as
-symbols with subscripts, every quantity is labelled with the width it
-refers to, and each kind of quantity is shown in one unit, so lengths
-are always in µm, capacitances in fF and currents in µA. On the
+the messages a user is likely to meet. Every symbol and equation is
+typeset in LaTeX (with KaTeX, which moslut carries, so the page works
+offline), every quantity is labelled with the width it refers to, and a
+value takes the larger of two SI prefixes from 0.3 of it upwards, so
+300 fF is 0.3 pF and 948.2 nm is 0.9482 µm. Under each form is a
+drawing of what it sizes, the NFET or the PFET with its terminals named
+or the circuit block with its devices and nodes named, which a click
+shows larger. On the
 Operating point and Matching panels, a line under the rows says what
 each fact sets, or which facts compete when there is one too many and
 what is missing when there is one too few, as they are typed. In
@@ -740,6 +745,11 @@ between PDKs.
 
 moslut is licensed under Apache-2.0, as given in [LICENSE](LICENSE) and
 [NOTICE](NOTICE).
+
+moslut carries KaTeX in moslut/static/katex, which is under the MIT
+licence given beside it, to typeset the equations of the browser
+interface. The drawings in moslut/static/schematics are drawn by
+tools/draw_schematics.py with schemdraw, which only that script needs.
 
 moslut contains no PDK, and the tables we build with it are derived
 from the PDK's device models, so they remain subject to the PDK's own

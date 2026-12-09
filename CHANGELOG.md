@@ -390,11 +390,16 @@ way (gm/iD is gm/ID) is shown as that quantity, with its unit, its help
 and its tag (given or solved), and any other expression takes the unit
 that its quantities give it, so cgg/W is in fF/µm, with a note that it
 is close to cgg_w, which divides by W<sub>eff</sub> rather than the
-drawn W. Each kind of quantity is now shown in one unit, so lengths and
-widths are always in µm with three decimals (L = 0.948 µm, where it was
-948.2 nm beside widths in µm), capacitances in fF, currents in µA and
-charges in fC, apart from values so small that they would show as
-nothing but zeros, such as a leakage current. The Circuit blocks and
+drawn W. A value takes the larger of two SI prefixes from 0.3 of it
+upwards, so 300 fF is 0.3 pF and 948.2 nm is 0.9482 µm, rather than
+from 1, which put 948.2 nm beside widths in µm, and the widths take four
+significant figures as everything else does. Every symbol and equation
+of the page is typeset in LaTeX with KaTeX, which moslut now carries in
+moslut/static, so that the page still works without the internet, and
+under each form is a drawing of what it sizes (the NFET or the PFET
+with its four terminals named, or the circuit block with its devices
+and nodes named), drawn by tools/draw_schematics.py, which a click shows
+larger. The Circuit blocks and
 Corners forms are set out under a heading for the block and one for
 each device, named as the result names it, as the Operating point tab
 sets out its fields under Bias and What is known, and each device of a
