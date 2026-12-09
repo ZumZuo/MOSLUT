@@ -541,6 +541,12 @@ PAGE = r"""<!doctype html>
 
   input.wrong { border-color: var(--error); }
 
+  /* A result whose inputs have changed since, which is dimmed under one
+     line that says so, until the next one comes. */
+  .stale > :not(.staleline) { opacity: 0.55; }
+
+  .staleline { margin: 0 0 10px; }
+
   .qfilter { margin-bottom: 6px; }
 
   .qlist {
@@ -1163,6 +1169,7 @@ function messages(result) {
 function fail(container, error) {
   el(container).innerHTML =
     `<div class="error">${escapeHtml(error.message)}</div>`;
+  settled(container, false);
 }
 
 // The fields of a form that can't be sent as they are, which are said
@@ -1174,6 +1181,7 @@ function refused(form, container) {
   parkHelp();
   el(container).innerHTML =
     `<div class="error">${said.map(escapeHtml).join("<br>")}</div>`;
+  settled(container, false);
   return true;
 }
 
@@ -1187,6 +1195,50 @@ function parkHelp() {
 function busy(container) {
   parkHelp();
   el(container).innerHTML = '<p class="spinner">working&hellip;</p>';
+  settled(container, false);
+}
+
+// The result panel of each tab and the button that fills it, which the
+// line over a result whose inputs have changed names.
+const RESULTS = {
+  op: ["op-out", "Calculate"],
+  block: ["block-out", "Analyse"],
+  plot: ["plot-out", "Draw"],
+  match: ["match-out", "Choose a length"],
+  corner: ["corner-out", "Sweep corners"],
+};
+
+// A panel holds a result for the inputs as they are (true), or anything
+// else, such as a message or the spinner, which nothing can make stale.
+function settled(container, result) {
+  const out = el(container);
+  out.classList.remove("stale");
+  if (result) out.dataset.result = "yes"; else delete out.dataset.result;
+}
+
+// Once the inputs of a tab change, its result is dimmed and says that it
+// belongs to the inputs before, so it is not read beside the new ones.
+function markStale(tab) {
+  const [container, button] = RESULTS[tab];
+  const out = el(container);
+  if (!out.dataset.result || out.classList.contains("stale")) return;
+  out.classList.add("stale");
+  out.insertAdjacentHTML("afterbegin",
+    `<div class="note staleline" role="status">The inputs have changed since this
+     result, so press ${button} again.</div>`);
+}
+
+function initStale() {
+  Object.entries(RESULTS).forEach(([tab, [container]]) => {
+    const mark = event => {
+      // The readout under a chart, the filter of the quantities and an
+      // expression not yet plotted are not inputs of the result.
+      if (event.target.closest(`#${container}, #qfilter, #yexpr`)) return;
+      markStale(tab);
+    };
+    el("tab-" + tab).addEventListener("input", mark);
+    el("tab-" + tab).addEventListener("change", mark);
+  });
 }
 
 function cornerField() {
@@ -1682,6 +1734,7 @@ async function runOp() {
       rows: knownRows("op-form", "op-rows"),
     });
     el("op-out").innerHTML = report(r);
+    settled("op-out", true);
   } catch (e) { fail("op-out", e); }
 }
 
@@ -1713,6 +1766,7 @@ async function runBlock() {
     }
 
     el("block-out").innerHTML = html + messages(r);
+    settled("block-out", true);
   } catch (e) { fail("block-out", e); }
 }
 
@@ -2045,6 +2099,7 @@ function addChart() {
   CURRENT = CHARTS.length - 1;
 
   renderPlotTab();
+  markStale("plot");
 }
 
 function dropChart() {
@@ -2056,6 +2111,7 @@ function dropChart() {
   CURRENT = Math.min(CURRENT, CHARTS.length - 1);
 
   renderPlotTab();
+  markStale("plot");
 }
 
 function toggleTrace(quantity) {
@@ -2068,6 +2124,7 @@ function toggleTrace(quantity) {
 
   renderTraces();
   renderQuantityTable();
+  markStale("plot");
 }
 
 function addExpression() {
@@ -2082,6 +2139,7 @@ function addExpression() {
   el("yexpr").value = "";
 
   renderTraces();
+  markStale("plot");
 }
 
 
@@ -2807,10 +2865,12 @@ async function runPlot() {
         r.values.map((one, i) =>
           (r.values.length > 1 ? `<h3>Chart ${i + 1}</h3>` : "") +
           report(one)).join("");
+      settled("plot-out", true);
       return;
     }
 
     renderFigure("plot-out", r, figure.columns);
+    settled("plot-out", true);
   } catch (e) { fail("plot-out", e); }
 }
 
@@ -2837,6 +2897,7 @@ async function runMatch() {
         `<tr${x.chosen ? ` class="chosen"` : ""}>` + r.columns.map(c =>
           `<td class="num">${x[c.key]}</td>`).join("") + `</tr>`).join("") +
       `</table>`;
+    settled("match-out", true);
   } catch (e) { fail("match-out", e); }
 }
 
@@ -2892,6 +2953,7 @@ async function runCorners() {
     }
 
     el("corner-out").innerHTML = html + messages(r);
+    settled("corner-out", true);
   } catch (e) { fail("corner-out", e); }
 }
 
@@ -3290,6 +3352,7 @@ async function boot() {
       onclick="showTab('${id}')"${id === "op" ? ' aria-current="page"' : ""}>${label}</button>`).join("");
 
   initHelp();
+  initStale();
 
   document.addEventListener("input", event => {
     if (event.target.matches && event.target.matches('input[type="number"].wrong')) {
