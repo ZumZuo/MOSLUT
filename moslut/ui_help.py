@@ -1058,7 +1058,20 @@ _CS_ENDS = _ends(
     "V* of the load from the load's rail (the load's rail itself, for a "
     "resistor)",
 )
-_CASCODE_ENDS = _ends("V<sub>stack</sub> from M1's rail", "the other rail")
+# V_stack puts M1 at its V*, while the form holds M1 at its Input VDS,
+# which V_bias_cas is reported for, so the end the stack sets says that
+# it takes the cascode's bias as lowered.
+_CASCODE_ENDS = {
+    which: text + (
+        " V<sub>stack</sub> takes the cascode's bias as lowered to put M1 "
+        "at its V*, while with the bias reported as V<sub>bias,cas</sub>, "
+        "which holds M1 at the form's Input VDS, M2 leaves saturation at "
+        "Input VDS + V* of M2 from M1's rail."
+    )
+    for which, text in _ends(
+        "V<sub>stack</sub> from M1's rail", "the other rail"
+    ).items()
+}
 _OTA_ENDS = _ends(
     "V<sub>tail</sub> + V* of the pair, from the pair's rail",
     "V* of the mirror from the load rail",
