@@ -419,8 +419,11 @@ Plots and Matching panels says under it what its quantity is and what
 it sets (the gate, the length or the width), with its dropdown grouped
 by that and a few words beside each name that doesn't say it alone, and
 the name of each row of a result says what it is and how its value was
-found when it is pointed at or clicked. A field that can't be read, a
-suffix in a block form's field in µA, say, is refused under the field,
+found when it is pointed at or clicked. A number is typed with an
+optional SPICE prefix and its unit (`100u` or `100uA`, where M is milli
+and Meg is mega), the line under each field says how it was read ("read
+as 100 µA") as it is typed, a field that can't be read or holds a unit of
+the wrong kind is refused under the field,
 a result whose inputs have changed since is dimmed until it is worked
 out again, and Back returns from the Guide to the field a link was
 followed from. The Guide adds,

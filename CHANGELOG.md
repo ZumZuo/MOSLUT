@@ -313,16 +313,44 @@ gives the row and gives it the same value, writes lengths and widths in
 the block forms (and currents in µA there), gives PM<sub>est</sub> in °,
 gives VSB,cas of the cascode stage and the load cascodes of the
 telescopic OTA their units, and says the tables where it said LUT or
-database. A number typed with its unit, such as `1um`, is refused with
-the number as it should be typed, and `calculator.plan()` gives in
+database. `calculator.plan()` gives in
 "by_gm_id" the facts that the table's own g<sub>m</sub>/I<sub>D</sub>
 solve takes, which are gm/ID, V* and gm with ID.
 
-A field of a block form, or the mismatch budget of Matching, that is
-blank where it is needed or holds what the browser can't read as a
-number (`40u` in a field in µA, or `2%`) is now refused under the field
-by its name, where a blank field of a block form gave an internal error
-before. A result whose inputs have changed since is dimmed under a line
+Every number of the page (the rows, the Bias fields, the block forms,
+the rows of Plots and Matching, lists such as `1u, 2u` and ranges such
+as `100mV:400mV`) now takes digits with an optional SPICE prefix and an
+optional unit, which has to be the unit of what the field holds (A for a
+current, V for a voltage, m for a length or a width, F for a
+capacitance, S for a conductance, Hz for a frequency, ohm or Ω for a
+resistance and none for a ratio), so 100 µA is `100u` or `100uA`. The
+prefixes are read in any case, so M is milli and Meg is mega as in
+SPICE, while A and F alone are the units ampere and farad and a, f and
+m alone are atto, femto and milli. A unit of the wrong kind is refused
+plainly ("ID is a current, so its unit is A, not V."), the line under
+every number field says how its value was read as it is typed ("read as
+100 µA"), and the scale messages name the unit and the prefixes ("W = 2
+is 2 m, as a value without a prefix is in m, and a prefix such as u
+(micro) scales it. Did you mean 2u (2 µm)?"), which keep a unit typed
+with the number. The Guide has a section, Numbers, units and prefixes,
+whose tables and examples are made from the parser's own table in
+`moslut.scales`, which the server reads every number with and sends to
+the page, so the page reads numbers as the server does, and the note of
+each number field gives its unit and says that a prefix scales it. A
+number field of a block form still takes a plain number in the unit
+beside its name (`40` in a field in µA), and takes a number with a
+prefix or the SI unit as well, which is read in SI units, so `40u`,
+`40uA` and `0.04mA` are all 40 µA. A field of a block form, or the
+mismatch budget of Matching (which takes `2` or `2%`), that is blank
+where it is needed or can't be read is refused under the field by its
+name, where a blank field of a block form gave an internal error before,
+and a refusal of the server that belongs to one field, such as a V* the
+tables don't reach in an inversion field, is shown under that field as
+well. An inversion field starts empty when its chooser is changed, the
+common-source stage names its loads in words (current source, resistor,
+diode), hides the fields the chosen load doesn't use and refuses a
+blank one that it needs by its name, and its Geometry names the input
+device's width and length W<sub>in</sub> and L<sub>in</sub>. A result whose inputs have changed since is dimmed under a line
 that says to press its button again, and each tab and each place in the
 Guide that a link opens is a step in the browser's history, so Back
 returns from the Guide to the field whose note held the link rather
@@ -332,7 +360,18 @@ filter searches them, and the glossary lists gm/ID and V* once, with
 the names gm_id and vstar that an expression gives them. In addition, a
 chart that sweeps W with ID held now draws the device of that current
 at each width, where it drew the characterised device, whose current
-fell as W grew.
+fell as W grew. The + of Plots says that a new chart takes this one's
+rows without its traces, and Draw leaves a chart without a trace out
+with a note rather than drawing none, the rows of a chart no longer
+offer gm_id and vstar for the x axis beside gm/ID and V*, and the chart
+buttons are named for a screen reader and are of one height. The footer
+names the corner its widths are at when there are several, a size fact
+of zero is no longer said to be a slip of the scale, the headings of the
+devices of a block use a middle dot, the sections of a result share
+their columns, the message for a folder without tables says "No pair of
+tables found in", and the help of M2 of the current mirror says that
+its W<sub>eff</sub> is the ratio times that of M1 and its VGS that of
+M1.
 
 ### The corrected circuit blocks
 

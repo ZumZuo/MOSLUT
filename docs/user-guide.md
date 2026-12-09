@@ -68,28 +68,42 @@ is built. The numbers are then those of an analytic model rather than
 of a process (its header says synthetic, and its 11 lengths run from
 0.3 µm to about 6 µm), so they differ from the ones below.
 
-In the rows of the Operating point, Plots and Matching tabs, and in the
-VDS and VSB fields, a value is in SI units and takes a suffix as in
-SPICE, so `1u` is a length of 1 µm, `100u` a current of 100 µA and
-`1.5Meg` a resistance of 1.5 MΩ, while a field of a block form is a
-plain number in the unit it gives in brackets, apart from an inversion
-field, which takes a suffix as well, so that a V* of 150 mV can be typed
-as `150m` ([Section 3](#3-circuit-blocks)). A value that can't be what
-was meant is refused under its own row or field, apart from the line
-under the rows, with the same digits at the scale that would make sense,
-so a width of `2`, which is 2 m, gives "Did you mean 2u (2 µm)?", a
-length of `500` gives 500n and a current of `100` beside gm/ID and L
-gives 100u. Nothing may follow the suffix, so a value typed with its
-unit, such as `1um` or `100uA`, is refused with the number as it should
-be typed ("Did you mean 1u?"). A width is taken from half the shortest length of the
-tables up to 1 mm, and a current or a size quantity such as `cgg_tot`
-up to what such a width gives, while a value just past the end of the
-tables (L = `20u`, say) is refused with their range written in the
-scale it was typed in, which is 0.28u to 9.86u on these tables. The
-block forms say the same in the unit of the field, so an input length
-of `20` is refused as outside 0.28 µm to 9.86 µm, and a number field of
-a block form that is left blank where the block needs it, or holds a
-suffix the browser can't read as a number (`40u` in a field in µA), is
+Every number on the page is typed as digits with an optional prefix, as
+in SPICE, and an optional unit after the prefix, which has to be the unit
+of what the field holds, so a current of 100 µA is `100u` or `100uA`, a
+length of 1 µm is `1u` or `1um` and a V* of 150 mV is `150m` or `150mV`.
+The prefixes are T, G, Meg, k, m, u (or µ), n, p, f and a, read in any
+case, so M is milli as m is and a million is Meg, which means that `1MHz`
+is 1 mHz, while A and F alone after a number are the units ampere and
+farad (`2A` is 2 A, `2a` is 2 aA) and m alone is always milli (`2m` is
+a length of 2 mm). An exponent works too, as `2e-6` is 2 µ. As it is
+typed, the line under each field says how the value was read ("read as
+100 µA"), so a reading that wasn't meant is seen before anything is
+worked out, and a comma list (`0.5u, 1u, 2u`) or a range
+(`100mV:400mV`) is read number by number in the same way. A unit of the
+wrong kind is refused under its field ("ID is a current, so its unit is
+A, not V."), and the Guide's section Numbers, units and prefixes gives
+the full table of prefixes and units, made from the parser's own.
+
+A number with neither a prefix nor a unit is in SI units, so a width of
+`2` is 2 m. A value that can't be what was meant is refused under its own
+row or field, apart from the line under the rows, with the same digits at
+the scale that would make sense, so a width of `2` gives "W = 2 is 2 m,
+as a value without a prefix is in m, and a prefix such as u (micro)
+scales it. Did you mean 2u (2 µm)?", a length of `500` gives 500n and a
+current of `100` beside gm/ID and L gives 100u. A width is taken from
+half the shortest length of the tables up to 1 mm, and a current or a
+size quantity such as `cgg_tot` up to what such a width gives, while a
+value just past the end of the tables (L = `20u`, say) is refused with
+their range written in the scale it was typed in, which is 0.28u to
+9.86u on these tables. The one exception to SI units is a number field of
+a block form, which gives its unit in brackets (µA, µm, pF or V), where
+a plain number is in that unit, so `40` in Tail current is 40 µA, while
+`40u`, `40uA` and `0.04mA` are read in SI units and are 40 µA as well
+([Section 3](#3-circuit-blocks)). The block forms hold a length or a
+bias to the tables in the unit of the field, so an input length of `20`
+is refused as outside 0.28 µm to 9.86 µm, and a field that is left blank
+where the block needs it, or holds what can't be read as a number, is
 refused under the field by its name before anything is worked out.
 
 ### 1.1 Help in the page
@@ -98,8 +112,8 @@ The help is in the page itself, so that nothing has to be looked up
 here or in the code while it is used. Each tab opens with one line that
 says what it is for, with a link to its section of the Guide, which is
 the last tab, and every field has a small i beside its name, which opens
-a note on what the field is, its unit, how to type it (a SPICE suffix,
-or the plain number of a block form) and an example, with a link to the
+a note on what the field is, its unit, how to type it (its unit, and
+that a prefix scales it) and an example, with a link to the
 part of the Guide it belongs to. The i is a real button, so Tab reaches
 it, Enter or Space opens its note, Tab goes on into the note's link, and
 Escape closes the note and gives the focus back. When a link takes the
@@ -346,7 +360,8 @@ curve, which is about 356 at g<sub>m</sub>/I<sub>D</sub> = 15, as in
 ### 4.1 Several lengths and a second chart
 
 Typing `0.5u, 1u, 2u` in the L row draws one curve per length, and `+`
-adds a second chart beneath, as a copy of this one without its traces,
+adds a second chart beneath, as a copy of this one's rows without its
+traces (a chart left without a trace is left out of Draw, which says so),
 where pressing Plot beside `ft` in the list of quantities puts
 f<sub>T</sub> on it. Draw then gives Figure 3, where the gain rises with
 the length while f<sub>T</sub> falls, so at g<sub>m</sub>/I<sub>D</sub> =
