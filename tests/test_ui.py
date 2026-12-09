@@ -2464,3 +2464,8 @@ def test_a_refusal_that_names_a_field_carries_it_to_the_page():
     assert "if (body.field) error.field = body.field;" in PAGE
     assert 'serverProblem("block-form", e);' in PAGE
     assert 'serverProblem("corner-form", e);' in PAGE
+
+
+def test_a_block_tab_without_tables_says_so_rather_than_naming_an_empty_block():
+    assert 'if (noBlock("block-pick", "block-out")) return;' in PAGE
+    assert 'if (noBlock("corner-pick", "corner-out")) return;' in PAGE

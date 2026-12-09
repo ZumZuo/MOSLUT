@@ -2278,7 +2278,17 @@ async function runOp() {
   } catch (e) { fail("op-out", e); }
 }
 
+// Without tables there are no blocks to pick, which the header already
+// says, so a block tab says so too rather than naming an empty block.
+function noBlock(pick, out) {
+  if (el(pick).value) return false;
+  fail(out, new Error("There is no block to analyse, as no tables are " +
+    "loaded (the line under the title says why)."));
+  return true;
+}
+
 async function runBlock() {
+  if (noBlock("block-pick", "block-out")) return;
   if (refused("block-form", "block-out")) return;
   busy("block-out");
   try {
@@ -3714,6 +3724,7 @@ async function runMatch() {
 }
 
 async function runCorners() {
+  if (noBlock("corner-pick", "corner-out")) return;
   if (refused("corner-form", "corner-out")) return;
   busy("corner-out");
   try {
