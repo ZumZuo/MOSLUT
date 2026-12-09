@@ -148,14 +148,14 @@ PAGE = r"""<!doctype html>
     color: var(--green);
   }
 
-  .panel h4 .role {
+  .panel h4 .role, .fold summary .role {
     color: var(--muted);
     font-style: italic;
     font-size: 13.5px;
     margin-left: 8px;
   }
 
-  .panel h4 .role::before { content: "\00b7  "; }
+  .panel h4 .role::before, .fold summary .role::before { content: "\00b7  "; }
 
   /* Assumptions and warnings carry equations, so we give them more
      room and keep the symbols from crowding. */
@@ -1173,6 +1173,12 @@ function showWhen(container) {
     const choice = scope.querySelector(`select[data-name="${node.dataset.when}"]`);
     node.hidden = Boolean(choice) && !node.dataset.whenIn.split(" ").includes(choice.value);
   });
+  // A heading whose fields are all hidden (the load of a resistor-loaded
+  // common source) is hidden with them.
+  scope.querySelectorAll(".fgroup").forEach(group => {
+    const fields = Array.from(group.querySelectorAll(":scope > .field, :scope > [data-when]"));
+    group.hidden = fields.length > 0 && fields.every(node => node.hidden);
+  });
 }
 
 function fieldMarkup(f) {
@@ -1622,9 +1628,24 @@ function buildForms() {
 
 // A block's fields take their help from the server by the block's name
 // and their own, and the Corners tab uses the same form.
+// The fields are set out under the headings the server gives, what the
+// block takes and then each device with its own fields, and a field no
+// heading names goes under the last.
 function blockFields(name) {
-  return STATE.block_forms[name].map(f =>
-    field({...f, help: `block.${name}.${f.name}`})).join("");
+  const fields = STATE.block_forms[name];
+  const one = f => field({...f, help: `block.${name}.${f.name}`});
+  const groups = (STATE.block_groups || {})[name];
+  if (!groups) return fields.map(one).join("");
+
+  const named = groups.flatMap(([, names]) => names);
+  const left = fields.filter(f => !named.includes(f.name));
+
+  return groups.map(([title, names], i) => {
+    const inside = fields.filter(f => names.includes(f.name))
+      .concat(i === groups.length - 1 ? left : []);
+    const heading = title ? `<h3 class="charts">${escapeHtml(title)}</h3>` : "";
+    return `<div class="fgroup">${heading}${inside.map(one).join("")}</div>`;
+  }).join("");
 }
 
 function renderBlockForm() {
@@ -2272,16 +2293,18 @@ async function runBlock() {
 
     const devices = Object.entries(r.devices);
 
+    // Each device (or matched pair) folds away on its own, as the
+    // charge matrix and the like do on the Operating point tab, as the
+    // block's own numbers above are what is read first.
     if (devices.length) {
-      html += `<details class="fold" open><summary>Devices
-        <span class="count">${devices.length}</span></summary>` +
+      html += `<h3>Devices</h3>` +
         devices.map(([instance, table]) => {
           const meta = (r.device_labels || {})[instance] || {};
           const role = meta.role
             ? `<span class="role">${meta.role}</span>` : "";
-          return `<h4>${meta.instances || instance}${role}</h4>` +
-                 rows(table);
-        }).join("") + `</details>`;
+          return `<details class="fold"><summary>${meta.instances || instance}${role}
+            <span class="count">${table.length}</span></summary>${rows(table)}</details>`;
+        }).join("");
     }
 
     el("block-out").innerHTML = html + messages(r);

@@ -291,6 +291,63 @@ BLOCK_FORMS = {
 }
 
 
+# The headings a block's form is set out under, as the Operating point
+# tab sets out its fields under Bias and What is known: what the whole
+# block takes first, and then each device (or matched pair) with its own
+# inversion, length and drain voltage, named as the result names it.
+# The fields before the first heading (the device) stand alone.
+BLOCK_GROUPS = {
+    "current_mirror": [
+        (None, ["device"]),
+        ("Bias", ["ID_in", "ratio", "VSB"]),
+        ("M1 and M2, the mirror", ["gm_id", "L", "VDS_out"]),
+    ],
+    "diode_load": [
+        (None, ["device"]),
+        ("Bias", ["ID"]),
+        ("M, the diode", ["gm_id", "L"]),
+    ],
+    "common_source": [
+        (None, ["device", "load"]),
+        ("Bias and load", ["ID", "CL", "V_out_dc", "VSB"]),
+        ("M1, the driver", ["gm_id", "L"]),
+        ("MLOAD, the load", ["gm_id_load", "L_load"]),
+    ],
+    "source_follower": [
+        (None, ["device", "bulk_to_source"]),
+        ("Bias and load", ["ID", "CL", "VSB"]),
+        ("M1, the follower", ["gm_id", "L", "VDS"]),
+    ],
+    "differential_pair": [
+        (None, ["device"]),
+        ("Bias", ["ID_tail"]),
+        ("M1 and M2, the pair", ["gm_id", "L", "VDS"]),
+    ],
+    "cascode_stage": [
+        (None, ["device"]),
+        ("Bias", ["ID"]),
+        ("M1, the input", ["gm_id_in", "L_in", "VDS_in"]),
+        ("M2, the cascode", ["gm_id_cas", "L_cas", "VDS_cas"]),
+    ],
+    "ota_5t": [
+        (None, ["input_device"]),
+        ("Bias and load", ["ID_tail", "CL"]),
+        ("M1 and M2, the input pair", ["gm_id_in", "L_in"]),
+        ("M3 and M4, the mirror load", ["gm_id_load", "L_load"]),
+        ("M5, the tail", ["gm_id_tail", "L_tail", "V_tail"]),
+    ],
+    "telescopic_ota": [
+        (None, ["input_device"]),
+        ("Bias and load", ["ID_tail", "CL"]),
+        ("M1 and M1', the input pair", ["gm_id_in", "L_in"]),
+        ("M2 and M2', the input cascodes", ["gm_id_cas", "L_cas"]),
+        ("M4 and M4', the load pair", ["gm_id_load", "L_load"]),
+        ("M3 and M3', the load cascodes", ["gm_id_load_cas", "L_load_cas"]),
+        ("M5, the tail", ["gm_id_tail", "L_tail", "V_tail"]),
+    ],
+}
+
+
 def _required(block):
     """
     The keywords of a block that have no default, which its form has to
@@ -730,6 +787,7 @@ class Session:
             "blocks": BLOCK_ORDER,
             "block_names": BLOCK_NAMES,
             "block_forms": block_forms(VDD, lengths),
+            "block_groups": BLOCK_GROUPS,
             "plot_kinds": PLOT_KINDS,
             "slot_variables": list(SLOT_VARIABLES),
             # The page reads every number with the server's own table.

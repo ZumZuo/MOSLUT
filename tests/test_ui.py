@@ -29,7 +29,7 @@ import pytest
 
 from conftest import PELGROM, write_lut
 
-from moslut import scales
+from moslut import scales, ui
 from moslut.ui import (
     BLOCK_FORMS,
     BLOCK_ORDER,
@@ -2407,10 +2407,33 @@ def test_the_common_source_load_is_named_in_words_and_hides_what_it_doesnt_use(a
 
 
 def test_the_device_headings_and_the_tables_of_a_result():
-    assert '.panel h4 .role::before { content: "\\00b7  "; }' in PAGE
+    assert (
+        '.panel h4 .role::before, .fold summary .role::before '
+        '{ content: "\\00b7  "; }' in PAGE
+    )
     assert "\\2014" not in PAGE
     assert "table.calc, table.env { table-layout: fixed; }" in PAGE
     assert '<th class="num">spread</th>' in PAGE
+
+
+def test_a_block_is_set_out_by_device_as_the_operating_point_is():
+    """
+    A block's form has a heading for what the whole block takes and one
+    for each device, named as its result names it, and each device of
+    the result folds away on its own, as the charge matrix does on the
+    Operating point tab.
+    """
+
+    for name, groups in ui.BLOCK_GROUPS.items():
+        fields = [f["name"] for f in ui.BLOCK_FORMS[name]]
+        named = [n for _, names in groups for n in names]
+
+        assert sorted(named) == sorted(fields), name
+        assert groups[0][0] is None, name
+
+    assert "STATE.block_groups" in PAGE
+    assert "group.hidden = fields.length > 0" in PAGE
+    assert '<details class="fold"><summary>${meta.instances || instance}${role}' in PAGE
 
 
 def test_the_footer_names_the_corner_its_widths_are_at():
