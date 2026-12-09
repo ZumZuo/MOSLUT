@@ -858,9 +858,20 @@ def test_the_page_keeps_no_rows_from_an_earlier_visit():
     # or VSB can come back from before the bias had fields of its own,
     # and a row that names one is shown spare.
     for keeper in ("localStorage", "sessionStorage", "indexedDB",
-                   "document.cookie", "history.", "location.hash",
-                   "location.search"):
+                   "document.cookie", "location.search"):
         assert keeper not in PAGE, keeper
+
+    # The browser's history keeps only the tab, the place in the Guide,
+    # how far the page was scrolled and what had the focus, so Back
+    # returns there, and never a row.
+    for name in ("remember", "walkHistory"):
+        kept = _function(name)
+        assert "rows" not in kept and "value" not in kept, name
+
+    states = re.findall(r"history\.(?:push|replace)State\(([^,]*),", PAGE)
+    assert states == [
+        "here", "state", "{tab: CURRENT_TAB}",
+    ], states
 
     assert (
         "const spare = !row.var || notOffered(matching).includes(row.var);"
@@ -948,7 +959,7 @@ def test_the_page_shows_what_is_wrong_with_a_row_at_that_row():
     assert "`[data-val=\"${problem.row - 2}\"]`" in at
     assert "note.textContent = problem.message;" in at
     assert 'input.classList.add("wrong");' in at
-    assert 'scope.querySelectorAll(".rowmsg").forEach' in at
+    assert 'scope.querySelectorAll(".rowmsg:not(.numbermsg)").forEach' in at
     assert ".rowmsg {" in PAGE and "input.wrong {" in PAGE
 
 
