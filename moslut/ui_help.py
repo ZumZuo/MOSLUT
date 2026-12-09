@@ -2233,7 +2233,7 @@ MESSAGES = (
     {
         "id": "budget",
         "title": "No length meets the budget",
-        "said": "No length reaches σ(I_D)/I_D ≤ 0.01 %.",
+        "said": "No length reaches σ(ID)/ID ≤ 0.01 %.",
         "where": "In place of the Matching result.",
         "do": "Loosen the budget, raise ID, or lower gm/ID, as the message says.",
     },

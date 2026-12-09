@@ -126,7 +126,7 @@ def test_format_value_uses_engineering_units():
     assert format_value("GBW", 1.169e7) == "11.69 MHz"
     assert format_value("VGS", 0.8419) == "0.8419 V"
     assert format_value("SR", 9.79e6) == "9.79 V/µs"
-    assert format_value("PM_est", 85.5) == "85.5 deg"
+    assert format_value("PM_est", 85.5) == "85.5°"
     assert format_value("mirror_error", 0.0612) == "6.120 %"
 
 
@@ -1909,6 +1909,11 @@ def test_matching_takes_rows(api):
 
     with pytest.raises(ValueError, match=r"^Mismatch budget: '2%' is not a number"):
         api.matching({"device": "nfet", "rows": rows, "target": "2%"})
+
+    # A budget no length meets is refused with σ(ID)/ID as the rows
+    # write it, with no raw underscore.
+    with pytest.raises(ValueError, match=r"^No length reaches σ\(ID\)/ID ≤ 1e-06 %"):
+        api.matching({"device": "nfet", "rows": rows, "target": "1e-6"})
 
 
 def test_matching_accepts_vstar_and_refuses_a_length(api):

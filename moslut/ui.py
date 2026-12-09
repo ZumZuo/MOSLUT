@@ -1199,7 +1199,7 @@ def format_value(key, value):
         return f"{value * 1e12:.3f} \u00b5m\u00b2"
 
     if base == "PM_est":
-        return f"{value:.1f} deg"
+        return f"{value:.1f}\u00b0"
 
     # Slew rate is conventionally quoted per microsecond.
     if base == "SR":
@@ -5098,7 +5098,7 @@ class Api:
             best = min(table, key=lambda row: row["sigma_id_rel"])
 
             raise ValueError(
-                f"No length reaches \u03c3(I_D)/I_D \u2264 "
+                f"No length reaches \u03c3(ID)/ID \u2264 "
                 f"{target * 100:.4g} %. The best available is "
                 f"{best['sigma_id_rel'] * 100:.4g} % at L = "
                 f"{best['L'] * 1e6:.4f} \u00b5m. Loosen the budget, "
