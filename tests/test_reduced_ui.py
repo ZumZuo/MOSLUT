@@ -428,7 +428,7 @@ def test_calculator_on_a_totals_table_gives_the_full_tables_numbers(
     "kind, note",
     [
         ("extended", "physical: intrinsic plus overlap or junction"),
-        ("base", "intrinsic only, as this database has no overlap terms"),
+        ("base", "intrinsic only, as these tables have no overlap terms"),
         (
             "totals",
             "physical: stored as totals, overlap and junction included",

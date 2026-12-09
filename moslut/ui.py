@@ -777,6 +777,16 @@ _PAGE_KEY_PATTERN = re.compile(
 )
 
 
+# The library says LUT, which the page never introduces, as it calls
+# them the tables throughout.
+_LUT_WORD = re.compile(r"\bLUT\b")
+
+# The first word of a message, which the page starts with a capital
+# unless it is a quantity (gds, say) or the corner that a message of the
+# Corners tab begins with ("typical: ...").
+_FIRST_WORD = re.compile(r"([a-z]+)(?=[\s,])")
+
+
 def _prose(text):
     """
     A message for the page, which sets it as markup. A table's name
@@ -786,6 +796,12 @@ def _prose(text):
 
     text = text.replace(_LIBRARY_PELGROM_ADVICE, _PAGE_PELGROM_ADVICE)
     text = text.replace(_LIBRARY_VSB_IN_ADVICE, "")
+    text = _LUT_WORD.sub("table", text)
+
+    first = _FIRST_WORD.match(text)
+
+    if first and first.group(1) not in LABELS:
+        text = text[0].upper() + text[1:]
 
     return _PAGE_KEY_PATTERN.sub(
         lambda match: LABELS[match.group(1)],
@@ -3839,7 +3855,7 @@ _CAPACITANCE_NOTES = {
         "physical, stored as totals",
     ),
     "intrinsic": (
-        "intrinsic only, as this database has no overlap terms",
+        "intrinsic only, as these tables have no overlap terms",
         "intrinsic only, without the overlap terms",
     ),
     None: (None, "none in its table"),

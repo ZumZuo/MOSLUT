@@ -818,7 +818,7 @@ PAGE = r"""<!doctype html>
 <header>
   <h1>MOSLUT</h1>
   <p id="subtitle">gm/ID design without writing any code</p>
-  <div class="status" id="status">loading databases&hellip;</div>
+  <div class="status" id="status">loading the tables&hellip;</div>
 </header>
 
 <nav id="nav"></nav>
@@ -910,7 +910,7 @@ PAGE = r"""<!doctype html>
       </div>
       <div class="panel">
         <h2>Envelope</h2>
-        <div id="corner-out"><p class="muted">Needs more than one corner database to be interesting.</p></div>
+        <div id="corner-out"><p class="muted">Pick a topology and sweep the corners.</p></div>
       </div>
     </div>
   </section>
@@ -3375,7 +3375,15 @@ async function boot() {
       : `W drawn ${um(n.W)} (NFET) and ${um(p.W)} (PFET), effective ` +
         `${um(n.W_eff)} and ${um(p.W_eff)}. `) +
     mismatchText(STATE.constants) +
-    `Databases in ${escapeHtml(STATE.data_dir)}.`;
+    `Tables in ${escapeHtml(STATE.data_dir)}.`;
+
+  // What the Corners tab will do, from the corners that are loaded.
+  el("corner-out").innerHTML = STATE.corners.length > 1
+    ? `<p class="muted">Sweep corners runs the block at ` +
+      `${STATE.corners.slice(0, -1).map(escapeHtml).join(", ")} and ` +
+      `${escapeHtml(STATE.corners[STATE.corners.length - 1])}.</p>`
+    : `<p class="muted">Only one corner is loaded, see ` +
+      `<a href="#guide-corner-fill">Corners in the Guide</a>.</p>`;
 
   buildForms();
   if (HELP) buildGuide();

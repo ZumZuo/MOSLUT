@@ -265,6 +265,12 @@ def test_every_block_runs_from_its_own_defaults(api, name):
     assert isinstance(result["warnings"], list)
     assert isinstance(result["assumptions"], list)
 
+    # The page calls them the tables, and starts each sentence with a
+    # capital unless it starts with a symbol (v<sub>n,in</sub>, say).
+    for text in result["warnings"] + result["assumptions"]:
+        assert "LUT" not in text
+        assert not text[0].islower() or "<sub>" in text.split()[0]
+
     # Grouping must not drop a quantity: the catch-all is folded, not
     # discarded, and nothing reaches the page unlabelled.
     for sec in result["sections"]:
