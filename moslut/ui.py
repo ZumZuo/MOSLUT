@@ -23,6 +23,7 @@ import argparse
 import base64
 import errno
 import html
+import inspect
 import io
 import json
 import math
@@ -69,6 +70,8 @@ def _number(name, label, default, unit=None, step=None, hint=None):
         "type": "number",
         "default": default,
         "unit": unit,
+        # The unit as the page writes it, µA for uA, say.
+        "unit_label": ui_help.FIELD_UNITS.get(unit, unit),
         "step": step,
         "hint": hint,
     }
@@ -226,6 +229,51 @@ BLOCK_FORMS = {
     ],
 }
 
+
+def _required(block):
+    """
+    The keywords of a block that have no default, which its form has to
+    fill in, as a field left blank is left out so that the block's own
+    default applies.
+    """
+
+    parameters = inspect.signature(getattr(blocks_module, block)).parameters
+
+    return {
+        name
+        for name, parameter in parameters.items()
+        if parameter.kind is parameter.KEYWORD_ONLY
+        and parameter.default is parameter.empty
+    }
+
+
+def _refuse_blanks(block, values):
+    """
+    Refuse a field the block can't do without that came blank, naming it
+    as the form does, where the block would otherwise fail on a missing
+    keyword. A number field that held text the browser couldn't read as
+    a number (such as 40u) arrives blank as well.
+    """
+
+    required = _required(block)
+
+    for field in BLOCK_FORMS[block]:
+        if field["name"] not in required or values.get(field["name"]) is not None:
+            continue
+
+        unit = field.get("unit_label")
+
+        if field["type"] == "number":
+            how = (
+                f", as a plain number in {unit} without a suffix"
+                if unit else ", as a plain number"
+            )
+        else:
+            how = ""
+
+        raise ValueError(f"{field['label']} needs a value{how}.")
+
+
 # The voltage defaults are rounded to this, in V.
 VOLT_STEP = 0.05
 
@@ -273,9 +321,13 @@ def block_forms(VDD, L):
 
     for name, fields in BLOCK_FORMS.items():
         forms[name] = []
+        required = _required(name)
 
         for field in fields:
             field = dict(field)
+
+            # The page refuses such a field left blank before it asks.
+            field["required"] = field["name"] in required
 
             if "fraction" in field:
                 steps = round(field["fraction"] * VDD / VOLT_STEP)
@@ -1466,10 +1518,16 @@ def _to_si(fields, payload, kit=None):
             continue
 
         if field["type"] == "slot":
-            number = (
-                float(raw) if isinstance(raw, (int, float))
-                else parse_eng(raw)
-            )
+            try:
+                number = (
+                    float(raw) if isinstance(raw, (int, float))
+                    else parse_eng(raw)
+                )
+
+            except ValueError as error:
+                # Named as a value out of range is, as the form has
+                # several inversion fields.
+                raise ValueError(f"{field['label']}: {error}") from None
 
             if payload.get(field["chooser"]) == "V*":
                 low, high = _inversion_bounds(kit)
@@ -1490,7 +1548,18 @@ def _to_si(fields, payload, kit=None):
             values[name] = number
             continue
 
-        number = float(raw)
+        try:
+            number = float(raw)
+
+        except (TypeError, ValueError):
+            # The page sends a number field as the browser read it, so
+            # this is a caller of the API that typed a suffix or a unit.
+            unit = field.get("unit_label")
+            raise ValueError(
+                f"{field['label']}: '{raw}' is not a plain number"
+                + (f" in {unit}" if unit else "")
+                + ", as this field takes no suffix."
+            ) from None
 
         refused = _field_refusal(field, raw, number, kit)
 
@@ -4827,6 +4896,8 @@ class Api:
             if value is not None
         }
 
+        _refuse_blanks(name, values)
+
         result = getattr(blocks_module, name)(kit, **values)
 
         roles = result.get("device_roles", {})
@@ -4939,7 +5010,19 @@ class Api:
                 "the rows."
             )
 
-        target = parse_eng(payload.get("target")) / 100.0
+        typed = payload.get("target")
+
+        if typed is None or str(typed).strip() == "":
+            raise ValueError(
+                "Mismatch budget needs a value, a plain number in %, "
+                "such as 2."
+            )
+
+        try:
+            target = parse_eng(typed) / 100.0
+
+        except ValueError as error:
+            raise ValueError(f"Mismatch budget: {error}") from None
 
         if not target > 0:
             raise ValueError("The mismatch budget must be positive.")
@@ -5117,6 +5200,8 @@ class Api:
             for key, value in values.items()
             if value is not None
         }
+
+        _refuse_blanks(name, values)
 
         summary = worst_case(
             lambda kit: getattr(blocks_module, name)(kit, **values),

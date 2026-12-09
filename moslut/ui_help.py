@@ -377,8 +377,9 @@ _BLOCK_FIELD_OWN = {
     ("telescopic_ota", "L_load"): "Channel length of the load pair.",
 }
 
-# The unit of a block field as the page writes it, from the form's own.
-_FIELD_UNITS = {"uA": "µA", "um": "µm"}
+# The unit of a block field as the page writes it, from the form's own,
+# which moslut.ui reads into each field as its unit_label.
+FIELD_UNITS = {"uA": "µA", "um": "µm"}
 
 
 def block_field(block, field):
@@ -409,7 +410,7 @@ def block_field(block, field):
 
     return _field(
         field["label"], what, typing, example, "block-fill",
-        unit=_FIELD_UNITS.get(unit, unit),
+        unit=FIELD_UNITS.get(unit, unit),
     )
 
 
@@ -1601,8 +1602,11 @@ voltages, without a suffix.</li>
 <li>An inversion field takes g<sub>m</sub>/I<sub>D</sub> in 1/V, or with its
 chooser set to V*, V* = 2/(g<sub>m</sub>/I<sub>D</sub>) as a voltage with a
 suffix, such as <code>150m</code>.</li>
-<li>A field left blank takes the block's own default, such as the diode drop
-for the output VDS of the current mirror.</li>
+<li>A field left blank takes the block's own default where it has one,
+such as the diode drop for the output VDS of the current mirror, while a
+field the block can't do without (a current, a length or an inversion
+level) is refused under it, as is a number field holding a suffix, which
+the browser can't read as a number.</li>
 <li>Analyse gives the gain, the frequency response, the bias, the headroom,
 the current and power, the capacitances, the geometry and the mismatch and
 noise, then each device's operating point under Devices, and last the

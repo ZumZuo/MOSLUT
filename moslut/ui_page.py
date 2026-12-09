@@ -987,7 +987,9 @@ function helpButton(key, label) {
 
 function field(f) {
   const id = "field-" + (++FIELD_SEQ);
-  const unit = f.unit ? ` <span class="unit">[${f.unit}]</span>` : "";
+  // A block form gives its unit as the page writes it (µA for uA).
+  const unitText = f.unit_label || f.unit;
+  const unit = unitText ? ` <span class="unit">[${unitText}]</span>` : "";
   const hint = f.hint
     ? `<span class="hint"${f.hintId ? ` id="${f.hintId}"` : ""}>${f.hint}</span>` : "";
   const name = `<span class="name"><label for="${id}">${f.label}</label>${unit}` +
@@ -1035,9 +1037,58 @@ function field(f) {
       </div>${hint}</div>`;
   }
 
+  // What a number field needs is kept on it, so that what the browser
+  // can't read as a number, or a blank the block can't do without, is
+  // refused under the field before anything is asked (see numberProblems).
   const step = f.step || "any";
+  const example = f.default === undefined || f.default === null ? "" : f.default;
   return `<div class="field">${name}
-    <input type="number" id="${id}" step="${step}" data-name="${f.name}" value="${f.default}">${hint}</div>`;
+    <input type="number" id="${id}" step="${step}" data-name="${f.name}" value="${example}"
+      data-label="${escapeHtml(f.label)}" data-unit="${escapeHtml(unitText || "")}"
+      data-example="${escapeHtml(String(example))}"${f.required ? " data-required" : ""}>${hint}</div>`;
+}
+
+// What is wrong with each number field of a form, said under it, where
+// the browser hands a field it can't read as a number (40u, 2% or 1e) to
+// the page as a blank. True when there is nothing to say.
+function numberProblems(container) {
+  const scope = el(container);
+  scope.querySelectorAll('input[type="number"]').forEach(clearNumberProblem);
+
+  const said = [];
+
+  scope.querySelectorAll('input[type="number"]').forEach(input => {
+    const unread = input.validity && input.validity.badInput;
+    const blank = !unread && input.value.trim() === "" && input.hasAttribute("data-required");
+    if (!unread && !blank) return;
+
+    const unit = input.dataset.unit ? ` in ${input.dataset.unit}` : "";
+    const example = input.dataset.example ? `, such as ${input.dataset.example}` : "";
+    const message = unread
+      ? `${input.dataset.label} is a plain number${unit}${example}, without a suffix or a unit.`
+      : `${input.dataset.label} needs a value, a plain number${unit}${example}.`;
+
+    input.classList.add("wrong");
+    input.setAttribute("aria-invalid", "true");
+    const note = document.createElement("span");
+    note.className = "rowmsg numbermsg";
+    note.id = input.id + "-problem";
+    note.textContent = message;
+    input.setAttribute("aria-describedby", note.id);
+    input.insertAdjacentElement("afterend", note);
+    said.push(message);
+  });
+
+  return said;
+}
+
+// A field's note goes as soon as it is typed into again.
+function clearNumberProblem(input) {
+  const note = input.nextElementSibling;
+  if (note && note.classList.contains("numbermsg")) note.remove();
+  input.classList.remove("wrong");
+  input.removeAttribute("aria-invalid");
+  input.removeAttribute("aria-describedby");
 }
 
 function form(container, fields) {
@@ -1112,6 +1163,18 @@ function messages(result) {
 function fail(container, error) {
   el(container).innerHTML =
     `<div class="error">${escapeHtml(error.message)}</div>`;
+}
+
+// The fields of a form that can't be sent as they are, which are said
+// under each field and again in place of the result. True when there
+// are some, and then nothing is asked.
+function refused(form, container) {
+  const said = numberProblems(form);
+  if (!said.length) return false;
+  parkHelp();
+  el(container).innerHTML =
+    `<div class="error">${said.map(escapeHtml).join("<br>")}</div>`;
+  return true;
 }
 
 // A note open over a result or a form that is drawn again goes, and
@@ -1208,7 +1271,7 @@ function buildForms() {
       {var: "", value: ""},
     ], "nfet", true) + `</div><p class="plan" id="match-plan"></p>` +
     field({name: "target", label: "Mismatch budget", type: "number", unit: "%", default: 2,
-           help: "match.target"}) +
+           required: true, help: "match.target"}) +
     cornerField();
 
   // A form offers what its own device's tables carry, so choosing the
@@ -1525,9 +1588,10 @@ function showPairedRoles(tab, box, planned) {
 // server numbers the rows as they are sent, which is VDS and VSB first
 // and then the facts, and a problem it can't place goes above the line.
 function showRowProblems(form, box, problems) {
+  // A number field's own note (see numberProblems) is not the plan's.
   const scope = el(form);
-  scope.querySelectorAll(".rowmsg").forEach(node => node.remove());
-  scope.querySelectorAll("input.wrong").forEach(
+  scope.querySelectorAll(".rowmsg:not(.numbermsg)").forEach(node => node.remove());
+  scope.querySelectorAll('input.wrong:not([type="number"])').forEach(
     node => node.classList.remove("wrong"));
 
   problems.forEach(problem => {
@@ -1622,6 +1686,7 @@ async function runOp() {
 }
 
 async function runBlock() {
+  if (refused("block-form", "block-out")) return;
   busy("block-out");
   try {
     const name = el("block-pick").value;
@@ -2750,6 +2815,7 @@ async function runPlot() {
 }
 
 async function runMatch() {
+  if (refused("match-form", "match-out")) return;
   busy("match-out");
   try {
     const v = readForm("match-form");
@@ -2775,6 +2841,7 @@ async function runMatch() {
 }
 
 async function runCorners() {
+  if (refused("corner-form", "corner-out")) return;
   busy("corner-out");
   try {
     const name = el("corner-pick").value;
@@ -3223,6 +3290,12 @@ async function boot() {
       onclick="showTab('${id}')"${id === "op" ? ' aria-current="page"' : ""}>${label}</button>`).join("");
 
   initHelp();
+
+  document.addEventListener("input", event => {
+    if (event.target.matches && event.target.matches('input[type="number"].wrong')) {
+      clearNumberProblem(event.target);
+    }
+  });
 
   try {
     STATE = await api("state");

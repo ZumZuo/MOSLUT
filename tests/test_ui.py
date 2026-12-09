@@ -280,6 +280,57 @@ def test_unknown_block_is_rejected(api):
         api.block({"block": "flux_capacitor", "values": {}})
 
 
+def test_a_form_marks_the_fields_its_block_cannot_do_without(api):
+    """
+    A field the block has no default for is marked required, so the
+    page refuses it blank, and a block field's unit is given as the page
+    writes it.
+    """
+
+    forms = api.session.describe()["block_forms"]
+    fields = {field["name"]: field for field in forms["current_mirror"]}
+
+    assert fields["ID_in"]["required"] is True
+    assert fields["VDS_out"]["required"] is False
+    assert fields["ID_in"]["unit_label"] == "µA"
+    assert fields["L"]["unit_label"] == "µm"
+
+
+@pytest.mark.parametrize("action", ["block", "corners"])
+def test_a_blank_field_a_block_needs_is_refused_by_its_name(api, action):
+    """
+    A blank, which is also what the browser sends for 40u typed into a
+    number field, is refused in the words of the form rather than left
+    to the block, which would fail on a missing keyword.
+    """
+
+    values = {
+        field["name"]: field["default"]
+        for field in api.session.describe()["block_forms"]["differential_pair"]
+    }
+
+    with pytest.raises(ValueError, match=(
+        r"^Tail current needs a value, as a plain number in µA without a "
+        r"suffix\.$"
+    )):
+        getattr(api, action)({
+            "block": "differential_pair", "values": {**values, "ID_tail": ""},
+        })
+
+    with pytest.raises(ValueError, match=r"^Tail current: '40u' is not a plain number in µA"):
+        api.block({
+            "block": "differential_pair", "values": {**values, "ID_tail": "40u"},
+        })
+
+    # A unit after the suffix of an inversion field names the field, as
+    # a value out of range does.
+    with pytest.raises(ValueError, match=r"^Inversion: '150mV' is not a number"):
+        api.block({
+            "block": "differential_pair",
+            "values": {**values, "gm_id": "150mV", "gm_id_by": "V*"},
+        })
+
+
 def _chart(lut, rows, quantities=("gm_gds",), **extra):
     """A chart payload: the operating point as table rows."""
 
@@ -1851,6 +1902,13 @@ def test_matching_takes_rows(api):
     # Held at one current and gm/ID, the width follows the length.
     widths = [float(row["W"]) for row in result["table"]]
     assert widths == sorted(widths)
+
+    # A budget left blank, or typed with its unit, names the field.
+    with pytest.raises(ValueError, match=r"^Mismatch budget needs a value"):
+        api.matching({"device": "nfet", "rows": rows, "target": ""})
+
+    with pytest.raises(ValueError, match=r"^Mismatch budget: '2%' is not a number"):
+        api.matching({"device": "nfet", "rows": rows, "target": "2%"})
 
 
 def test_matching_accepts_vstar_and_refuses_a_length(api):
