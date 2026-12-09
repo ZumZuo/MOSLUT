@@ -2084,45 +2084,16 @@ A table holds one layout, that of the characterisation deck.</li>
 Pelgrom's law, which Matching uses, has its own area term, so it does.</li>
 </ul>
 <h3 id="guide-width-finfet">FinFET and nanosheet nodes</h3>
-<p>We haven't tried MOSLUT on a FinFET kit, but it is clear that the
-scaling describes these devices less well, for a few reasons.</p>
-<ul>
-<li>The width is quantised. A FinFET's width is its number of fins times the
-width of one fin (about twice the fin height plus its thickness), so only
-whole numbers of fins (and of fingers) can be drawn, while the page solves a
-width that is continuous. A solved width has to be rounded to whole fins,
-which for a device of two or three fins changes its current by as much as
-a fifth, and the rest of its quantities with it.</li>
-<li>The model counts fins, not microns. The FinFET models (BSIM-CMG) take
-the number of fins as the instance parameter, so the deck would have to set
-the fin count, and the offset ΔW has no meaning there. A table characterised
-at a few fins scales well enough by the fin count, as long as the fins at the
-edges of an array, which differ a little from those inside, are a small part
-of it.</li>
-<li>The parasitics are not in the model. In these nodes the capacitance from
-the gate to the contacts and the local interconnect, and the resistance of
-the raised source and drain and of their contacts, are a large part of the
-total, and they come from extraction of the layout rather than from the
-transistor model. A table of the model alone therefore gives an
-f<sub>T</sub> and capacitances that are a lot better than the extracted
-device, which makes every bandwidth on Circuit blocks optimistic.</li>
-<li>Self-heating. A FinFET heats up more than a planar device, and a table
-from DC sweeps holds the device at the temperature its own DC power gives it,
-which is not the temperature at high frequency, and which also changes with
-the number of fins that share the heat.</li>
-</ul>
-<h3 id="guide-width-use">What to do about it</h3>
-<ul>
-<li>Characterise at the width of one finger (or the number of fins of one
-finger) that the layout will use, and read a solved width as a number of
-those fingers, which keeps r close to a whole number and the device close to
-the one simulated.</li>
-<li>On a FinFET kit, round each solved width to whole fins and fingers, and
-calculate again with W set to the rounded width, so that the rest of the
-result follows it.</li>
-<li>Take the page's numbers as a starting point, and check the final sizes
-in the simulator, with the extracted layout for the speed figures.</li>
-</ul>
+<p>MOSLUT hasn't been tested on a FinFET or nanosheet kit (7 nm, 5 nm and
+below), and the scaling is likely to describe these devices less well. Their
+width comes in whole fins, so a solved width has to be rounded, which for a
+device of a few fins moves its current by as much as a fifth, and their
+models (BSIM-CMG) count fins rather than microns. In addition, a large part
+of their capacitance and resistance comes from the contacts and the local
+interconnect, which only extraction of the layout gives, so the speed
+figures from a table of the model alone are optimistic, and their
+self-heating makes a table from DC sweeps hold the device at a temperature
+it doesn't have at high frequency.</p>
 """
 
 

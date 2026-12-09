@@ -800,7 +800,8 @@ def test_the_guide_says_where_width_scaling_stops_holding():
     """
     The Guide has a section on what the width scaling takes for granted,
     and where it stops holding: narrow planar devices, layout, and the
-    FinFET and nanosheet devices of the newest nodes.
+    FinFET and nanosheet devices of the newest nodes, which it says
+    MOSLUT hasn't been tested on.
     """
 
     sections = {key: (title, body) for key, title, body in ui_help.GUIDE}
@@ -809,9 +810,14 @@ def test_the_guide_says_where_width_scaling_stops_holding():
     assert title == "Width scaling and its limits"
 
     for anchor in ("guide-width-how", "guide-width-planar",
-                   "guide-width-finfet", "guide-width-use"):
+                   "guide-width-finfet"):
         assert f'id="{anchor}"' in body, anchor
 
-    for words in ("narrow-width", "quantised", "BSIM-CMG", "extraction",
-                  "Self-heating"):
+    for words in ("narrow-width", "hasn't been tested on a FinFET",
+                  "BSIM-CMG", "extraction", "self-heating"):
         assert words in body, words
+
+    # The advice on what to do about it was taken out (the user,
+    # 2026-12-09), and the FinFET part is one paragraph.
+    assert "What to do about it" not in body
+    assert body.count("<p>", body.index("guide-width-finfet")) == 1

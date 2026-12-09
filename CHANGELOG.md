@@ -400,8 +400,9 @@ each device, named as the result names it, as the Operating point tab
 sets out its fields under Bias and What is known, and each device of a
 block's result folds away on its own. The Guide has a section, Width
 scaling and its limits, on what the scaling with the width takes for
-granted and where it stops holding, for narrow planar devices and for
-FinFET and nanosheet nodes, with what to do about it. Circuit blocks and
+granted and where it stops holding, for narrow planar devices and, with
+a note that MOSLUT hasn't been tested on them, for FinFET and nanosheet
+nodes. Circuit blocks and
 Corners now say that no tables are loaded rather than that a block named
 nothing is unknown.
 
