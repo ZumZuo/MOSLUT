@@ -94,18 +94,21 @@ TYPING = {
     ),
     "choice": "Chosen from the list.",
     "rows": (
-        "The quantity is chosen in the dropdown, which groups the "
-        "quantities by what they set, and " + _ROW_NUMBER + " One row may "
-        "hold a comma list, which gives one column per value, and spare or "
-        "empty rows are not used."
+        "The quantity is chosen from the table its button opens, which "
+        "puts the quantities under what they set, and " + _ROW_NUMBER +
+        " One row may hold a comma list, which gives one column per value. "
+        "A row is added with + Add a quantity and taken away with its "
+        "×, and a row left empty is not used."
     ),
     "matching rows": (
-        "The quantity is chosen in the dropdown, and " + _ROW_NUMBER +
-        " One value per row, and spare or empty rows are not used."
+        "The quantity is chosen from the table its button opens, and " +
+        _ROW_NUMBER + " One value per row. A row is added with + Add a "
+        "quantity and taken away with its ×, and a row left empty is "
+        "not used."
     ),
     "chart rows": (
-        "The quantity is chosen in the dropdown, and " + _ROW_NUMBER +
-        " A number holds it and <code>low:high</code> sweeps it "
+        "The quantity is chosen from the table its button opens, and " +
+        _ROW_NUMBER + " A number holds it and <code>low:high</code> sweeps it "
         "(<code>100mV:400mV</code>), where only one row of a chart holds a "
         "range (two, on gm/ID and L, draw a map), and only L takes a comma "
         "list, one curve per length."
@@ -218,7 +221,7 @@ PAGE_FIELDS = {
     "plot.quantities": _field(
         "Quantities",
         "Every quantity the chart's tables carry, grouped by what it sets "
-        "as in the rows' dropdowns and with a few words on each, where "
+        "as in the rows' tables and with a few words on each, where "
         "Plot beside one puts it on the current chart, and the filter "
         "above narrows the list by name or by those words.",
         "filter", "gain", "plot-fill",
@@ -471,7 +474,7 @@ _GEOMETRY = {
     ),
 }
 
-# What each role is called in a dropdown, and what it means in a
+# What each role is called in a row's table, and what it means in a
 # sentence of the help.
 ROLES = {
     "gate": {
@@ -507,7 +510,7 @@ ROLES = {
     },
 }
 
-# The order the dropdowns offer the quantities in, within each role,
+# The order the rows' tables offer the quantities in, within each role,
 # with the ones a designer reaches for first, so that the physical
 # capacitances come before the intrinsic matrix. Anything not named
 # follows in the table's own order.
@@ -524,7 +527,7 @@ def _unit(text):
     return text.replace("^2", "²")
 
 
-# A few words on a quantity, for its option in a dropdown, where its
+# A few words on a quantity, for the Quantities list of Plots, where its
 # meaning is cut at its first aside, apart from these, whose meaning
 # would read the same as another's once cut.
 _SHORT = {
@@ -552,7 +555,7 @@ def _short(key, meaning):
 def describe(name):
     """
     What a quantity is, as a dict with its "meaning", "short" (a few
-    words for a dropdown), "unit",
+    words for a list), "unit",
     "formula" (for a derived quantity, else None), "source" ("stored",
     "derived", "axis" or "geometry") and "role", or None for a name
     that is no quantity.
@@ -594,7 +597,7 @@ def describe(name):
 def quantities(offered):
     """
     The description of every quantity a device's tables offer, for the
-    dropdowns, where `offered` maps each device to the names it offers.
+    rows' tables, where `offered` maps each device to the names it offers.
     """
 
     names = []
@@ -1577,9 +1580,9 @@ the units in full.</p>
 beside its name, which opens a short note on what the field is, its unit,
 how to type it and an example, with a link to the section of this Guide
 that it belongs to. A row of What is known says under it what its quantity
-is and what it sets, and its dropdown groups the quantities by what they
-set, with a few words beside each name that doesn't say it alone, such as
-gm_gds (intrinsic gain). On a result, the name of each row explains itself when it is pointed
+is and what it sets, and its button opens a table of the quantities under
+what they set, where the line at the foot of the table says what the quantity
+under the pointer is. On a result, the name of each row explains itself when it is pointed
 at, focused or clicked, with what the quantity is and how its value was
 found (given, solved for, read from the table, worked out from other
 quantities or scaled with the width). Escape closes a note, Back in the
@@ -1601,10 +1604,11 @@ differs between them.</li>
 <li>VDS and VSB are given under Bias, as every operating point needs them
 and neither is solved, with VSB = 0 for a source tied to the body. On a
 PFET they are VSD and VBS, as the tables store magnitudes.</li>
-<li>Each row of What is known holds one fact, where the dropdown chooses the
+<li>Each row of What is known holds one fact, where the button chooses the
 quantity and the field holds its value. A device at a given VDS and VSB has
 three unknowns, its gate, its length and its width, so three facts fix it,
-and the dropdown groups the quantities by what they set. The gate is set by
+and the table that a row's button opens puts the quantities under what they
+set, with a faint colour for each. The gate is set by
 gm/ID, V* or VGS, the length by L, and the width by any quantity that scales
 with it (ID, W, gm, gds, a capacitance such as cgg_tot, or ro). A quantity
 that doesn't depend on the width (gm_gds, ft, id_w, vth and so on) sets the
@@ -1616,8 +1620,12 @@ ID is gm/ID.</li>
 <li>The line under the rows says what each fact sets as they are typed, or
 which facts compete when there is one too many and how many of them should
 be left empty, or what is missing when there is one too few, and Calculate
-refuses the same in the same words. A row is made spare to drop its fact,
-and changing a row's quantity empties its value.</li>
+refuses the same in the same words. A row is taken away with its × to
+drop its fact, and added with + Add a quantity, and changing a row's quantity
+empties its value.</li>
+<li>A quantity worked out from others, such as ft_est, which is gm/(2π
+cgg), has an asterisk after its name, and its formula is given at the foot
+of the form when a row names it.</li>
 <li>Without a row that sets the width, the currents, conductances,
 capacitances and charges are those of the characterised device (the width
 in the footer), and the result says so, while the ratios, densities,
@@ -1625,12 +1633,16 @@ voltages and f<sub>T</sub> are the same at any width.</li>
 <li>One row, or VDS or VSB, may hold a comma list, which gives one column
 per value.</li>
 <li>Also report takes expressions in the quantities, separated by commas,
-which are worked out at the result and only reported (without a unit, as
-the value is in the SI units of its quantities combined, so gm/cgd_tot is in
-S/F, which is 1/s), so a quantity to hold
+which are worked out at the result and only reported, so a quantity to hold
 is chosen in a row instead (2*ID/gm is V*). They may use sqrt, log10, log,
 exp and abs, and as there is no π, f<sub>T</sub> by hand is
-<code>gm/(6.2832*cgg_tot)</code>.</li>
+<code>gm/(6.2832*cgg_tot)</code>. An expression that is a quantity written
+another way (gm/iD is gm/ID) is shown as that quantity, with its unit and its
+help, and given when that quantity is. Any other expression takes the unit
+that its quantities give it, as the expression combines them, so cgg/W is in
+fF/µm, and that expression is shown without a unit when the unit is
+none the page names, or 1/s, as gm/cgd_tot is an angular frequency (a 2π
+in it, as in gm/(6.2832*cgg_tot), makes it a frequency in Hz).</li>
 <li>Restrict to valid region, set to yes, looks for a gate found from gm/ID,
 V* or gm with ID only among the points where the device carries at least 1
 nA/µm, its g<sub>m</sub> is positive and its VDS is above its saturation
@@ -2362,7 +2374,7 @@ MESSAGES = (
         ),
         "where": "In the line under the rows, and in place of the result.",
         "do": (
-            "Make one of the rows it names spare, as the other rows already "
+            "Take away one of the rows it names, as the other rows already "
             "set the gate and the length. Where the two both fix gm/ID "
             "(gm/ID and V*, say) and no row sets the length, one of them can "
             "instead be changed to a quantity that doesn't depend on the "
@@ -2378,7 +2390,7 @@ MESSAGES = (
         ),
         "where": "In the line under the rows, and in place of the result.",
         "do": (
-            "Choose what it asks for in the spare row, such as L, or gm_gds "
+            "Add a row with what it asks for, such as L, or gm_gds "
             "or ft, which then solve the length."
         ),
     },
@@ -2416,7 +2428,7 @@ MESSAGES = (
             "Type the quantity's own unit after the prefix, or leave the unit "
             "out, so 1 µm is <code>1um</code> or <code>1u</code>. A row "
             "whose quantity was meant to be another (a current typed in the "
-            "row of L) needs its quantity changed in the dropdown."
+            "row of L) needs its quantity changed with the row's button."
         ),
     },
     {

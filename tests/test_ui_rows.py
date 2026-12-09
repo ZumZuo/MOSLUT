@@ -489,9 +489,12 @@ def test_an_expression_takes_the_unit_its_quantities_give(api):
     lut = api.session.lut("nfet")
     result = api.calculate({
         "rows": _rows(lut, *_default(lut)),
-        "expressions": "Cgg/W, gm/cgd_tot, VGS + ID",
+        "expressions": "Cgg/W, gm/cgd_tot, VGS + ID, gm/(6.2832*cgg_tot)",
     })
-    per_width, angular, mixed = result["sections"][0]["rows"]
+    per_width, angular, mixed, by_hand = result["sections"][0]["rows"]
+
+    # A 2π in it makes 1/s a frequency in Hz, as the Guide's fT by hand.
+    assert by_hand["values"][0].endswith("Hz")
 
     assert per_width["values"][0].endswith(" fF/µm")
     assert "close to <code>cgg_w</code>" in per_width["help"]["what"]
@@ -868,23 +871,22 @@ def test_the_bias_has_fields_of_its_own_and_the_rows_no_longer_offer_it():
     assert 'biasLine(d.VDS, "match")' in forms
     assert '{var: "VDS"' not in forms and '{var: "VSB"' not in forms
 
-    # The rows the tabs open with, and a spare row on each.
+    # The rows the tabs open with, and no spare row, as a row is added
+    # with + Add a quantity and taken away with its ×.
     assert re.search(
         r'\{var: "gm/ID", value: "15"\},\s*\{var: "L", value: d\.L\},\s*'
-        r'\{var: "ID", value: "100u"\},\s*\{var: "", value: ""\},',
+        r'\{var: "ID", value: "100u"\},\s*\]\)',
         forms,
     )
     assert re.search(
         r'\{var: "gm/ID", value: "10"\},\s*\{var: "ID", value: "20u"\},\s*'
-        r'\{var: "", value: ""\},',
+        r'\], "nfet", true\)',
         forms,
     )
+    assert not re.search(r"\bspare\b", PAGE)
 
     assert 'const BIAS_FIELDS = ["VDS", "VSB"];' in PAGE
-    assert ".filter(v => !left.includes(v))" in _function("factOptions")
-    assert '<option value=""${current ? "" : " selected"}>spare</option>' in (
-        _function("factOptions")
-    )
+    assert ".filter(v => !left.includes(v))" in _function("factQuantities")
 
 
 def test_the_page_sends_the_bias_fields_as_rows():
@@ -921,7 +923,7 @@ def test_the_page_asks_for_the_line_a_moment_after_a_change():
 def test_the_page_keeps_no_rows_from_an_earlier_visit():
     # Nothing on the page is kept between visits, so no row naming VDS
     # or VSB can come back from before the bias had fields of its own,
-    # and a row that names one is shown spare.
+    # and a row that names one is left out.
     for keeper in ("localStorage", "sessionStorage", "indexedDB",
                    "document.cookie", "location.search"):
         assert keeper not in PAGE, keeper
@@ -939,7 +941,8 @@ def test_the_page_keeps_no_rows_from_an_earlier_visit():
     ], states
 
     assert (
-        "const spare = !row.var || notOffered(matching).includes(row.var);"
+        "const kept = list.filter(row => row.var && "
+        "!notOffered(matching).includes(row.var));"
         in _function("factRows")
     )
 
@@ -950,13 +953,12 @@ def test_the_matching_rows_do_not_offer_a_length():
     assert 'return matching ? BIAS_FIELDS.concat(["L"]) : BIAS_FIELDS;' in (
         _function("notOffered")
     )
-    assert "const left = notOffered(matching);" in _function("factOptions")
+    assert "const left = notOffered(matching);" in _function("factQuantities")
 
     forms = _function("buildForms")
 
     assert re.search(
-        r'\{var: "ID", value: "20u"\},\s*\{var: "", value: ""\},\s*'
-        r'\], "nfet", true\)',
+        r'\{var: "ID", value: "20u"\},\s*\], "nfet", true\)',
         forms,
     )
     assert 'factRows(readRows(box), event.target.value, tab === "match")' in (
@@ -970,15 +972,82 @@ def test_the_matching_rows_do_not_offer_a_length():
 
 
 def test_a_row_starts_empty_when_its_quantity_changes():
-    # A spare row shows only that it is spare, and a row given another
-    # quantity doesn't keep the value it held for the one before.
+    # A row given another quantity doesn't keep the value it held for
+    # the one before.
     assert "quantityChanged(event.target);" in _function("buildForms")
 
     changed = _function("quantityChanged")
 
     assert 'input.value = "";' in changed
-    assert "input.disabled = spare;" in changed
-    assert 'const value = spare ? "" : row.value;' in _function("factRows")
+    assert 'showFormulas(matching ? "match-form" : "op-form");' in changed
+
+
+def test_a_quantity_is_chosen_from_a_table_of_what_it_sets():
+    """
+    A row's quantity is a button that opens a table, with a column for
+    each of the gate, the length and the width, and the quantities that
+    set the gate or the length across both, in both colours. Choosing
+    one tells the form, as a select would, so the line under the rows is
+    asked again.
+    """
+
+    table = _function("factTable")
+
+    for column in ("Sets the gate", "Sets the length", "Sets the width"):
+        assert column in table, column
+
+    assert '<td class="t-both" colspan="2">' in table
+    assert '<td class="t-width" rowspan="2">' in table
+    assert ".t-both { background: linear-gradient(" in PAGE
+
+    chosen = _function("setQuantity")
+
+    assert 'button.dispatchEvent(new Event("change", {bubbles: true}))' in chosen
+
+    # The plain names, without a few words in brackets after each, which
+    # the line at the foot of the table and under the row give instead.
+    assert "optionText" not in PAGE
+    assert "<option" not in _function("factRows")
+    assert "found.meaning" in _function("aboutQuantity")
+
+    # The arrow keys walk the table and Escape closes it.
+    keys = _function("initPicker")
+
+    assert 'event.key === "Escape"' in keys and "ArrowRight" in keys
+
+
+def test_a_derived_quantity_is_starred_with_its_formula_at_the_foot():
+    """
+    ft_est is gm/(2π cgg), which its name alone doesn't say, so it has
+    an asterisk wherever it is named and its formula at the foot of the
+    form, while gm/ID, whose formula is itself, has neither.
+    """
+
+    assert '"<sup>*</sup>"' in _function("quantityName")
+    assert "found.formula !== quantity" in _function("formulaOf")
+
+    shown = _function("showFormulas")
+
+    assert '.querySelector(".formulas")' in shown
+    assert "formulaOf(q)" in shown
+
+    # The Operating point, Matching and Plots forms each have the foot.
+    assert PAGE.count('<p class="formulas"></p>') == 3
+
+
+def test_rows_are_added_and_taken_away_up_to_one_each_for_the_gate_length_and_width():
+    assert "function rowLimit(matching) { return matching ? 2 : 3; }" in PAGE
+
+    rows = _function("factRows")
+
+    assert "kept.length < rowLimit(matching)" in rows
+    assert "+ Add a quantity" in rows
+    assert 'aria-label="Remove row ${i + 1}"' in rows
+
+    # A row taken away numbers the rows afresh, as the server places its
+    # messages by a row's number.
+    assert "readRows(box).filter((_, i) => i !== at)" in _function("initRows")
+    assert "el(box).innerHTML = factRows(" in _function("redrawRows")
 
 
 def test_the_guide_says_how_the_rows_are_used():
@@ -989,10 +1058,10 @@ def test_the_guide_says_how_the_rows_are_used():
     guide = {section["id"]: section["html"] for section in ui_help.guide()}
     op, match = guide["op"], guide["match"]
 
-    assert "the dropdown chooses the" in op
+    assert "the button chooses the" in op
     assert "three facts fix it" in op
     assert "one too many" in op and "one too few" in op
-    assert "A row is made spare to drop its fact" in op
+    assert "A row is taken away with its × to\ndrop its fact" in op
     assert "only reported" in op
     assert "VDS and VSB are given under Bias" in op
     assert "Device, VDS and VSB are as on Operating point" in match

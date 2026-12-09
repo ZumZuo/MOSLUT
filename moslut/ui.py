@@ -4580,7 +4580,8 @@ _BASE_UNITS = {
 # A unit an expression can come out in, and the quantity whose own
 # format it is then shown with, so that cgg/W is in fF/µm as cgg_w is.
 # An expression in 1/s is left out, as gm/C is an angular frequency,
-# which shown in Hz would read as 2π times too high.
+# which shown in Hz would read as 2π times too high, unless it carries
+# the 2π (see _expression_shown).
 _SHOWN_LIKE = {
     (0, 0, 0, 0): "gm_gds", (0, -1, 0, 0): "gm_id", (0, 1, 0, 0): "vstar",
     (0, 0, 1, 0): "L", (0, 0, 2, 0): "area", (1, 0, 0, 0): "ID",
@@ -4721,6 +4722,16 @@ def _expression_shown(expression, ops):
 
     powers = _expression_powers(expression, unit_of)
     like = same or _SHOWN_LIKE.get(powers)
+
+    # An expression in 1/s that carries 2π, as gm/(6.2832*cgg_tot) does,
+    # is a frequency in Hz rather than an angular one.
+    if like is None and powers == (0, 0, 0, -1) and any(
+        isinstance(node, ast.Constant)
+        and isinstance(node.value, (int, float))
+        and math.isclose(node.value, 2 * math.pi, rel_tol=1e-3)
+        for node in ast.walk(plotting._parse_expression("=" + expression)[1])
+    ):
+        like = "ft"
 
     return {"same": same, "like": like, "close": close}
 

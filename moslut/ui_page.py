@@ -525,9 +525,113 @@ PAGE = r"""<!doctype html>
 
   .oprow input { flex: 1 1 0; min-width: 0; }
 
-  /* A row with no quantity chosen is spare, and is not used. */
-  .oprow.spare select { color: var(--muted); font-style: italic; }
-  .oprow.spare input { background: #ffffff; }
+  /* A row's quantity, which opens the table of quantities. */
+  .qbutton {
+    flex: 0 0 40%;
+    min-width: 0;
+    font-family: inherit;
+    font-size: 15px;
+    text-align: left;
+    padding: 6px 22px 6px 8px;
+    border: 1px solid var(--mint-line);
+    border-radius: 2px;
+    background: var(--mint-pale);
+    color: var(--ink);
+    cursor: pointer;
+    position: relative;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .qbutton::after {
+    content: "\25BE";
+    position: absolute;
+    right: 8px;
+    color: var(--muted);
+  }
+  .qbutton:focus, .qbutton[aria-expanded="true"] {
+    outline: none;
+    border-color: var(--mint-mid);
+    background: #ffffff;
+  }
+  .qbutton sup, .qchip sup, .formulas sup { font-size: 0.7em; }
+
+  .rowdrop {
+    flex: 0 0 auto;
+    font-family: inherit;
+    font-size: 18px;
+    line-height: 1;
+    padding: 0 4px;
+    border: none;
+    background: none;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .rowdrop:hover, .rowdrop:focus { color: var(--error); outline: none; }
+
+  .addrow {
+    font-family: inherit;
+    font-size: 14px;
+    margin: 0 0 6px;
+    padding: 2px 0;
+    border: none;
+    background: none;
+    color: var(--green);
+    cursor: pointer;
+  }
+  .addrow:hover, .addrow:focus { text-decoration: underline; outline: none; }
+
+  /* The formulas of the starred quantities that the rows name. */
+  .formulas { margin: 10px 0 0; font-size: 13px; color: var(--muted); }
+  .formulas span { display: block; }
+  .formulas:empty { display: none; }
+
+  /* The table of quantities that a row's button opens, with a faint
+     colour for each of what a quantity sets, and both colours where it
+     sets the gate or the length. */
+  .qpick {
+    position: absolute;
+    z-index: 25;
+    width: max-content;
+    background: #ffffff;
+    border: 1px solid var(--mint-mid);
+    border-radius: 3px;
+    box-shadow: 0 3px 14px rgba(31, 74, 56, 0.18);
+    padding: 8px 10px 6px;
+    font-size: 14px;
+  }
+  .qtable { border-collapse: separate; border-spacing: 4px; }
+  .qtable th {
+    font-weight: normal;
+    font-style: italic;
+    text-align: left;
+    color: var(--green-deep);
+    padding: 3px 8px;
+    border-radius: 3px;
+  }
+  .qtable td { vertical-align: top; padding: 5px 6px; border-radius: 3px; max-width: 330px; }
+  .t-gate { background: rgba(84, 132, 196, 0.13); }
+  .t-length { background: rgba(196, 150, 72, 0.15); }
+  .t-width { background: rgba(110, 176, 132, 0.15); }
+  .t-both { background: linear-gradient(90deg, rgba(84, 132, 196, 0.13), rgba(196, 150, 72, 0.15)); }
+  .t-bias, .t-x { background: rgba(95, 125, 112, 0.08); }
+  .qsub { display: block; font-size: 12px; font-style: italic; color: var(--muted); margin: 3px 2px 1px; }
+  .qchip {
+    font-family: inherit;
+    font-size: 14px;
+    margin: 2px;
+    padding: 1px 7px;
+    border: 1px solid transparent;
+    border-radius: 3px;
+    background: rgba(255, 255, 255, 0.75);
+    color: var(--ink);
+    cursor: pointer;
+  }
+  .qchip:hover, .qchip:focus { border-color: var(--green); outline: none; }
+  .qchip.on { background: var(--green); color: #ffffff; }
+  .qnote { margin: 2px 4px; font-size: 12.5px; font-style: italic; color: var(--muted); max-width: 640px; }
+  .qabout { margin: 4px 4px 2px; min-height: 2.9em; font-size: 13px; max-width: 640px; }
+  .qabout b { font-weight: normal; color: var(--green-deep); }
 
   /* VDS and VSB, side by side above the facts. */
   .bias { display: flex; gap: 8px; }
@@ -613,9 +717,8 @@ PAGE = r"""<!doctype html>
 
   #chart-traces .chip { cursor: pointer; font-family: inherit; line-height: inherit; }
 
-  /* An option says a few words on its quantity, which the closed
-     dropdown of a narrow row cuts short. */
-  .oprow select, .slot select { text-overflow: ellipsis; }
+  /* The chooser of an inversion field, which a narrow form cuts short. */
+  .slot select { text-overflow: ellipsis; }
 
   .chart .tip u { text-decoration: none; }
 
@@ -1443,13 +1546,13 @@ function buildForms() {
       {var: "gm/ID", value: "15"},
       {var: "L", value: d.L},
       {var: "ID", value: "100u"},
-      {var: "", value: ""},
     ]) + `</div><p class="plan" id="op-plan"></p>` +
     field({name: "expressions", label: "Also report", type: "text",
            placeholder: "gm/cgd_tot, cgd_tot/cgg_tot", hint: EXPRESSIONS_HINT,
            hintId: "op-expressions-hint", help: "op.expressions"}) +
     field({name: "use_valid", label: "Restrict to valid region", type: "choice",
-           options: ["no", "yes"], help: "op.use_valid"}) + cornerField();
+           options: ["no", "yes"], help: "op.use_valid"}) + cornerField() +
+    `<p class="formulas"></p>`;
 
   el("match-form").innerHTML =
     field({name: "device", label: "Device", type: "choice", options: ["nfet", "pfet"],
@@ -1459,11 +1562,10 @@ function buildForms() {
      <div id="match-rows">` + factRows([
       {var: "gm/ID", value: "10"},
       {var: "ID", value: "20u"},
-      {var: "", value: ""},
     ], "nfet", true) + `</div><p class="plan" id="match-plan"></p>` +
     field({name: "target", label: "Mismatch budget", type: "number", unit: "%", default: 2,
            required: true, help: "match.target"}) +
-    cornerField();
+    cornerField() + `<p class="formulas"></p>`;
 
   // A form offers what its own device's tables carry, so choosing the
   // other device builds its rows again with that device's list. Any
@@ -1475,6 +1577,7 @@ function buildForms() {
           el(box).innerHTML =
             factRows(readRows(box), event.target.value, tab === "match");
           readAll(box);
+          showFormulas(f);
         } else if (event.target.matches("[data-var]")) {
           quantityChanged(event.target);
         }
@@ -1483,6 +1586,7 @@ function buildForms() {
       el(f).addEventListener("input", () => askPlan(tab));
       askPlan(tab);
       readAll(f);
+      showFormulas(f);
     });
 
   initPlotTab(STATE.slot_variables || [], d, {
@@ -1563,8 +1667,8 @@ function quantitiesFor(device) {
 }
 
 // The bias has fields of its own on these tabs, so a row offers
-// everything else, and its first choice leaves it spare. Matching
-// chooses the length itself, so its rows don't offer L either.
+// everything else. Matching chooses the length itself, so its rows
+// don't offer L either.
 const BIAS_FIELDS = ["VDS", "VSB"];
 
 function notOffered(matching) {
@@ -1592,8 +1696,8 @@ function ordered(list) {
   return list.slice().sort((a, b) => rank(a) - rank(b));
 }
 
-// The groups of a row's dropdown, by what the quantity sets. On Matching
-// the length is swept, so anything that doesn't depend on the width sets
+// The groups of the quantities, by what each sets. On Matching the
+// length is swept, so anything that doesn't depend on the width sets
 // the gate there.
 const ROLE_GROUPS = ["gate", "length", "width", "gate or length"];
 
@@ -1602,48 +1706,242 @@ function roleLabel(role) {
   return found ? found.label : role;
 }
 
-function factOptions(current, device, matching) {
+// A quantity worked out from others (ft_est is gm/(2π cgg)) is marked
+// with an asterisk wherever it is chosen, and its formula is given at
+// the foot of the form, so that its name alone is enough in a row.
+function formulaOf(quantity) {
+  const found = HELP && HELP.quantities[quantity];
+  // gm/ID is its own formula, which says nothing.
+  return found && found.formula && found.formula !== quantity ? found.formula : null;
+}
+
+function quantityName(quantity) {
+  return escapeHtml(quantity) + (formulaOf(quantity) ? "<sup>*</sup>" : "");
+}
+
+// The formulas of the starred quantities that a form's rows name, at the
+// foot of the form.
+function showFormulas(form) {
+  const scope = el(form);
+  const foot = scope && scope.querySelector(".formulas");
+  if (!foot) return;
+  const named = [];
+  scope.querySelectorAll("[data-var]").forEach(button => {
+    if (formulaOf(button.value) && !named.includes(button.value)) named.push(button.value);
+  });
+  foot.innerHTML = named.map(q =>
+    `<span><sup>*</sup>${escapeHtml(q)} = ${escapeHtml(formulaOf(q))}</span>`).join("");
+}
+
+// What a row of What is known (or of Matching) may name: the quantities
+// the rows have always taken, then everything else the device's tables
+// carry, less the bias, and gm_id and vstar, which are the tables' names
+// for gm/ID and V*, and W_eff, which follows from W.
+function factQuantities(device, matching) {
   const left = notOffered(matching);
   const slots = (STATE.slot_variables && STATE.slot_variables.length
     ? STATE.slot_variables
     : ["gm/ID", "V*", "VGS", "ID", "W", "L", "VDS", "VSB"]
   ).filter(v => !left.includes(v));
-  // gm_id and vstar are the tables' names for gm/ID and V*, which the
-  // rows already offer, and W_eff follows from W, as the help says.
   const notInARow = (HELP && HELP.not_in_a_row) || ["W_eff", "gm_id", "vstar"];
-  const offered = slots.concat(quantitiesFor(device || "nfet").filter(
+  return slots.concat(quantitiesFor(device || "nfet").filter(
     q => !slots.includes(q) && !left.includes(q) && !notInARow.includes(q)));
-  // A row keeps what it names when the device changes, and the server
-  // says if the new device's table lacks it.
-  if (current && !offered.includes(current)) offered.push(current);
-  const option = v =>
-    `<option value="${escapeHtml(v)}"${v === current ? " selected" : ""}>${optionText(v)}</option>`;
-
-  const groups = {};
-  ordered(offered).forEach(q => {
-    let role = roleOf(q);
-    if (matching && role === "gate or length") role = "gate";
-    (groups[role] = groups[role] || []).push(q);
-  });
-
-  return `<option value=""${current ? "" : " selected"}>spare</option>` +
-    ROLE_GROUPS.filter(role => groups[role]).map(role =>
-      `<optgroup label="${roleLabel(role)}">` +
-      groups[role].map(option).join("") + `</optgroup>`).join("");
 }
 
-// A quantity's option in a dropdown, with a few words on what it is, as
-// its name alone (gm_gds, cgg_tot) doesn't say it. The names a row is
-// most often given (gm/ID, L, ID and the like) read well alone, and so
-// keep the closed dropdown short.
-const PLAIN_OPTIONS = ["gm/ID", "VGS", "L", "ID", "W", "VDS", "VSB"];
+// ----------------------------------------------------------------------
+// The quantity picker
+//
+// A row's quantity is chosen from a table rather than a long dropdown,
+// with a column for each of what a quantity can set, the gate, the
+// length and the width, in faint colours of their own. A quantity that
+// doesn't depend on the width sets the gate, or the length when another
+// row sets the gate, so it sits across both columns, in both colours.
+// The line at the foot of the table says what the quantity under the
+// pointer (or the focus) is.
+// ----------------------------------------------------------------------
 
-function optionText(quantity) {
-  const found = HELP && HELP.quantities[quantity];
-  if (!found || !found.short || PLAIN_OPTIONS.includes(quantity)) {
-    return escapeHtml(quantity);
+const PICK = {anchor: null, choose: null};
+
+function chip(q, current) {
+  return `<button type="button" class="qchip${q === current ? " on" : ""}"` +
+    ` data-pick="${escapeHtml(q)}"${q === current ? ' aria-current="true"' : ""}>` +
+    `${quantityName(q)}</button>`;
+}
+
+// The quantities that scale with the width are many, so they are split
+// by their unit into a few kinds.
+const WIDTH_KINDS = [
+  ["size, current and conductance", u => ["m", "A", "S", "Ω"].includes(u)],
+  ["capacitance", u => u === "F"],
+  ["charge", u => u === "C"],
+  ["noise and the rest", () => true],
+];
+
+function widthCell(list, current) {
+  const kinds = WIDTH_KINDS.map(() => []);
+  list.forEach(q => {
+    const found = HELP && HELP.quantities[q];
+    const unit = found ? found.unit : (ROW_UNITS[q] || "");
+    kinds[WIDTH_KINDS.findIndex(([, test]) => test(unit))].push(q);
+  });
+  return kinds.map((names, i) => names.length
+    ? `<span class="qsub">${WIDTH_KINDS[i][0]}</span>` +
+      names.map(q => chip(q, current)).join("") : "").join("");
+}
+
+const WIDTH_PAIRS = "A second quantity that sets the width counts as its " +
+  "ratio to the first, which sets the gate or the length (ID with W is a " +
+  "current density).";
+
+// The table of a row of What is known (tab "op") or of Matching.
+function factTable(current, device, matching) {
+  const groups = {gate: [], length: [], width: [], "gate or length": []};
+  const offered = factQuantities(device, matching);
+  if (current && !offered.includes(current)) offered.push(current);
+  ordered(offered).forEach(q => {
+    const role = roleOf(q);
+    (groups[role] || groups["gate or length"]).push(q);
+  });
+  const chips = list => list.map(q => chip(q, current)).join("");
+  const either = groups["gate or length"];
+
+  if (matching) {
+    return `<table class="qtable"><tr><th class="t-gate">Sets the gate</th>` +
+      `<th class="t-width">Sets the width</th></tr>` +
+      `<tr><td class="t-gate">${chips(groups.gate)}` +
+      (either.length ? `<span class="qsub">as the length is swept, these set the gate too</span>` +
+        chips(either) : "") +
+      `</td><td class="t-width">${widthCell(groups.width, current)}</td></tr></table>` +
+      `<p class="qnote">${WIDTH_PAIRS.replace("the gate or the length", "the gate")}</p>`;
   }
-  return `${escapeHtml(quantity)} (${escapeHtml(found.short)})`;
+
+  return `<table class="qtable"><tr><th class="t-gate">Sets the gate</th>` +
+    `<th class="t-length">Sets the length</th><th class="t-width">Sets the width</th></tr>` +
+    `<tr><td class="t-gate">${chips(groups.gate)}</td>` +
+    `<td class="t-length">${chips(groups.length)}</td>` +
+    `<td class="t-width" rowspan="2">${widthCell(groups.width, current)}</td></tr>` +
+    `<tr><td class="t-both" colspan="2"><span class="qsub">sets the gate, or the ` +
+    `length when another row sets the gate</span>${chips(either)}</td></tr></table>` +
+    `<p class="qnote">${WIDTH_PAIRS}</p>`;
+}
+
+function pickerPop() {
+  let pop = el("qpick");
+  if (!pop) {
+    pop = document.createElement("div");
+    pop.id = "qpick";
+    pop.className = "qpick";
+    pop.hidden = true;
+    pop.setAttribute("role", "dialog");
+    pop.setAttribute("aria-label", "Choose a quantity");
+    document.body.appendChild(pop);
+  }
+  return pop;
+}
+
+// What the quantity under the pointer or the focus is, at the foot of
+// the table.
+function aboutQuantity(q) {
+  const found = HELP && HELP.quantities[q];
+  if (!found) return escapeHtml(q);
+  const unit = found.unit ? `, in ${escapeHtml(found.unit)}` : ", without a unit";
+  const formula = formulaOf(q) ? ` &middot; ${escapeHtml(q)} = ${escapeHtml(formulaOf(q))}` : "";
+  return `<b>${escapeHtml(q)}</b> ${found.meaning}${unit}${formula}`;
+}
+
+function openPicker(anchor, table, choose) {
+  closeHelp(false);
+  const pop = pickerPop();
+  pop.innerHTML = table + `<p class="qabout" aria-live="polite"></p>`;
+  pop.hidden = false;
+  PICK.anchor = anchor;
+  PICK.choose = choose;
+  anchor.setAttribute("aria-expanded", "true");
+
+  const width = document.documentElement.clientWidth;
+  pop.style.maxWidth = Math.min(720, width - 24) + "px";
+  const at = anchor.getBoundingClientRect();
+  const left = Math.max(8, Math.min(at.left, width - pop.offsetWidth - 8));
+  pop.style.left = (left + window.scrollX) + "px";
+  pop.style.top = (at.bottom + 4 + window.scrollY) + "px";
+
+  const first = pop.querySelector(".qchip.on") || pop.querySelector(".qchip");
+  if (first) { first.focus(); showAbout(first); }
+}
+
+function showAbout(button) {
+  const about = el("qpick").querySelector(".qabout");
+  if (about) about.innerHTML = aboutQuantity(button.dataset.pick);
+}
+
+function closePicker(focusBack) {
+  const pop = el("qpick");
+  if (!pop || pop.hidden) return;
+  pop.hidden = true;
+  const anchor = PICK.anchor;
+  PICK.anchor = null;
+  PICK.choose = null;
+  if (anchor && anchor.isConnected) {
+    anchor.setAttribute("aria-expanded", "false");
+    if (focusBack) anchor.focus();
+  }
+}
+
+function initPicker() {
+  document.addEventListener("click", event => {
+    const pop = el("qpick");
+    const picked = event.target.closest("#qpick [data-pick]");
+    if (picked) {
+      const choose = PICK.choose;
+      closePicker(false);
+      if (choose) choose(picked.dataset.pick);
+      return;
+    }
+    if (pop && !pop.hidden && !event.target.closest("#qpick") &&
+        event.target.closest("[data-opens]") !== PICK.anchor) {
+      closePicker(false);
+    }
+  });
+
+  ["mouseover", "focusin"].forEach(kind =>
+    document.addEventListener(kind, event => {
+      const over = event.target.closest && event.target.closest("#qpick [data-pick]");
+      if (over) showAbout(over);
+    }));
+
+  // Escape closes the table, and the arrow keys walk its quantities in
+  // order, as Tab does.
+  document.addEventListener("keydown", event => {
+    const pop = el("qpick");
+    if (!pop || pop.hidden || !event.target.closest("#qpick")) return;
+    if (event.key === "Escape") { event.preventDefault(); closePicker(true); return; }
+    const step = {ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1}[event.key];
+    if (!step) return;
+    const chips = Array.from(pop.querySelectorAll("[data-pick]"));
+    const at = chips.indexOf(document.activeElement);
+    const next = chips[Math.max(0, Math.min(chips.length - 1, at + step))];
+    if (next) { event.preventDefault(); next.focus(); }
+  });
+}
+
+// A row's button, which shows its quantity and opens the table.
+function quantityButton(i, current, described, label) {
+  return `<button type="button" class="qbutton" data-var="${i}" data-opens="picker"` +
+    ` value="${escapeHtml(current)}" aria-haspopup="dialog" aria-expanded="false"` +
+    ` aria-label="${escapeHtml(label)}: ${escapeHtml(current)}"` +
+    ` aria-describedby="${described}">${quantityName(current)}</button>`;
+}
+
+// A quantity chosen in a row's table: the row takes it, and tells the
+// form, as a select would.
+function setQuantity(button, q) {
+  const changed = button.value !== q;
+  button.value = q;
+  button.innerHTML = quantityName(q);
+  button.setAttribute("aria-label",
+    button.getAttribute("aria-label").replace(/: .*$/, ": " + q));
+  button.focus();
+  if (changed) button.dispatchEvent(new Event("change", {bubbles: true}));
 }
 
 // One line under a row, on what its quantity is and what it sets, where
@@ -1670,45 +1968,106 @@ function describeRow(quantity, tab, paired) {
   return `${found.meaning}${unit} &middot; <span class="role">${role}</span>`;
 }
 
+// The most rows a tab takes, one each for the gate, the length and the
+// width, as any more is one too many (on Matching the length is swept).
+function rowLimit(matching) { return matching ? 2 : 3; }
+
 // Matching takes one value per row, as it sweeps the length.
 function valuePlaceholder(matching) {
   return matching ? "value" : "value, or a comma list";
 }
 
-// A row with no quantity chosen is spare, and its field is empty and
-// waits for one. A row that named something its tab doesn't offer (VDS
-// or VSB, which have fields of their own, or L on Matching) comes back
-// spare.
+// The rows of What is known, each a quantity and its value, with a
+// button that takes the row away, and one under them that adds a row
+// while the rows are fewer than a tab takes. A row that names something
+// its tab doesn't offer (VDS or VSB, which have fields of their own, or
+// L on Matching) is left out.
 function factRows(list, device, matching) {
   const tab = matching ? "match" : "op";
-  return list.map((row, i) => {
-    const spare = !row.var || notOffered(matching).includes(row.var);
-    const value = spare ? "" : row.value;
+  const kept = list.filter(row => row.var && !notOffered(matching).includes(row.var));
+  const rows = kept.map((row, i) => {
     const described = `${tab}-row-${i}-what`;
-    return `<div class="oprow${spare ? " spare" : ""}">
-      <select data-var="${i}" aria-label="Quantity of row ${i + 1}"
-        aria-describedby="${described}">${factOptions(spare ? "" : row.var, device, matching)}</select>
-      <input type="text" data-val="${i}" value="${escapeHtml(value)}"
+    return `<div class="oprow">
+      ${quantityButton(i, row.var, described, `Quantity of row ${i + 1}`)}
+      <input type="text" data-val="${i}" value="${escapeHtml(row.value)}"
         aria-label="Value of row ${i + 1}" aria-describedby="${described}"
-        placeholder="${spare ? "spare" : valuePlaceholder(matching)}"${spare ? " disabled" : ""}>
-    </div><p class="qdesc" id="${described}">${spare ? "" : describeRow(row.var, tab)}</p>`;
+        placeholder="${valuePlaceholder(matching)}">
+      <button type="button" class="rowdrop" data-drop="${i}"
+        aria-label="Remove row ${i + 1}" title="Remove this row">&times;</button>
+    </div><p class="qdesc" id="${described}">${describeRow(row.var, tab)}</p>`;
   }).join("");
+  const add = kept.length < rowLimit(matching)
+    ? `<button type="button" class="addrow" data-opens="picker" data-add="${tab}"
+        aria-haspopup="dialog" aria-expanded="false">+ Add a quantity</button>` : "";
+  return rows + add;
 }
 
 // A row whose quantity is changed starts empty, as the value it held
-// was for the quantity before (gm/ID 15 is not a VGS of 15 V), and a
-// row made spare shows only that it is spare.
-function quantityChanged(select) {
-  const row = select.closest(".oprow");
+// was for the quantity before (gm/ID 15 is not a VGS of 15 V).
+function quantityChanged(button) {
+  const row = button.closest(".oprow");
   const input = row.querySelector("input");
-  const spare = !select.value;
-  const matching = Boolean(select.closest("#match-rows"));
-  row.classList.toggle("spare", spare);
+  const matching = Boolean(button.closest("#match-rows"));
   input.value = "";
-  input.disabled = spare;
-  input.placeholder = spare ? "spare" : valuePlaceholder(matching);
-  el(select.getAttribute("aria-describedby")).innerHTML =
-    spare ? "" : describeRow(select.value, matching ? "match" : "op");
+  el(button.getAttribute("aria-describedby")).innerHTML =
+    describeRow(button.value, matching ? "match" : "op");
+  showFormulas(matching ? "match-form" : "op-form");
+}
+
+// The rows of a box drawn again, as after a row is added or taken away,
+// which numbers them afresh, and the form told that they changed.
+function redrawRows(box, list, focus) {
+  const matching = box === "match-rows";
+  const form = matching ? "match-form" : "op-form";
+  el(box).innerHTML = factRows(list, readForm(form).device, matching);
+  readAll(box);
+  showFormulas(form);
+  askPlan(matching ? "match" : "op");
+  if (focus) focus();
+}
+
+function initRows() {
+  document.addEventListener("click", event => {
+    const opener = event.target.closest("#op-rows [data-opens], #match-rows [data-opens], #chart-form [data-opens]");
+    if (opener) {
+      if (PICK.anchor === opener) { closePicker(false); return; }
+      openRowPicker(opener);
+      return;
+    }
+    const drop = event.target.closest("[data-drop]");
+    if (!drop) return;
+    const box = drop.closest("#op-rows, #match-rows").id;
+    const at = Number(drop.dataset.drop);
+    const list = readRows(box).filter((_, i) => i !== at);
+    redrawRows(box, list, () => {
+      const next = el(box).querySelector(`[data-drop="${Math.min(at, list.length - 1)}"]`) ||
+        el(box).querySelector("[data-add]");
+      if (next) next.focus();
+    });
+  });
+}
+
+function openRowPicker(opener) {
+  if (opener.closest("#chart-form")) {
+    openPicker(opener, chartTable(opener.value),
+      q => setQuantity(opener, q));
+    return;
+  }
+  const box = opener.closest("#op-rows, #match-rows").id;
+  const matching = box === "match-rows";
+  const device = readForm(matching ? "match-form" : "op-form").device;
+
+  if (opener.dataset.add) {
+    openPicker(opener, factTable("", device, matching), q => {
+      const list = readRows(box).concat([{var: q, value: ""}]);
+      redrawRows(box, list, () =>
+        el(box).querySelector(`[data-val="${list.length - 1}"]`).focus());
+    });
+    return;
+  }
+
+  openPicker(opener, factTable(opener.value, device, matching),
+    q => setQuantity(opener, q));
 }
 
 // What a request carries: the bias fields as two rows ahead of the
@@ -2373,7 +2732,7 @@ function renderChartTabs() {
         ` aria-label="Remove chart ${CURRENT + 1}">remove ${CURRENT + 1}</button>` : "");
 }
 
-// The groups of a chart row's dropdown: what sets the gate, the length,
+// The groups of a chart row's table: what sets the gate, the length,
 // the size and the bias, which a number holds and low:high sweeps, and
 // every other quantity, which only low:high puts on the x axis.
 const CHART_GROUPS = [
@@ -2381,39 +2740,40 @@ const CHART_GROUPS = [
   ["width", "sets the width"], ["bias", "a bias"],
 ];
 
+// The table of a chart's row, where a row holds its quantity at a
+// number or sweeps it, so it offers the quantities the rows take by
+// what each sets, the bias with them, and below them those that can
+// only be swept, on the x axis. gm_id and vstar are the tables' names
+// for gm/ID and V*, which the rows already offer, so they are not
+// offered again.
+function chartTable(current) {
+  const c = chart();
+  const twins = ["gm_id", "vstar"];
+  const others = ordered(quantitiesFor(c.device).filter(
+    q => !SLOT_VARIABLES.includes(q) && !twins.includes(q)));
+  if (current && !SLOT_VARIABLES.includes(current) && !others.includes(current)) {
+    others.push(current);
+  }
+  const chips = list => list.map(q => chip(q, current)).join("");
+  const cell = role => SLOT_VARIABLES.filter(v => roleOf(v) === role);
+  return `<table class="qtable"><tr><th class="t-gate">Sets the gate</th>` +
+    `<th class="t-length">Sets the length</th><th class="t-width">Sets the width</th>` +
+    `<th class="t-bias">Bias</th></tr>` +
+    `<tr><td class="t-gate">${chips(cell("gate"))}</td>` +
+    `<td class="t-length">${chips(cell("length"))}</td>` +
+    `<td class="t-width">${chips(cell("width"))}</td>` +
+    `<td class="t-bias">${chips(cell("bias"))}</td></tr>` +
+    `<tr><td class="t-x" colspan="4"><span class="qsub">only swept, on the x axis</span>` +
+    `${chips(others)}</td></tr></table>`;
+}
+
 function renderChartForm() {
   parkHelp();
   const c = chart();
 
-  // gm_id and vstar are the tables' names for gm/ID and V*, which the
-  // rows already offer as setting the gate, so they are not offered
-  // again for the x axis, while the Quantities list keeps them as traces.
-  const twins = ["gm_id", "vstar"];
-  const others = quantitiesFor(c.device).filter(
-    q => !SLOT_VARIABLES.includes(q) && !twins.includes(q));
-
-  const option = (v, current) =>
-    `<option value="${escapeHtml(v)}"${v === current ? " selected" : ""}>${optionText(v)}</option>`;
-
-  // A row keeps what it names when the device changes, and the server
-  // says if the new device's table lacks it.
-  const own = v => SLOT_VARIABLES.includes(v) || others.includes(v) ? [] : [v];
-
-  const choices = current =>
-    CHART_GROUPS.map(([role, label]) => {
-      const names = SLOT_VARIABLES.filter(v => roleOf(v) === role);
-      return names.length
-        ? `<optgroup label="${label}">` +
-          names.map(v => option(v, current)).join("") + `</optgroup>` : "";
-    }).join("") +
-    `<optgroup label="on the x axis">` +
-    ordered(others).concat(own(current)).map(v => option(v, current)).join("") +
-    `</optgroup>`;
-
   const rows = c.rows.map((row, i) =>
     `<div class="oprow">
-      <select data-var="${i}" aria-label="Quantity of row ${i + 1}"
-        aria-describedby="plot-row-${i}-what">${choices(row.var)}</select>
+      ${quantityButton(i, row.var, `plot-row-${i}-what`, `Quantity of row ${i + 1}`)}
       <input type="text" data-val="${i}" value="${escapeHtml(row.value)}"
         aria-label="Value of row ${i + 1}" aria-describedby="plot-row-${i}-what"
         placeholder="value or low:high">
@@ -2423,8 +2783,9 @@ function renderChartForm() {
     field({name: "device", label: "Device", type: "choice",
            options: ["nfet", "pfet", "both"], default: c.device, help: "plot.device"}) +
     `<h3 class="charts">Operating point${helpButton("plot.rows", "Operating point")}</h3>
-     <div id="oprows">${rows}</div>`;
+     <div id="oprows">${rows}</div><p class="formulas"></p>`;
   readAll("chart-form");
+  showFormulas("chart-form");
 }
 
 function renderTraces() {
@@ -2444,7 +2805,7 @@ function renderTraces() {
     : `<span class="muted">nothing yet</span>`;
 }
 
-// The quantities in the groups of the rows' dropdowns, by what each
+// The quantities in the groups of the rows' tables, by what each
 // sets, and in the help's order within a group.
 function byRole(list) {
   const groups = ROLE_GROUPS.concat(["bias"]);
@@ -2457,7 +2818,7 @@ function byRole(list) {
     rank(a) - rank(b) || order.indexOf(a) - order.indexOf(b));
 }
 
-// Each quantity with the same few words as in the dropdowns, which the
+// Each quantity with a few words on what it is, which the
 // filter searches as well, so "gain" finds gm_gds.
 function renderQuantityTable() {
   const c = chart();
@@ -3744,6 +4105,7 @@ function runExample(tab, id) {
       x.rows.map(([name, value]) => ({var: name, value: fill(value)})),
       x.form.device, matching);
     readAll(tab + "-form");
+    showFormulas(tab + "-form");
 
     showTab(tab);
     window.scrollTo(0, 0);
@@ -3817,6 +4179,8 @@ async function boot() {
       onclick="showTab('${id}')"${id === "op" ? ' aria-current="page"' : ""}>${label}</button>`).join("");
 
   initHelp();
+  initPicker();
+  initRows();
   initStale();
 
   history.scrollRestoration = "manual";
@@ -3837,7 +4201,7 @@ async function boot() {
   // empty the value, have run by the time this one does.
   document.addEventListener("change", event => {
     const select = event.target;
-    if (!select.matches || !select.matches("select")) return;
+    if (!select.matches || !select.matches("select, .qbutton")) return;
     if (select.dataset.var !== undefined) {
       const box = select.closest(".oprow");
       const input = box && box.querySelector("[data-val]");
