@@ -238,7 +238,11 @@ class Circuit:
     def save(self, name):
         OUT.mkdir(parents=True, exist_ok=True)
         path = OUT / f"{name}.svg"
-        self.d.save(str(path), transparent=True)
+        # schemdraw sizes a label by the length of its LaTeX, which
+        # leaves wide margins, so matplotlib's own measure of the text
+        # trims them.
+        figure = self.d.draw(show=False).fig
+        figure.savefig(str(path), transparent=True, bbox_inches="tight", pad_inches=0.04)
         matplotlib.pyplot.close("all")
         # Without the metadata, which holds the time it was drawn.
         text = re.sub(r"\s*<metadata>.*?</metadata>", "", path.read_text(), flags=re.S)
@@ -250,16 +254,16 @@ def device(polarity):
     m = c.d.add(Mos(polarity))
     a = m.absanchors
     c.d.add(elm.Line().at(a["gate"]).left(0.4))
-    c.d.add(elm.Label().at((a["gate"][0] - 0.4, 0)).label("$G$", loc="left"))
+    c.d.add(elm.Label().at((a["gate"][0] - 0.4, 0)).label("$G$", loc="left", fontsize=FONT + 12))
     top, bottom = ("$D$", "$S$") if polarity == "n" else ("$S$", "$D$")
     up = a["drain"] if polarity == "n" else a["source"]
     down = a["source"] if polarity == "n" else a["drain"]
     c.d.add(elm.Line().at(up).up(0.4))
-    c.d.add(elm.Label().at((up[0], up[1] + 0.4)).label(top, loc="top"))
+    c.d.add(elm.Label().at((up[0], up[1] + 0.4)).label(top, loc="top", fontsize=FONT + 12))
     c.d.add(elm.Line().at(down).down(0.4))
-    c.d.add(elm.Label().at((down[0], down[1] - 0.4)).label(bottom, loc="bottom"))
+    c.d.add(elm.Label().at((down[0], down[1] - 0.4)).label(bottom, loc="bottom", fontsize=FONT + 12))
     c.d.add(elm.Line().at(a["bulk"]).right(0.4))
-    c.d.add(elm.Label().at((a["bulk"][0] + 0.4, 0)).label("$B$", loc="right"))
+    c.d.add(elm.Label().at((a["bulk"][0] + 0.4, 0)).label("$B$", loc="right", fontsize=FONT + 12))
     c.save(f"device_{'nfet' if polarity == 'n' else 'pfet'}")
 
 
