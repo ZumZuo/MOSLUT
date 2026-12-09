@@ -953,7 +953,31 @@ const TABS = [
 
 function el(id) { return document.getElementById(id); }
 
-function showTab(name) {
+// The tab in view, which each step in the browser's history records, so
+// that Back returns to the tab (and the field) a link was followed from
+// rather than leaving the page.
+let CURRENT_TAB = "op";
+
+// A new step in the history, where the step being left keeps how far
+// it was scrolled and, given `from`, what had the focus.
+function remember(state, from) {
+  const here = {...(history.state || {tab: CURRENT_TAB}), scroll: window.scrollY};
+
+  if (from) {
+    if (!from.id) from.id = "back-to-" + (++FIELD_SEQ);
+    here.focus = from.id;
+  }
+
+  history.replaceState(here, "");
+  history.pushState(state, "",
+    "#" + (state.anchor ? "guide-" + state.anchor : "tab-" + state.tab));
+}
+
+// `remembered` false shows the tab without a step of its own, as when
+// the history itself is being walked.
+function showTab(name, remembered = true) {
+  if (remembered && name !== CURRENT_TAB) remember({tab: name});
+  CURRENT_TAB = name;
   closeHelp(false);
   document.querySelectorAll("section").forEach(s => s.classList.remove("active"));
   el("tab-" + name).classList.add("active");
@@ -3099,8 +3123,11 @@ function initHelp() {
 
     if (link) {
       event.preventDefault();
+      // Back returns to the button whose note held the link, or to the
+      // link itself.
+      const from = link.closest("#help-pop") && POP.anchor ? POP.anchor : link;
       closeHelp(false);
-      openGuide(link.getAttribute("href").slice("#guide-".length));
+      openGuide(link.getAttribute("href").slice("#guide-".length), from);
       return;
     }
 
@@ -3226,9 +3253,13 @@ function glossaryTable() {
     `</table>`;
 }
 
-function openGuide(anchor) {
-  showTab("guide");
+function openGuide(anchor, from) {
+  remember({tab: "guide", anchor}, from);
+  showTab("guide", false);
+  scrollToGuide(anchor);
+}
 
+function scrollToGuide(anchor) {
   const target = el("guide-" + anchor) || el("guide-start");
 
   if (!target) return;
@@ -3236,6 +3267,28 @@ function openGuide(anchor) {
   target.setAttribute("tabindex", "-1");
   target.scrollIntoView({block: "start"});
   target.focus({preventScroll: true});
+}
+
+// Back and Forward show the tab of the step, at the place in the Guide
+// it opened or as far down as it was scrolled, with the focus back on
+// what had it. A step the page didn't make (the address typed with a
+// #guide- or #tab- of its own) is read from the address.
+function walkHistory(state) {
+  const hash = location.hash.slice(1);
+  state = state || (hash.startsWith("guide-")
+    ? {tab: "guide", anchor: hash.slice("guide-".length)}
+    : {tab: TABS.some(([id]) => "tab-" + id === hash) ? hash.slice(4) : "op"});
+
+  showTab(state.tab, false);
+
+  if (state.anchor && state.scroll === undefined) {
+    scrollToGuide(state.anchor);
+    return;
+  }
+
+  window.scrollTo(0, state.scroll || 0);
+  const focus = state.focus && el(state.focus);
+  if (focus) focus.focus({preventScroll: true});
 }
 
 // ----------------------------------------------------------------------
@@ -3354,6 +3407,9 @@ async function boot() {
   initHelp();
   initStale();
 
+  history.scrollRestoration = "manual";
+  window.addEventListener("popstate", event => walkHistory(event.state));
+
   document.addEventListener("input", event => {
     if (event.target.matches && event.target.matches('input[type="number"].wrong')) {
       clearNumberProblem(event.target);
@@ -3450,6 +3506,11 @@ async function boot() {
 
   buildForms();
   if (HELP) buildGuide();
+
+  // A page loaded again opens at the step it was at, and an address
+  // with a tab or a place in the Guide opens there.
+  if (history.state || location.hash) walkHistory(history.state);
+  if (!history.state) history.replaceState({tab: CURRENT_TAB}, "");
 }
 
 boot();

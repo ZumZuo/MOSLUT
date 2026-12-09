@@ -1471,8 +1471,10 @@ is and what it sets, and its dropdown groups the quantities by what they
 set, with a few words on each beside its name. On a result, the name of each row explains itself when it is pointed
 at, focused or clicked, with what the quantity is and how its value was
 found (given, solved for, read from the table, worked out from other
-quantities or scaled with the width). Escape closes a note, and the
-{_guide("glossary", "glossary")} lists every quantity at once.</p>
+quantities or scaled with the width). Escape closes a note, Back in the
+browser returns from this Guide to the tab and the field a link was
+followed from, and the {_guide("glossary", "glossary")} lists every
+quantity at once.</p>
 """
 
 _OP = f"""
