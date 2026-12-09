@@ -573,6 +573,8 @@ PAGE = r"""<!doctype html>
 
   .qrow.on .drop { color: var(--green-deep); border-color: var(--mint-mid); }
 
+  .qrow .qshort { color: var(--muted); font-size: 13.5px; }
+
   .yexpr .slot input { flex: 1 1 0; }
 
   .yexpr .slot .drop { font-size: 14px; padding: 4px 12px; }
@@ -1944,9 +1946,17 @@ function initPlotTab(slotVariables, d, ranges) {
     if (button) toggleTrace(button.dataset.plot);
   });
 
+  // A trace taken off with its button hands the focus to the next one,
+  // or the one before, or the filter of the quantities when it was the
+  // last, so the keyboard stays where it was rather than at the top.
   el("chart-traces").addEventListener("click", event => {
     const chip = event.target.closest("[data-trace]");
-    if (chip) toggleTrace(chip.dataset.trace);
+    if (!chip) return;
+    const chips = Array.from(el("chart-traces").querySelectorAll("[data-trace]"));
+    const at = chips.indexOf(chip);
+    toggleTrace(chip.dataset.trace);
+    const left = el("chart-traces").querySelectorAll("[data-trace]");
+    (left[Math.min(at, left.length - 1)] || el("qfilter")).focus();
   });
 
   el("qfilter").addEventListener("input", renderQuantityTable);
@@ -1984,6 +1994,14 @@ function chart() { return CHARTS[CURRENT]; }
 function escapeHtml(text) {
   return String(text).split("&").join("&amp;").split("<").join("&lt;")
     .split(">").join("&gt;").split('"').join("&quot;");
+}
+
+// The text of a piece of markup, such as a symbol with its subscripts,
+// for an aria-label, which can't hold markup.
+function plainText(markup) {
+  const holder = document.createElement("div");
+  holder.innerHTML = markup;
+  return holder.textContent;
 }
 
 function traceName(quantity) {
@@ -2068,23 +2086,44 @@ function renderTraces() {
   el("chart-traces").innerHTML = c.quantities.length
     ? c.quantities.map(q =>
         `<button type="button" class="chip on" data-trace="${escapeHtml(q)}"
-          title="remove" aria-label="Take ${escapeHtml(traceName(q))} off the chart">${shown(q)} &times;</button>`).join("")
+          title="remove" aria-label="Take ${escapeHtml(plainText(shown(q)))} off the chart">${shown(q)} &times;</button>`).join("")
     : `<span class="muted">nothing yet</span>`;
 }
 
+// The quantities in the groups of the rows' dropdowns, by what each
+// sets, and in the help's order within a group.
+function byRole(list) {
+  const groups = ROLE_GROUPS.concat(["bias"]);
+  const rank = q => {
+    const at = groups.indexOf(roleOf(q));
+    return at < 0 ? groups.length : at;
+  };
+  const order = ordered(list);
+  return order.slice().sort((a, b) =>
+    rank(a) - rank(b) || order.indexOf(a) - order.indexOf(b));
+}
+
+// Each quantity with the same few words as in the dropdowns, which the
+// filter searches as well, so "gain" finds gm_gds.
 function renderQuantityTable() {
   const c = chart();
   const filter = el("qfilter").value.trim().toLowerCase();
 
-  el("quantity-table").innerHTML = quantitiesFor(c.device)
-    .filter(q => !filter || q.toLowerCase().includes(filter))
+  el("quantity-table").innerHTML = byRole(quantitiesFor(c.device))
+    .filter(q => {
+      const found = HELP && HELP.quantities[q];
+      const words = found ? `${found.short || ""} ${found.meaning || ""}` : "";
+      return !filter || `${q} ${words}`.toLowerCase().includes(filter);
+    })
     .map(q => {
       const on = c.quantities.includes(q);
       const found = HELP && HELP.quantities[q];
-      const what = found ? ` title="${escapeHtml(found.meaning)}${found.unit ? ", " + escapeHtml(found.unit) : ""}"` : "";
+      const what = found ? ` title="${escapeHtml(found.meaning)}${found.unit ? ", in " + escapeHtml(found.unit) : ""}"` : "";
+      const short = found && found.short
+        ? ` <span class="qshort">${escapeHtml(found.short)}</span>` : "";
       return `<div class="qrow${on ? " on" : ""}">
-        <span class="qname"${what}>${q}</span>
-        <button class="drop" data-plot="${q}" aria-label="${on ? "Take " + q + " off the chart" : "Plot " + q}">${on ? "on chart" : "Plot"}</button>
+        <span class="qname"${what}>${escapeHtml(q)}${short}</span>
+        <button class="drop" data-plot="${escapeHtml(q)}" aria-label="${on ? "Take " + escapeHtml(q) + " off the chart" : "Plot " + escapeHtml(q)}">${on ? "on chart" : "Plot"}</button>
       </div>`;
     }).join("");
 }
@@ -2328,7 +2367,8 @@ function makeChart(host, panel) {
      <div class="legend"></div>` +
     (panel.note ? `<div class="cnote">${panel.note}</div>` : "") +
     `<div class="readout"></div>
-     <div class="chint">drag to zoom &middot; double-click to reset</div>`;
+     <div class="chint">drag to zoom &middot; double-click to reset &middot;
+       type a value after at to read the curves there</div>`;
 
   host.appendChild(wrap);
 
@@ -2740,15 +2780,21 @@ function makeChart(host, panel) {
     axis => lineSeries.some(s => (s.axis || "y") === axis)
   );
 
+  // Each field says what it reads, as "at gm/ID" alone doesn't, without
+  // the unit the axis gives in brackets.
+  const axisName = label => plainText(label).replace(/\s*\[[^\]]*\]\s*$/, "");
+
   wrap.querySelector(".readout").innerHTML = [
     `<div class="prow"><label>at <b>${panel.xlabel || "x"}</b>` +
-    ` <input type="text" data-probe="x" placeholder="value"></label>` +
+    ` <input type="text" data-probe="x" placeholder="value"` +
+    ` aria-label="Read the curves at this ${escapeHtml(axisName(panel.xlabel || "x"))}"></label>` +
     `<span class="pout" data-out="x"></span></div>`,
   ].concat(sides.map(axis => {
     const name = (axis === "y2" ? panel.y2label : panel.ylabel) || axis;
 
     return `<div class="prow"><label>at <b>${name}</b>` +
-      ` <input type="text" data-probe="${axis}" placeholder="value"></label>` +
+      ` <input type="text" data-probe="${axis}" placeholder="value"` +
+      ` aria-label="Read where the curves reach this ${escapeHtml(axisName(name))}"></label>` +
       `<span class="pout" data-out="${axis}"></span></div>`;
   })).join("");
 

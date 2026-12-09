@@ -97,7 +97,7 @@ TYPING = {
         "sqrt, log10, log, exp and abs, then Plot or Enter. There is no "
         "π, so 2π is written 6.2832."
     ),
-    "filter": "Part of a name, which keeps only the quantities that hold it.",
+    "filter": "Part of a name or of the words beside it, which keeps only the quantities that hold it.",
     "click": "Clicked, or chosen with the keyboard and Enter.",
 }
 
@@ -193,10 +193,11 @@ PAGE_FIELDS = {
     ),
     "plot.quantities": _field(
         "Quantities",
-        "Every quantity the chart's tables carry, where Plot beside one "
-        "puts it on the current chart, and the filter above narrows the "
-        "list.",
-        "filter", "ft", "plot-fill",
+        "Every quantity the chart's tables carry, grouped by what it sets "
+        "as in the rows' dropdowns and with a few words on each, where "
+        "Plot beside one puts it on the current chart, and the filter "
+        "above narrows the list by name or by those words.",
+        "filter", "gain", "plot-fill",
     ),
     "plot.yexpr": _field(
         "Y-Expr",
