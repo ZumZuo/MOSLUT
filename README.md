@@ -1,6 +1,6 @@
 # MOSLUT
 
-Disclaimer: The lookup table generation was mostly done by Ziad Elgendy, the rest of this utility has been made by ChatGPT+Claude, with Ziad directing how it should behave and look. It's validity on Spectre hasn't been tested yet.
+Disclaimer: The lookup table generation was mostly done by Ziad Elgendy, the rest of this utility has been made by ChatGPT+Claude, with Ziad directing how it should behave and look. Its validity on Spectre hasn't been tested yet.
 
 MOSLUT is a CMOS sizing assistant, a toolkit for sizing analogue CMOS
 circuits by g<sub>m</sub>/I<sub>D</sub> from lookup tables, where its
