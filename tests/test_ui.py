@@ -305,9 +305,9 @@ def test_a_form_marks_the_fields_its_block_cannot_do_without(api):
 @pytest.mark.parametrize("action", ["block", "corners"])
 def test_a_blank_field_a_block_needs_is_refused_by_its_name(api, action):
     """
-    A blank, which is also what the browser sends for 40u typed into a
-    number field, is refused in the words of the form rather than left
-    to the block, which would fail on a missing keyword.
+    A blank is refused in the words of the form rather than left to the
+    block, which would fail on a missing keyword, and the refusal names
+    the field, which the page puts the message under.
     """
 
     values = {
@@ -316,24 +316,69 @@ def test_a_blank_field_a_block_needs_is_refused_by_its_name(api, action):
     }
 
     with pytest.raises(ValueError, match=(
-        r"^Tail current needs a value, a plain number in µA\.$"
-    )):
+        r"^Tail current needs a value, a number in µA\.$"
+    )) as caught:
         getattr(api, action)({
             "block": "differential_pair", "values": {**values, "ID_tail": ""},
         })
 
-    with pytest.raises(ValueError, match=r"^Tail current: '40u' is not a plain number in µA"):
+    assert caught.value.field == "ID_tail"
+
+    # A unit of the wrong kind names the field, as a value out of range
+    # does, and the error carries the field it belongs to.
+    with pytest.raises(ValueError, match=(
+        r"^Tail current is a current, so its unit is A, not V\.$"
+    )) as caught:
         api.block({
-            "block": "differential_pair", "values": {**values, "ID_tail": "40u"},
+            "block": "differential_pair", "values": {**values, "ID_tail": "40mV"},
         })
 
-    # A unit after the suffix of an inversion field names the field, as
-    # a value out of range does.
-    with pytest.raises(ValueError, match=r"^Inversion: '150mV' is not a number"):
+    assert caught.value.field == "ID_tail"
+
+    with pytest.raises(ValueError, match=(
+        r"^Inversion: V\* is a voltage, so its unit is V, not A\.$"
+    )) as caught:
         api.block({
             "block": "differential_pair",
-            "values": {**values, "gm_id": "150mV", "gm_id_by": "V*"},
+            "values": {**values, "gm_id": "150mA", "gm_id_by": "V*"},
         })
+
+    assert caught.value.field == "gm_id"
+
+
+def test_a_block_field_takes_a_prefix_or_its_unit_in_si_units(api):
+    """
+    A plain number in a block field is in the field's own unit, and one
+    with a prefix or the SI unit is in SI units, so all of these are
+    40 µA, 2 µm and 1 pF.
+    """
+
+    fields = BLOCK_FORMS["ota_5t"]
+
+    for typed in ("40", "40u", "40uA", "0.04mA", "40e-6A", 40.0):
+        values = _to_si(fields, {"ID_tail": typed})
+        assert values["ID_tail"] == pytest.approx(40e-6)
+
+    for typed in ("2", "2u", "2um", "2000n"):
+        assert _to_si(fields, {"L_in": typed})["L_in"] == pytest.approx(2e-6)
+
+    for typed in ("1", "1p", "1pF", "1000f", "1000fF"):
+        assert _to_si(fields, {"CL": typed})["CL"] == pytest.approx(1e-12)
+
+    # The mirror's ratio has no unit, and V is volts either way.
+    mirror = BLOCK_FORMS["current_mirror"]
+    assert _to_si(mirror, {"ratio": "2"})["ratio"] == 2.0
+    assert _to_si(mirror, {"VDS_out": "360mV"})["VDS_out"] == pytest.approx(0.36)
+
+    with pytest.raises(ValueError, match=r"^Mirror ratio is a ratio, so it takes no unit, not A\.$"):
+        _to_si(mirror, {"ratio": "2A"})
+
+    with pytest.raises(ValueError, match=r"^'40x' is not a number"):
+        _to_si(fields, {"ID_tail": "40x"})
+
+    # A length outside the tables is quoted as it was typed.
+    with pytest.raises(ValueError, match=r"^Input length = 2mm is outside the lengths"):
+        _to_si(fields, {"L_in": "2mm"}, api.session.kit())
 
 
 def _chart(lut, rows, quantities=("gm_gds",), **extra):
@@ -706,7 +751,7 @@ def test_corners_reports_an_envelope(api):
 def test_missing_databases_give_a_useful_message(tmp_path):
     session = Session(tmp_path, VDD=3.3)
 
-    with pytest.raises(ValueError, match="No database pairs found") as caught:
+    with pytest.raises(ValueError, match="No pair of tables found") as caught:
         session.corners()
 
     message = str(caught.value)
@@ -1087,7 +1132,7 @@ def test_address_is_printed_at_once_when_the_output_is_piped(tmp_path):
     assert f"http://127.0.0.1:{port}/" in printed
 
     # An empty directory: the terminal says so and what to do about it.
-    assert "No database pairs found" in printed
+    assert "No pair of tables found" in printed
     assert "moslut characterise" in printed
     assert "docs/ngspice.md" in printed
     assert "run_corners" not in printed
@@ -1908,12 +1953,19 @@ def test_matching_takes_rows(api):
     widths = [float(row["W"]) for row in result["table"]]
     assert widths == sorted(widths)
 
-    # A budget left blank, or typed with its unit, names the field.
+    # A budget left blank, or typed with a unit other than %, names the
+    # field, while 2% is 2 %.
     with pytest.raises(ValueError, match=r"^Mismatch budget needs a value"):
         api.matching({"device": "nfet", "rows": rows, "target": ""})
 
-    with pytest.raises(ValueError, match=r"^Mismatch budget: '2%' is not a number"):
-        api.matching({"device": "nfet", "rows": rows, "target": "2%"})
+    with pytest.raises(ValueError, match=(
+        r"^Mismatch budget is a percentage, so its unit is %, not V\.$"
+    )):
+        api.matching({"device": "nfet", "rows": rows, "target": "2V"})
+
+    assert api.matching({"device": "nfet", "rows": rows, "target": "2%"}) == (
+        api.matching({"device": "nfet", "rows": rows, "target": "2"})
+    )
 
     # A budget no length meets is refused with σ(ID)/ID as the rows
     # write it, with no raw underscore.
@@ -1962,8 +2014,8 @@ def test_block_inversion_takes_vstar():
         _to_si(fields, {"gm_id": "160", "gm_id_by": "V*"})
 
     assert str(caught.value) == (
-        "Inversion: V* = 160 is 160 V, as values are in SI units, and a "
-        "suffix such as u, n or m gives the scale. Did you mean 160m "
+        "Inversion: V* = 160 is 160 V, as a value without a prefix is in V, "
+        "and a prefix such as m (milli) scales it. Did you mean 160m "
         "(160 mV)?"
     )
 
@@ -2265,3 +2317,109 @@ def test_the_cli_passes_demo_and_technology_to_the_interface(monkeypatch):
     assert given["demo"] is True
     assert given["technology"] == "sky130"
     assert given["VDD"] is None
+
+
+# ----------------------------------------------------------------------
+# The points of the last round of checks
+# ----------------------------------------------------------------------
+
+def test_a_chart_without_a_trace_is_left_out_and_the_others_drawn(api):
+    lut = api.session.lut("nfet")
+    drawn = _chart(lut, {"gm/ID": "5:25"})
+    empty = _chart(lut, {"gm/ID": "5:25"}, quantities=())
+
+    result = api.plot({"charts": [drawn, empty]})
+
+    assert len(result["chart"]["panels"]) == 1
+    assert result["left_out"] == [
+        "Chart 2 has no trace, so it is left out. Press Plot beside a "
+        "quantity, or type an expression, to draw it."
+    ]
+
+    with pytest.raises(ValueError, match=r"^Chart 1 has no trace\."):
+        api.plot({"charts": [empty]})
+
+    # The + button and the Guide say the traces don't come with it.
+    assert "with this one's rows and without its traces" in PAGE
+
+
+def test_the_rows_of_a_chart_don_t_offer_gm_id_and_v_star_twice():
+    assert 'const twins = ["gm_id", "vstar"];' in PAGE
+    assert '["width", "sets the width"]' in PAGE
+    assert "sets the size" not in PAGE
+
+
+def test_the_chart_tabs_are_named_for_a_reader():
+    assert 'aria-label="Chart ${i + 1}" aria-pressed="${i === CURRENT}"' in PAGE
+    assert 'aria-label="Add a chart"' in PAGE
+    assert "height: 30px;" in PAGE
+
+
+def test_the_common_source_load_is_named_in_words_and_hides_what_it_doesnt_use(api):
+    form = {f["name"]: f for f in api.state({})["block_forms"]["common_source"]}
+
+    assert form["load"]["labels"]["current_source"] == "current source"
+    assert form["gm_id_load"]["when"] == {"load": ["current_source", "diode"]}
+    assert form["V_out_dc"]["when"] == {"load": ["current_source", "resistive"]}
+
+    values = {name: f["default"] for name, f in form.items()}
+    result = api.block({"block": "common_source", "values": values})
+    configuration = result["sections"][0]
+    assert configuration["rows"][0]["value"] == "current source"
+
+    # The input device's width and length are named as such.
+    geometry = next(s for s in result["sections"] if s["title"] == "Geometry")
+    assert [row["key"] for row in geometry["rows"]] == ["W_in", "L_in", "area"]
+
+    # A load field the load needs is refused by its name, as is the
+    # output of a resistive load, while a diode load needs no output.
+    del values["gm_id_load"]
+    with pytest.raises(ValueError, match=r"^Load inversion needs a value\.$") as caught:
+        api.block({"block": "common_source", "values": values})
+    assert caught.value.field == "gm_id_load"
+
+    del values["V_out_dc"]
+    with pytest.raises(ValueError, match=r"^Output DC needs a value, a number in V\.$"):
+        api.block({"block": "common_source",
+                   "values": {**values, "load": "resistive"}})
+
+    assert api.block({"block": "common_source", "values": {
+        **values, "load": "diode", "gm_id_load": 10.0,
+    }})["sections"]
+
+
+def test_the_device_headings_and_the_tables_of_a_result():
+    assert '.panel h4 .role::before { content: "\\00b7  "; }' in PAGE
+    assert "\\2014" not in PAGE
+    assert "table.calc, table.env { table-layout: fixed; }" in PAGE
+    assert '<th class="num">spread</th>' in PAGE
+
+
+def test_the_footer_names_the_corner_its_widths_are_at():
+    assert "` at the nominal corner, ${escapeHtml(STATE.nominal)}`" in PAGE
+
+
+def test_a_zero_size_is_not_said_to_be_a_slip_of_the_scale(api):
+    lut = api.session.lut("nfet")
+    rows = [
+        {"var": "VDS", "value": f"{lut.VDS[2]:.4g}"}, {"var": "VSB", "value": "0"},
+        {"var": "gm/ID", "value": "10"}, {"var": "L", "value": f"{lut.L[1]:.4g}"},
+        {"var": "ID", "value": "0"},
+    ]
+
+    message = api.plan({"device": "nfet", "rows": rows})["problems"][0]["message"]
+
+    assert message.startswith("ID = 0 is outside the currents")
+    assert "prefix" not in message
+
+
+def test_a_refusal_that_names_a_field_carries_it_to_the_page():
+    # The server sends the field, and the page puts the message under it.
+    import inspect
+
+    assert 'self._send_error(400, str(error), getattr(error, "field", None))' in (
+        inspect.getsource(Handler)
+    )
+    assert "if (body.field) error.field = body.field;" in PAGE
+    assert 'serverProblem("block-form", e);' in PAGE
+    assert 'serverProblem("corner-form", e);' in PAGE

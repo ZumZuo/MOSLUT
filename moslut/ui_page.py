@@ -155,7 +155,7 @@ PAGE = r"""<!doctype html>
     margin-left: 8px;
   }
 
-  .panel h4 .role::before { content: "\2014  "; }
+  .panel h4 .role::before { content: "\00b7  "; }
 
   /* Assumptions and warnings carry equations, so we give them more
      room and keep the symbols from crowding. */
@@ -176,6 +176,8 @@ PAGE = r"""<!doctype html>
     margin-bottom: 11px;
     font-size: 15px;
   }
+
+  .field[hidden] { display: none; }
 
   .field .name { display: block; color: var(--muted); margin-bottom: 3px; }
   .field .name label { cursor: pointer; }
@@ -258,6 +260,15 @@ PAGE = r"""<!doctype html>
   /* The length Matching chose, in the table of every length. */
   tr.chosen td { background: var(--mint-soft); color: var(--green-deep); }
 
+  /* The tables of the sections of one result share their columns, so a
+     column lines up from one section to the next whatever it holds. */
+  table.calc, table.env { table-layout: fixed; }
+  table.calc tr:first-child > :first-child { width: 40%; }
+  table.env td, table.env th { overflow-wrap: anywhere; }
+  table.env col.key { width: 30%; }
+  table.env col.at { width: 9%; }
+  table.env col.spread { width: 10%; }
+
   table.calc th {
     text-align: left;
     font-weight: normal;
@@ -265,6 +276,8 @@ PAGE = r"""<!doctype html>
     color: var(--muted);
     padding-bottom: 4px;
   }
+
+  table.calc th.num { text-align: right; }
 
   td.key .at.given  { color: var(--green); opacity: 1; }
   td.key .at.solved { color: var(--green-deep); font-style: normal; opacity: 1; }
@@ -481,12 +494,17 @@ PAGE = r"""<!doctype html>
 
   @media (max-width: 1100px) { .live.cols2 { grid-template-columns: 1fr; } }
 
-  .chart-tabs { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 12px; }
+  .chart-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-bottom: 12px; }
 
+  /* Every button of the row is the same height, whatever it holds. */
   .ctab {
     font-family: inherit;
     font-size: 14px;
     min-width: 34px;
+    height: 30px;
+    box-sizing: border-box;
+    line-height: 20px;
+    margin: 0;
     padding: 4px 10px;
     border: 1px solid var(--mint-line);
     border-radius: 2px;
@@ -538,6 +556,18 @@ PAGE = r"""<!doctype html>
   }
 
   .field .rowmsg { margin: 3px 0 0; }
+
+  /* How a value field's number was read, in SI form with its unit. */
+  .readas {
+    display: block;
+    margin: -3px 0 6px;
+    font-size: 12.5px;
+    line-height: 1.35;
+    color: var(--green);
+  }
+
+  .field .readas { margin: 3px 0 0; }
+  .readas.wrong { color: var(--error); }
 
   input.wrong { border-color: var(--error); }
 
@@ -1000,7 +1030,12 @@ async function api(action, payload) {
 
   const body = await response.json();
 
-  if (!response.ok) throw new Error(body.error || "request failed");
+  if (!response.ok) {
+    // A refusal that belongs to one field of a form names it.
+    const error = new Error(body.error || "request failed");
+    if (body.field) error.field = body.field;
+    throw error;
+  }
 
   return body;
 }
@@ -1017,7 +1052,27 @@ function helpButton(key, label) {
     ` aria-label="About ${escapeHtml(label)}" aria-expanded="false">i</button>`;
 }
 
+// A field that only some choices of another use (the load's own fields
+// of the common-source stage) says which, and showWhen() hides it for
+// the rest.
 function field(f) {
+  const html = fieldMarkup(f);
+  if (!f.when) return html;
+  const [[choice, chosen]] = Object.entries(f.when);
+  return html.replace('<div class="field">',
+    `<div class="field" data-when="${escapeHtml(choice)}" data-when-in="${escapeHtml(chosen.join(" "))}">`);
+}
+
+// A hidden field is neither shown, checked nor sent.
+function showWhen(container) {
+  const scope = el(container);
+  scope.querySelectorAll("[data-when]").forEach(node => {
+    const choice = scope.querySelector(`select[data-name="${node.dataset.when}"]`);
+    node.hidden = Boolean(choice) && !node.dataset.whenIn.split(" ").includes(choice.value);
+  });
+}
+
+function fieldMarkup(f) {
   const id = "field-" + (++FIELD_SEQ);
   // A block form gives its unit as the page writes it (µA for uA).
   const unitText = f.unit_label || f.unit;
@@ -1031,8 +1086,11 @@ function field(f) {
     const chosen = f.type === "choices"
       ? (f.default || []) : [f.default];
 
+    // An option may be shown in words of its own (current source for
+    // current_source), and is sent as its value.
+    const words = o => (f.labels && f.labels[o]) || o;
     const opts = f.options.map(o =>
-      `<option value="${escapeHtml(o)}"${chosen.includes(o) ? " selected" : ""}>${escapeHtml(o)}</option>`).join("");
+      `<option value="${escapeHtml(o)}"${chosen.includes(o) ? " selected" : ""}>${escapeHtml(words(o))}</option>`).join("");
 
     const many = f.type === "choices"
       ? ` multiple size="${Math.min(9, Math.max(4, f.options.length))}"` : "";
@@ -1043,8 +1101,12 @@ function field(f) {
 
   if (f.type === "text") {
     const hold = f.placeholder ? ` placeholder="${f.placeholder}"` : "";
+    // A text field of a number (VDS, VSB) says its unit, and its value
+    // is read as it is typed.
+    const reads = f.reads !== undefined
+      ? ` data-reads="${escapeHtml(f.reads)}" data-label="${escapeHtml(f.label)}"` : "";
     return `<div class="field">${name}
-      <input type="text" id="${id}" data-name="${f.name}" value="${f.default || ""}"${hold}>${hint}</div>`;
+      <input type="text" id="${id}" data-name="${f.name}" value="${f.default || ""}"${hold}${reads}>${hint}</div>`;
   }
 
   if (f.type === "slot") {
@@ -1069,59 +1131,108 @@ function field(f) {
       </div>${hint}</div>`;
   }
 
-  // What a number field needs is kept on it, so that what the browser
-  // can't read as a number, or a blank the block can't do without, is
-  // refused under the field before anything is asked (see numberProblems).
-  const step = f.step || "any";
+  // What a number field needs is kept on it, so that what can't be read
+  // as a number, or a blank the block can't do without, is refused under
+  // the field before anything is asked (see numberProblems). A plain
+  // number is in the field's own unit (40 in µA), and one with a prefix
+  // or a unit is in SI units (40u, 40uA), which si_unit and si_scale say.
   const example = f.default === undefined || f.default === null ? "" : f.default;
+  const siUnit = f.si_unit === undefined ? (f.unit || "") : f.si_unit;
+  const scale = f.si_scale === undefined ? 1 : f.si_scale;
   return `<div class="field">${name}
-    <input type="number" id="${id}" step="${step}" data-name="${f.name}" value="${example}"
+    <input type="text" inputmode="decimal" id="${id}" data-name="${f.name}" value="${example}"
+      class="numfield" data-reads="${escapeHtml(siUnit)}" data-scale="${scale}"
       data-label="${escapeHtml(f.label)}" data-unit="${escapeHtml(unitText || "")}"
       data-example="${escapeHtml(String(example))}"${f.required ? " data-required" : ""}>${hint}</div>`;
 }
 
-// What is wrong with each number field of a form, said under it, where
-// the browser hands a field it can't read as a number (40u, 2% or 1e) to
-// the page as a blank. It gives the messages, none when there is
-// nothing to say.
+// The prefix a field's own unit carries (u for µA), for its example.
+function scalePrefix(scale) {
+  const found = numberTable().prefixes.find(([, factor]) => Math.abs(factor / scale - 1) < 1e-9);
+  return found ? found[0] : "";
+}
+
+// How a number field of a form is typed, which its refusal says.
+function numberHow(input) {
+  const unit = input.dataset.unit;
+  const si = input.dataset.reads;
+  const example = input.dataset.example || "1";
+  if (!si) return `a number, such as ${example}`;
+  const scale = Number(input.dataset.scale || 1);
+  const own = unit ? ` in ${unit}` : "";
+  return `a number${own}, such as ${example}, or one with a prefix or the unit ${si}, ` +
+    `such as ${example}${scalePrefix(scale)}${si}`;
+}
+
+// What is wrong with each number field of a form, said under it: a
+// value that can't be read, or of the wrong unit, and a blank the block
+// can't do without. It gives the messages, none when there is nothing
+// to say, and a hidden field (a load's own) is not checked.
 function numberProblems(container) {
   const scope = el(container);
-  scope.querySelectorAll('input[type="number"]').forEach(clearNumberProblem);
+  // A note the server put under an inversion field goes as well, as the
+  // form is asked again.
+  scope.querySelectorAll("input.numfield, .slot input").forEach(clearNumberProblem);
+  const fields = Array.from(scope.querySelectorAll("input.numfield"))
+    .filter(input => !input.closest(".field[hidden]"));
 
   const said = [];
 
-  scope.querySelectorAll('input[type="number"]').forEach(input => {
-    const unread = input.validity && input.validity.badInput;
-    const blank = !unread && input.value.trim() === "" && input.hasAttribute("data-required");
-    if (!unread && !blank) return;
+  fields.forEach(input => {
+    const text = input.value.trim();
+    let message = null;
 
-    const unit = input.dataset.unit ? ` in ${input.dataset.unit}` : "";
-    const example = input.dataset.example ? `, such as ${input.dataset.example}` : "";
-    const message = unread
-      ? `${input.dataset.label} is a plain number${unit}${example}, without a suffix or a unit.`
-      : `${input.dataset.label} needs a value, a plain number${unit}${example}.`;
+    if (!text) {
+      if (input.hasAttribute("data-required")) {
+        message = `${input.dataset.label} needs a value, ${numberHow(input)}.`;
+      }
+    } else {
+      try {
+        readField(input, readingOf(input));
+      } catch (e) {
+        message = e.message.startsWith(input.dataset.label) ? e.message
+          : `'${text}' is not a number. ${input.dataset.label} is ${numberHow(input)}.`;
+      }
+    }
 
-    input.classList.add("wrong");
-    input.setAttribute("aria-invalid", "true");
-    const note = document.createElement("span");
-    note.className = "rowmsg numbermsg";
-    note.id = input.id + "-problem";
-    note.textContent = message;
-    input.setAttribute("aria-describedby", note.id);
-    input.insertAdjacentElement("afterend", note);
-    said.push(message);
+    if (message) said.push(fieldProblem(input, message));
   });
 
   return said;
 }
 
+// A message under a field, which marks it until it is typed into again.
+function fieldProblem(input, message) {
+  const anchor = input.closest(".slot") || input;
+  input.classList.add("wrong");
+  input.setAttribute("aria-invalid", "true");
+  const note = document.createElement("span");
+  note.className = "rowmsg numbermsg";
+  note.id = input.id + "-problem";
+  note.textContent = message;
+  input.setAttribute("aria-describedby", note.id);
+  anchor.insertAdjacentElement("afterend", note);
+  return message;
+}
+
 // A field's note goes as soon as it is typed into again.
 function clearNumberProblem(input) {
-  const note = input.nextElementSibling;
+  const anchor = input.closest(".slot") || input;
+  const note = anchor.nextElementSibling;
   if (note && note.classList.contains("numbermsg")) note.remove();
   input.classList.remove("wrong");
   input.removeAttribute("aria-invalid");
   input.removeAttribute("aria-describedby");
+}
+
+// A refusal of the server that names a field of the form (a V* the
+// tables don't reach, or a blank inversion) goes under that field too.
+function serverProblem(form, error) {
+  if (!error.field) return;
+  const input = el(form).querySelector(`input[data-name="${error.field}"]`);
+  if (!input) return;
+  clearNumberProblem(input);
+  fieldProblem(input, error.message);
 }
 
 function form(container, fields) {
@@ -1131,6 +1242,7 @@ function form(container, fields) {
 function readForm(container) {
   const values = {};
   el(container).querySelectorAll("[data-name]").forEach(node => {
+    if (node.closest(".field[hidden]")) return;
     // A multiple select answers with every option picked, not one.
     values[node.dataset.name] = node.multiple
       ? Array.from(node.selectedOptions).map(o => o.value)
@@ -1313,9 +1425,9 @@ const EXPRESSIONS_HINT = "Only reported at the result, not set.";
 // operating point needs both of them and neither is a fact to choose.
 function biasLine(VDS, tab) {
   return `<h3 class="charts">Bias</h3><div class="bias">` +
-    field({name: "VDS", label: "VDS", unit: "V", type: "text",
+    field({name: "VDS", label: "VDS", unit: "V", type: "text", reads: "V",
            default: String(VDS), placeholder: "value", help: tab + ".VDS"}) +
-    field({name: "VSB", label: "VSB", unit: "V", type: "text",
+    field({name: "VSB", label: "VSB", unit: "V", type: "text", reads: "V",
            default: "0", placeholder: "value", help: tab + ".VSB"}) + `</div>`;
 }
 
@@ -1362,6 +1474,7 @@ function buildForms() {
         if (event.target.closest('[data-name="device"]')) {
           el(box).innerHTML =
             factRows(readRows(box), event.target.value, tab === "match");
+          readAll(box);
         } else if (event.target.matches("[data-var]")) {
           quantityChanged(event.target);
         }
@@ -1369,6 +1482,7 @@ function buildForms() {
       });
       el(f).addEventListener("input", () => askPlan(tab));
       askPlan(tab);
+      readAll(f);
     });
 
   initPlotTab(STATE.slot_variables || [], d, {
@@ -1385,6 +1499,21 @@ function buildForms() {
 
   renderBlockForm();
   renderCornerForm();
+
+  // An inversion field whose chooser is changed starts empty, as the
+  // value it held was for the other (gm/ID = 15 is not a V* of 15 V), as
+  // a row does when its quantity is changed.
+  ["block-form", "corner-form"].forEach(id => {
+    el(id).addEventListener("change", event => {
+      if (event.target.matches("select[data-name]")) showWhen(id);
+      const chooser = event.target.closest(".slot > select");
+      if (!chooser) return;
+      const input = chooser.parentElement.querySelector("input");
+      input.value = "";
+      input.dispatchEvent(new Event("input", {bubbles: true}));
+      input.focus();
+    });
+  });
 }
 
 // A block's fields take their help from the server by the block's name
@@ -1398,12 +1527,16 @@ function renderBlockForm() {
   parkHelp();
   const name = el("block-pick").value;
   el("block-form").innerHTML = blockFields(name) + cornerField();
+  showWhen("block-form");
+  readAll("block-form");
 }
 
 function renderCornerForm() {
   parkHelp();
   const name = el("corner-pick").value;
   el("corner-form").innerHTML = blockFields(name);
+  showWhen("corner-form");
+  readAll("corner-form");
 }
 
 /* ---------------------------------------------------------------- */
@@ -1670,7 +1803,7 @@ function showRowProblems(form, box, problems) {
   // A number field's own note (see numberProblems) is not the plan's.
   const scope = el(form);
   scope.querySelectorAll(".rowmsg:not(.numbermsg)").forEach(node => node.remove());
-  scope.querySelectorAll('input.wrong:not([type="number"])').forEach(
+  scope.querySelectorAll('input.wrong:not(.numfield)').forEach(
     node => node.classList.remove("wrong"));
 
   problems.forEach(problem => {
@@ -1724,7 +1857,7 @@ function report(r) {
 
   const head = multi
     ? `<tr><th></th>` + r.columns.map(c => `<th>${c}</th>`).join("") +
-      (r.ratio ? `<th>${r.ratio}</th>` : "") + `</tr>`
+      (r.ratio ? `<th class="num">${r.ratio}</th>` : "") + `</tr>`
     : "";
 
   const table = list => `<table class="calc">${head}` + list.map(x => {
@@ -1794,7 +1927,7 @@ async function runBlock() {
 
     el("block-out").innerHTML = html + messages(r);
     settled("block-out", true);
-  } catch (e) { fail("block-out", e); }
+  } catch (e) { serverProblem("block-form", e); fail("block-out", e); }
 }
 
 // ----------------------------------------------------------------------
@@ -1848,13 +1981,224 @@ function eng(value) {
   return value.toExponential(2);
 }
 
-// The inverse of eng(): "3.5u" -> 3.5e-6, "817m" -> 0.817.
+// ----------------------------------------------------------------------
+// Numbers, units and prefixes
+//
+// A value is a number with an optional SPICE prefix and an optional
+// unit, which has to be its quantity's own (100u, 100uA, 2mm). The
+// prefixes and the units come from the server (moslut.scales), which
+// reads every number with the same table, so the page takes what the
+// server takes, and readNumber() follows scales.read() step for step.
+// ----------------------------------------------------------------------
+
+function numberTable() {
+  return (STATE && STATE.numbers) || {prefixes: [], units: {}};
+}
+
+// The suffix a prefix is typed as, by its letter in lower case.
+function prefixLetters() {
+  const letters = {"µ": "u", "μ": "u"};
+  numberTable().prefixes.forEach(([suffix]) => {
+    if (suffix.length === 1) letters[suffix.toLowerCase()] = suffix;
+  });
+  return letters;
+}
+
+function prefixFactor(suffix) {
+  const found = numberTable().prefixes.find(([one]) => one === suffix);
+  return found ? found[1] : 1;
+}
+
+function unitSpellings() {
+  const spellings = {};
+  Object.entries(numberTable().units).forEach(([unit, [, names]]) =>
+    names.forEach(name => { spellings[name.toLowerCase()] = unit; }));
+  return spellings;
+}
+
+// What follows a number, as [suffix, unit], or null when it is neither,
+// in the same order of rules as scales._tail().
+function numberTail(tail) {
+  if (tail === "") return ["", null];
+  if (tail === "A" || tail === "F") return ["", tail];
+  const low = tail.toLowerCase();
+  const letters = prefixLetters();
+  const spellings = unitSpellings();
+  if (low === "meg") return ["Meg", null];
+  if (tail.length === 1 && letters[low]) return [letters[low], null];
+  if (spellings[low] !== undefined) return ["", spellings[low]];
+  if (low.startsWith("meg") && spellings[low.slice(3)] !== undefined) {
+    return ["Meg", spellings[low.slice(3)]];
+  }
+  if (letters[low[0]] && spellings[low.slice(1)] !== undefined) {
+    return [letters[low[0]], spellings[low.slice(1)]];
+  }
+  return null;
+}
+
+// One typed number in its parts, {digits, exponent, suffix, unit}, or
+// null, as scales.split() gives them.
+function splitNumber(text) {
+  const m = String(text).match(/^\s*\+?(-?(?:\d+\.?\d*|\.\d+))(?:[eE]([-+]?\d+))?\s*(.*?)\s*$/);
+  if (!m) return null;
+  const tail = numberTail(m[3]);
+  if (!tail) return null;
+  return {digits: m[1].replace(/\.$/, ""), exponent: m[2] ? Number(m[2]) : 0,
+          suffix: tail[0], unit: tail[1]};
+}
+
+function unitExample(unit) {
+  const found = numberTable().units[unit] || numberTable().units[""] || ["", [], "50"];
+  const [, spellings, example] = found;
+  if (!spellings.length || unit === "1/V") return example;
+  return `${example} or ${example}${spellings[0]}`;
+}
+
+// The SI value of one typed number, where a unit, when one is typed, has
+// to be `unit` (null takes any). It throws with the server's words.
+function readNumber(text, unit, name) {
+  const parts = splitNumber(text);
+  const what = name || "This value";
+
+  if (!parts) {
+    throw new Error(`'${String(text).trim()}' is not a number. A value is digits with ` +
+      `an optional prefix and unit, such as ${unit === null || unit === undefined
+        ? "100u or 100uA" : unitExample(unit)}.`);
+  }
+
+  if (unit !== null && unit !== undefined && parts.unit !== null && parts.unit !== unit) {
+    if (unit === "") throw new Error(`${what} is a ratio, so it takes no unit, not ${parts.unit}.`);
+    if (unit === "1/V") throw new Error(`${what} is in 1/V, not ${parts.unit}.`);
+    const kind = (numberTable().units[unit] || ["of its own kind"])[0];
+    throw new Error(`${what} is ${kind}, so its unit is ${unit}, not ${parts.unit}.`);
+  }
+
+  return Number(`${parts.digits}e${parts.exponent}`) * prefixFactor(parts.suffix);
+}
+
+// The inverse of eng(): "3.5u" -> 3.5e-6, "817m" -> 0.817, and NaN for
+// what isn't a number.
 function parseEng(text) {
-  const m = String(text).trim().match(/^([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)\s*(meg|[tgkmunµpfa])?$/i);
-  if (!m) return NaN;
-  const scale = {t: 1e12, g: 1e9, meg: 1e6, k: 1e3, m: 1e-3, u: 1e-6, "µ": 1e-6,
-                 n: 1e-9, p: 1e-12, f: 1e-15, a: 1e-18};
-  return Number(m[1]) * (m[2] ? scale[m[2].toLowerCase()] : 1);
+  try { return readNumber(text, null); } catch (e) { return NaN; }
+}
+
+// A value in SI form with the prefix that suits it and its unit, as
+// scales.read_as() writes it: 100 µA, 2 mm, 15 V⁻¹.
+function readOne(value, unit) {
+  const figures = v => String(Number((v + 0).toPrecision(4)));
+  if (unit === "1/V") return `${figures(value)} V⁻¹`;
+  if (unit === "") return figures(value);
+  if (unit === "%") return `${figures(value)} %`;
+  if (value === 0 || !isFinite(value)) return `${figures(value)} ${unit}`;
+  const scale = [["", 1, ""]].concat(numberTable().prefixes.map(([s, f, si]) => [s, f, si]))
+    .sort((a, b) => b[1] - a[1]);
+  for (const [, factor, si] of scale) {
+    if (Math.abs(value) >= factor * (1 - 1e-9)) {
+      return `${figures(value / factor)} ${si}${unit}`;
+    }
+  }
+  return `${figures(value)} ${unit}`;
+}
+
+// The unit a value field takes: its own, given with the field, the
+// unit of the quantity its row names, or V or 1/V for an inversion
+// field as its chooser says. Null for a field that is no number.
+const ROW_UNITS = {"gm/ID": "1/V", "V*": "V", VGS: "V", VDS: "V", VSB: "V",
+                   L: "m", W: "m", ID: "A"};
+
+function unitOfQuantity(quantity) {
+  if (!quantity) return null;
+  const found = HELP && HELP.quantities[quantity];
+  if (found) return found.unit;
+  return ROW_UNITS[quantity] !== undefined ? ROW_UNITS[quantity] : null;
+}
+
+function readingOf(input) {
+  if (input.dataset.reads !== undefined) {
+    return {unit: input.dataset.reads, name: input.dataset.label,
+            scale: Number(input.dataset.scale || 1)};
+  }
+  const slot = input.closest(".slot");
+  if (slot) {
+    const vstar = slot.querySelector("select").value === "V*";
+    return {unit: vstar ? "V" : "1/V", name: vstar ? "V*" : "gm/ID", scale: 1};
+  }
+  if (input.dataset.val !== undefined) {
+    const box = input.closest(".oprow").parentElement;
+    const select = box.querySelector(`[data-var="${input.dataset.val}"]`);
+    const unit = unitOfQuantity(select && select.value);
+    return unit === null ? null : {unit, name: select.value, scale: 1, row: true};
+  }
+  return null;
+}
+
+// What a field holds, read: [values, joined by] or a thrown message.
+// A number with neither a prefix nor a unit in a field with a unit of
+// its own (40 in a field in µA) is in that unit.
+function readField(input, how) {
+  const text = input.value.trim();
+  const one = part => {
+    const value = readNumber(part, how.unit, how.name);
+    const parts = splitNumber(part);
+    return parts.suffix === "" && parts.unit === null ? value * how.scale : value;
+  };
+  if (text.includes(":")) return [text.split(":").map(p => p.trim()).filter(Boolean).map(one), " to "];
+  if (/[,;]/.test(text)) return [text.split(/[,;]+/).map(p => p.trim()).filter(Boolean).map(one), ", "];
+  return [[one(text)], ""];
+}
+
+// The line under a value field that says how what is typed was read,
+// such as "read as 100 µA", so that a reading nobody meant (2 m for a
+// width of 2) is seen before anything is asked. On a row of Operating
+// point or Matching, a value that can't be read is said by the line
+// under the rows' own message, so this line then says nothing.
+function showReading(input) {
+  const how = readingOf(input);
+  const anchor = input.closest(".slot") || (input.dataset.val !== undefined
+    ? input.closest(".oprow") : input);
+  let line = anchor.parentElement.querySelector(`:scope > .readas[data-for="${readasKey(input)}"]`);
+
+  const text = input.value.trim();
+  let said = "";
+  let wrong = false;
+
+  if (how && text && !input.disabled) {
+    try {
+      const [values, joined] = readField(input, how);
+      said = "read as " + values.map(v => readOne(v, how.unit)).join(joined);
+    } catch (e) {
+      const planned = how.row && input.closest("#op-rows, #match-rows");
+      said = planned ? "" : e.message;
+      wrong = true;
+    }
+  }
+
+  if (!said) { if (line) line.remove(); return; }
+
+  if (!line) {
+    line = document.createElement("span");
+    line.dataset.for = readasKey(input);
+    line.setAttribute("aria-live", "polite");
+    // After the field and any note under it.
+    let after = anchor;
+    while (after.nextElementSibling && after.nextElementSibling.classList.contains("numbermsg")) {
+      after = after.nextElementSibling;
+    }
+    after.insertAdjacentElement("afterend", line);
+  }
+  line.className = "readas" + (wrong ? " wrong" : "");
+  line.textContent = said;
+}
+
+function readasKey(input) {
+  return input.id || ("row-" + input.dataset.val);
+}
+
+// Every value field of a container, read again, as after it is drawn.
+function readAll(container) {
+  const scope = el(container);
+  if (!scope) return;
+  scope.querySelectorAll("input[data-reads], .slot input, input[data-val]").forEach(showReading);
 }
 
 // A number a row currently holds for a variable, or null.
@@ -2019,11 +2363,14 @@ function renderPlotTab() {
 function renderChartTabs() {
   el("chart-tabs").innerHTML =
     CHARTS.map((c, i) =>
-      `<button class="ctab${i === CURRENT ? " on" : ""}" data-tab="${i}">${i + 1}</button>`
+      `<button type="button" class="ctab${i === CURRENT ? " on" : ""}" data-tab="${i}"` +
+      ` aria-label="Chart ${i + 1}" aria-pressed="${i === CURRENT}">${i + 1}</button>`
     ).join("") +
-    `<button class="ctab add" data-tab="add" title="a new chart, with this one's settings">+</button>` +
+    `<button type="button" class="ctab add" data-tab="add" aria-label="Add a chart"` +
+    ` title="a new chart, with this one's rows and without its traces">+</button>` +
     (CHARTS.length > 1
-      ? `<button class="ctab drop" data-tab="drop">remove ${CURRENT + 1}</button>` : "");
+      ? `<button type="button" class="ctab drop" data-tab="drop"` +
+        ` aria-label="Remove chart ${CURRENT + 1}">remove ${CURRENT + 1}</button>` : "");
 }
 
 // The groups of a chart row's dropdown: what sets the gate, the length,
@@ -2031,14 +2378,19 @@ function renderChartTabs() {
 // every other quantity, which only low:high puts on the x axis.
 const CHART_GROUPS = [
   ["gate", "sets the gate"], ["length", "sets the length"],
-  ["width", "sets the size"], ["bias", "a bias"],
+  ["width", "sets the width"], ["bias", "a bias"],
 ];
 
 function renderChartForm() {
   parkHelp();
   const c = chart();
 
-  const others = quantitiesFor(c.device).filter(q => !SLOT_VARIABLES.includes(q));
+  // gm_id and vstar are the tables' names for gm/ID and V*, which the
+  // rows already offer as setting the gate, so they are not offered
+  // again for the x axis, while the Quantities list keeps them as traces.
+  const twins = ["gm_id", "vstar"];
+  const others = quantitiesFor(c.device).filter(
+    q => !SLOT_VARIABLES.includes(q) && !twins.includes(q));
 
   const option = (v, current) =>
     `<option value="${escapeHtml(v)}"${v === current ? " selected" : ""}>${optionText(v)}</option>`;
@@ -2072,6 +2424,7 @@ function renderChartForm() {
            options: ["nfet", "pfet", "both"], default: c.device, help: "plot.device"}) +
     `<h3 class="charts">Operating point${helpButton("plot.rows", "Operating point")}</h3>
      <div id="oprows">${rows}</div>`;
+  readAll("chart-form");
 }
 
 function renderTraces() {
@@ -2860,10 +3213,13 @@ function makeChart(host, panel) {
 function renderFigure(id, r, columns) {
   const host = el(id);
 
+  // A chart with no trace is left out, and says so above the rest.
+  const leftOut = (r.left_out || []).map(n => `<p class="plotnote">${escapeHtml(n)}</p>`).join("");
+
   host.innerHTML = "";
 
   if (!r.chart || !r.chart.panels || !r.chart.panels.length) {
-    host.innerHTML = `<img class="plot" src="data:image/png;base64,${r.png}">` +
+    host.innerHTML = leftOut + `<img class="plot" src="data:image/png;base64,${r.png}">` +
       (r.notes || []).map(n => `<p class="plotnote">${n}</p>`).join("");
     return;
   }
@@ -2887,6 +3243,7 @@ function renderFigure(id, r, columns) {
   img.src = "data:image/png;base64," + r.png;
   img.hidden = true;
 
+  host.insertAdjacentHTML("beforeend", leftOut);
   host.appendChild(bar);
   host.appendChild(live);
   host.appendChild(img);
@@ -2993,8 +3350,10 @@ async function runCorners() {
 
     html += r.sections.map(sec => {
       const body =
-        `<table><tr><th>metric</th><th>min</th><th>at</th><th>nominal</th>
-         <th>max</th><th>at</th><th>spread</th></tr>` +
+        `<table class="env"><colgroup><col class="key"><col><col class="at"><col>
+         <col><col class="at"><col class="spread"></colgroup>
+         <tr><th>metric</th><th>min</th><th>at</th><th>nominal</th>
+         <th>max</th><th>at</th><th class="num">spread</th></tr>` +
         sec.rows.map(x => {
           // A row that some corners could not give is taken over the
           // others only.
@@ -3025,7 +3384,7 @@ async function runCorners() {
 
     el("corner-out").innerHTML = html + messages(r);
     settled("corner-out", true);
-  } catch (e) { fail("corner-out", e); }
+  } catch (e) { serverProblem("corner-form", e); fail("corner-out", e); }
 }
 
 /* ---------------------------------------------------------------- */
@@ -3384,6 +3743,7 @@ function runExample(tab, id) {
     el(tab + "-rows").innerHTML = factRows(
       x.rows.map(([name, value]) => ({var: name, value: fill(value)})),
       x.form.device, matching);
+    readAll(tab + "-form");
 
     showTab(tab);
     window.scrollTo(0, 0);
@@ -3402,6 +3762,8 @@ function runExample(tab, id) {
       const node = el(tab + "-form").querySelector(`[data-name="${name}"]`);
       if (node) node.value = fill(value);
     });
+    showWhen(tab + "-form");
+    readAll(tab + "-form");
 
     showTab(tab);
     window.scrollTo(0, 0);
@@ -3460,9 +3822,28 @@ async function boot() {
   history.scrollRestoration = "manual";
   window.addEventListener("popstate", event => walkHistory(event.state));
 
+  // A field typed into loses its note, and says again how it is read.
   document.addEventListener("input", event => {
-    if (event.target.matches && event.target.matches('input[type="number"].wrong')) {
-      clearNumberProblem(event.target);
+    const target = event.target;
+    if (!target.matches || !target.matches("input")) return;
+    if (target.matches("input.wrong") && (target.matches(".numfield") || target.closest(".slot"))) {
+      clearNumberProblem(target);
+    }
+    showReading(target);
+  });
+
+  // A row's quantity or an inversion field's chooser changes what its
+  // value is read in, and the handlers of the forms, which fill or
+  // empty the value, have run by the time this one does.
+  document.addEventListener("change", event => {
+    const select = event.target;
+    if (!select.matches || !select.matches("select")) return;
+    if (select.dataset.var !== undefined) {
+      const box = select.closest(".oprow");
+      const input = box && box.querySelector("[data-val]");
+      if (input) showReading(input);
+    } else if (select.closest(".slot")) {
+      showReading(select.closest(".slot").querySelector("input"));
     }
   });
 
@@ -3537,12 +3918,18 @@ async function boot() {
 
   const um = value => `${(value * 1e6).toFixed(3)} &micro;m`;
 
+  // The widths are those of the nominal corner, which the footer names
+  // when there are others, as the effective width may differ between
+  // corners while a result is always worked out at its own.
+  const atCorner = STATE.corners.length > 1
+    ? ` at the nominal corner, ${escapeHtml(STATE.nominal)}` : "";
+
   el("footer").innerHTML =
     (n.W === p.W
       ? `W drawn ${um(n.W)}, effective ${um(n.W_eff)} (NFET) and ` +
-        `${um(p.W_eff)} (PFET). `
+        `${um(p.W_eff)} (PFET)${atCorner}. `
       : `W drawn ${um(n.W)} (NFET) and ${um(p.W)} (PFET), effective ` +
-        `${um(n.W_eff)} and ${um(p.W_eff)}. `) +
+        `${um(n.W_eff)} and ${um(p.W_eff)}${atCorner}. `) +
     mismatchText(STATE.constants) +
     `Tables in ${escapeHtml(STATE.data_dir)}.`;
 

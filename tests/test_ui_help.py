@@ -19,7 +19,7 @@ import pytest
 
 from conftest import MINIMAL_ARRAYS, PELGROM, write_lut, write_reduced_lut
 
-from moslut import calculator, database, synthetic, ui_help
+from moslut import calculator, database, scales, synthetic, ui_help
 from moslut.design import DesignKit, check_saturation
 from moslut.lut import MOSLUT
 from moslut.ui import (
@@ -138,7 +138,9 @@ def test_a_block_field_takes_its_unit_and_example_from_its_form(api):
 
     assert fields["block.ota_5t.ID_tail"]["unit"] == "µA"
     assert f"{tail['default']:g}" in fields["block.ota_5t.ID_tail"]["example"]
-    assert "plain number" in fields["block.ota_5t.ID_tail"]["typing"]
+    assert "A number in the unit beside the name" in (
+        fields["block.ota_5t.ID_tail"]["typing"]
+    )
     assert "V*" in fields["block.ota_5t.gm_id_in"]["typing"]
 
 
@@ -617,11 +619,11 @@ def test_the_guide_quotes_the_messages_of_the_rows_as_they_read(demo):
     assert _message("too-few") in plan(("gm/ID", "15"), ("ID", "100u"))
     assert _message("outside") in plan(("gm/ID", "15"), ("L", "20u"), ("ID", "1u"))
     assert _message("scale") in plan(("gm/ID", "15"), ("L", "1u"), ("W", "2"))
-    assert _message("unit") in plan(("gm/ID", "15"), ("L", "1um"), ("ID", "1u"))
+    assert _message("unit") in plan(("gm/ID", "15"), ("L", "1uA"), ("ID", "1u"))
 
     assert _message("unreached") in refused(demo.calculate, {
         "device": "nfet",
-        "rows": _rows(("gm/ID", "15"), ("gm_gds", "50"), ("ID", "10u")),
+        "rows": _rows(("gm/ID", "15"), ("gm_gds", "5000"), ("ID", "10u")),
     })
     assert _message("report") in refused(demo.calculate, {
         "device": "nfet", "expressions": "2*ID/gm = 5",
@@ -661,8 +663,18 @@ def test_the_guide_quotes_the_other_messages_as_they_read(
 
     # The page refuses a field it can't read before it asks, in the
     # words of numberProblems().
-    assert _message("plain").startswith("Tail current is a plain number in µA")
-    assert "is a plain number${unit}${example}, without a suffix or a unit." in PAGE
+    assert _message("plain").startswith(
+        "'40x' is not a number. Tail current is a number in µA, such as 20, "
+        "or one with a prefix or the unit A, such as 20uA."
+    )
+    assert (
+        "`'${text}' is not a number. ${input.dataset.label} is "
+        "${numberHow(input)}.`"
+    ) in PAGE
+    assert (
+        "`a number${own}, such as ${example}, or one with a prefix or the "
+        "unit ${si}, ` +\n    `such as ${example}${scalePrefix(scale)}${si}`"
+    ) in PAGE
     assert _set_aside_summary(2, "data", older=True) == _message("set-aside")
 
     with pytest.raises(ValueError, match=re.escape(_message("no-tables"))):
@@ -701,3 +713,84 @@ def test_the_help_lists_are_gone_and_each_tab_opens_with_one_line():
     assert 'class="help"' not in PAGE
     assert "How to use this tab" not in PAGE
     assert PAGE.count('<p class="lead">') == 5
+
+
+# ----------------------------------------------------------------------
+# Numbers, units and prefixes
+# ----------------------------------------------------------------------
+
+def test_the_guide_gives_the_parser_s_own_prefixes_and_units():
+    section = dict((key, text) for key, _, text in ui_help.GUIDE)["units"]
+
+    # Every prefix and every unit of the parser's table is in it, with
+    # M as milli and Meg as mega.
+    for suffix, prefix, name, _ in scales.prefix_table():
+        assert f"<td><code>{suffix}</code></td><td>{prefix}</td><td>{name}</td>" in section
+    for kind, spellings, _ in scales.UNITS.values():
+        assert kind[0].upper() + kind[1:] in section
+        for spelling in spellings:
+            assert f"<code>{html.escape(spelling)}</code>" in section
+    assert "M is\nmilli as m is" in section
+    assert "<code>Meg</code>" in section
+    assert "<code>2e-6</code>" in section
+
+    # Its examples are read by the parser as the section is made.
+    for typed, name, unit in ui_help._NUMBER_EXAMPLES:
+        said = scales.read_as([scales.read(typed, unit, name)], unit)
+        assert f"<td><code>{html.escape(typed)}</code></td><td>{html.escape(name)}</td>" \
+            f"<td>{html.escape(said)}</td>" in section
+    assert "ID is a current, so its unit is A, not V." in section
+
+
+def test_every_number_field_s_note_says_its_unit_and_that_a_prefix_scales_it(api):
+    fields = api.help({})["fields"]
+
+    for key, found in fields.items():
+        typing = found["typing"]
+
+        if key.startswith("block.") and "inversion" not in typing and (
+            found["unit"]
+        ):
+            assert "prefix" in typing, key
+
+    for key in ("op.VDS", "op.VSB", "match.VDS", "match.VSB", "op.rows",
+                "match.rows", "plot.rows"):
+        assert "prefix scales it" in fields[key]["typing"], key
+        assert 'href="#guide-units"' in fields[key]["typing"], key
+
+
+def test_the_page_reads_numbers_with_the_server_s_table_and_rules():
+    # The page has no table of its own, and follows scales._tail().
+    assert "STATE.numbers" in PAGE
+    assert 'if (tail === "A" || tail === "F") return ["", tail];' in PAGE
+    assert 'if (low === "meg") return ["Meg", null];' in PAGE
+    assert "throw new Error(`${what} is ${kind}, so its unit is ${unit}, not ${parts.unit}.`);" in PAGE
+    assert "is a ratio, so it takes no unit, not ${parts.unit}." in PAGE
+
+    # A number keeps its old arithmetic, digits and exponent read as one.
+    assert "Number(`${parts.digits}e${parts.exponent}`) * prefixFactor(parts.suffix)" in PAGE
+
+
+def test_every_value_field_says_how_it_was_read_as_it_is_typed():
+    # The line is drawn on input and after every form is drawn.
+    assert 'said = "read as " + values.map(v => readOne(v, how.unit)).join(joined);' in PAGE
+    assert "showReading(target);" in PAGE
+    for form in ("block-form", "corner-form", "chart-form"):
+        assert f'readAll("{form}");' in PAGE
+    assert "readAll(f);" in PAGE and 'readAll(tab + "-form");' in PAGE
+
+    # Every kind of value field has a unit to read in.
+    assert 'reads: "V"' in PAGE
+    assert 'data-reads="${escapeHtml(siUnit)}"' in PAGE
+    assert 'return {unit: vstar ? "V" : "1/V"' in PAGE
+
+
+def test_the_page_is_sent_the_table_and_each_block_field_its_si_unit(api):
+    state = api.state({})
+
+    assert state["numbers"] == scales.table()
+
+    tail = next(f for f in state["block_forms"]["ota_5t"] if f["name"] == "ID_tail")
+    assert (tail["si_unit"], tail["si_scale"]) == ("A", 1e-6)
+    ratio = next(f for f in state["block_forms"]["current_mirror"] if f["name"] == "ratio")
+    assert (ratio["si_unit"], ratio["si_scale"]) == ("", 1.0)

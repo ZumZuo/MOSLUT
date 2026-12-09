@@ -19,7 +19,7 @@ the quantities in <code> as they are typed.
 
 import html
 
-from . import calculator, database
+from . import calculator, database, scales
 from .lut import MOSLUT
 
 
@@ -43,11 +43,23 @@ def _guide(anchor, text):
 # How a value is typed
 # ----------------------------------------------------------------------
 
+_UNITS_LINK = _guide("units", "Numbers, units and prefixes")
+
 _SPICE = (
-    "A number in SI units with an optional SPICE suffix (a, f, p, n, u, "
-    "m, k, Meg, G, T), where m and M are both milli and Meg is mega, "
-    "and nothing may follow the suffix, so 100 µA is <code>100u</code> "
-    "and not <code>100uA</code>."
+    "A voltage in V, where a prefix scales it (m is milli) and the unit "
+    "may follow it, so <code>150m</code> and <code>150mV</code> are both "
+    "150 mV, and the line under the field says how it was read. "
+    f"{_UNITS_LINK} in the Guide lists the prefixes."
+)
+
+# How a row's value is typed, which every tab with rows shares.
+_ROW_NUMBER = (
+    "its value is a number in the quantity's own unit (A for ID, m for L "
+    "and W, V for VGS and V*, 1/V for gm/ID and none for a ratio), where "
+    "a prefix scales it and the unit may follow it, so 100 µA is "
+    "<code>100u</code> or <code>100uA</code>, while <code>100</code> "
+    "alone is 100 A. The line under the row says how it was read, and "
+    f"{_UNITS_LINK} in the Guide lists the prefixes and the units."
 )
 
 TYPING = {
@@ -57,35 +69,46 @@ TYPING = {
         "per value."
     ),
     "spice one": _SPICE + " One value only, as the length is swept.",
-    "plain": "A plain number in the unit beside the name, without a suffix.",
-    "plain no unit": "A plain number, without a suffix.",
+    "plain": (
+        "A number in the unit beside the name, so <code>40</code> in a "
+        "field in µA is 40 µA, or one with a prefix or the SI unit (A, m, F "
+        "or V) after it, which is then read in SI units, so "
+        "<code>40u</code>, <code>40uA</code> and <code>0.04mA</code> are "
+        "all 40 µA. The line under the field says how it was read, and "
+        f"{_UNITS_LINK} in the Guide lists the prefixes."
+    ),
+    "percent": (
+        "A number in %, with or without the % after it, so <code>2</code> "
+        "and <code>2%</code> are both 2 %."
+    ),
+    "plain no unit": (
+        "A number, without a unit, which a prefix scales (<code>1k</code> "
+        "is 1000)."
+    ),
     "inversion": (
         "g<sub>m</sub>/I<sub>D</sub> in 1/V, or with the chooser set to "
-        "V*, V* = 2/(g<sub>m</sub>/I<sub>D</sub>) as a voltage, which takes "
-        "a suffix (<code>150m</code> is 150 mV)."
+        "V*, V* = 2/(g<sub>m</sub>/I<sub>D</sub>) as a voltage, which a "
+        "prefix scales (<code>150m</code> or <code>150mV</code> is 150 mV). "
+        "The field starts empty when the chooser is changed, and the line "
+        "under it says how it was read."
     ),
     "choice": "Chosen from the list.",
     "rows": (
         "The quantity is chosen in the dropdown, which groups the "
-        "quantities by what they set, and its value is typed in SI units "
-        "with a SPICE suffix (<code>10u</code>, <code>817m</code>, "
-        "<code>1.5Meg</code>), where nothing may follow the suffix, so "
-        "100 µA is <code>100u</code> and not <code>100uA</code>. One row may hold a comma list, which gives "
-        "one column per value, and spare or empty rows are not used."
+        "quantities by what they set, and " + _ROW_NUMBER + " One row may "
+        "hold a comma list, which gives one column per value, and spare or "
+        "empty rows are not used."
     ),
     "matching rows": (
-        "The quantity is chosen in the dropdown and its value is typed in "
-        "SI units with a SPICE suffix, where nothing may follow the suffix "
-        "(<code>20u</code>, not <code>20uA</code>), one value per row, and "
-        "spare or empty rows are not used."
+        "The quantity is chosen in the dropdown, and " + _ROW_NUMBER +
+        " One value per row, and spare or empty rows are not used."
     ),
     "chart rows": (
-        "The quantity is chosen in the dropdown, and its value is a "
-        "number in SI units with a SPICE suffix (<code>10u</code>, not "
-        "<code>10uA</code>), which holds it, or "
-        "<code>low:high</code>, which sweeps it. Only one row of a chart "
-        "holds a range (two, on gm/ID and L, draw a map), and only L "
-        "takes a comma list, one curve per length."
+        "The quantity is chosen in the dropdown, and " + _ROW_NUMBER +
+        " A number holds it and <code>low:high</code> sweeps it "
+        "(<code>100mV:400mV</code>), where only one row of a chart holds a "
+        "range (two, on gm/ID and L, draw a map), and only L takes a comma "
+        "list, one curve per length."
     ),
     "expressions": (
         "Quantity names (in any case) with + - * / ** and brackets, and "
@@ -239,7 +262,7 @@ PAGE_FIELDS = {
         "The largest σ(I<sub>D</sub>)/I<sub>D</sub> allowed for one "
         "device. A matched pair is √2 worse, so 1.41 keeps a pair "
         "within 2 %.",
-        "plain", "2", "match-fill", unit="%",
+        "percent", "2", "match-fill", unit="%",
     ),
     "corner.topology": _field(
         "Topology",
@@ -293,7 +316,7 @@ _BLOCK_FIELD_WHAT = {
         "DC level of the output above ground (VSS), where the driver's "
         "VDS is its distance from the driver's own rail, and for a "
         "resistive load it sets the resistor. A diode load sets the "
-        "output itself and leaves this unused."
+        "output itself, so the field is hidden with a diode load."
     ),
     "gm_id_load": "Inversion level of the load device.",
     "L_load": "Channel length of the load device.",
@@ -338,11 +361,11 @@ _BLOCK_FIELD_OWN = {
     ("common_source", "VSB"): "Source-bulk voltage of the driver M1.",
     ("common_source", "gm_id_load"): (
         "Inversion level of the load device, for a current-source or a "
-        "diode load."
+        "diode load, so the field is hidden with a resistive load."
     ),
     ("common_source", "L_load"): (
         "Channel length of the load device, for a current-source or a "
-        "diode load."
+        "diode load, so the field is hidden with a resistive load."
     ),
     ("source_follower", "ID"): "Current of the follower, from an ideal tail.",
     ("source_follower", "gm_id"): "Inversion level of the follower M1.",
@@ -406,7 +429,7 @@ def block_field(block, field):
     elif isinstance(default, float):
         example = f"{default:g}"
     else:
-        example = str(default)
+        example = str((field.get("labels") or {}).get(default, default))
 
     unit = field.get("unit")
 
@@ -716,8 +739,11 @@ def calculation_row(key, *, at, section, context, expression=None):
             "what": f"The expression <code>{expression}</code> of Also report.",
             "how": (
                 "Worked out at the result, with each quantity in it at "
-                + ("the sized width." if width_given
-                   else "the characterised width, as no row sets the width.")
+                + ("the sized width" if width_given
+                   else "the characterised width, as no row sets the width")
+                + ". It is shown without a unit, as its value is in the SI "
+                "units of its quantities combined as the expression combines "
+                "them, so gm/cgd_tot is in S/F, which is 1/s."
             ),
         }
 
@@ -1375,7 +1401,12 @@ def device_row(block, instance, key):
     what = _what({"gm_id": "gm/ID", "vstar": "V*"}.get(key, key))
 
     if block == "current_mirror" and instance == "M2" and key not in ("L", "W"):
-        return {"what": what, "how": _MIRROR_OUTPUT}
+        how = {
+            "W_eff": "The ratio times W<sub>eff</sub> of M1.",
+            "VGS": "M1's VGS, as M2 shares its gate.",
+        }.get(key, _MIRROR_OUTPUT)
+
+        return {"what": what, "how": how}
 
     return {"what": what, "how": _DEVICE_HOW.get(key)}
 
@@ -1498,24 +1529,27 @@ only the newer tables are used, nothing needs doing about it, although
 moving the older ones out of the folder removes the line.</p>
 <p>The footer gives the drawn and the effective width of the characterised
 device, which is the width every current, conductance and capacitance is
-read at before it is scaled, the threshold mismatch coefficient
+read at before it is scaled (at the nominal corner, which it names when
+there are others, as another corner may take a different ΔW off the drawn
+width, and a result is always worked out with its own), the threshold mismatch coefficient
 A<sub>VT</sub> of each device as the tables record it, which Matching
 needs, and the folder the tables came from.</p>
 <h3 id="guide-start-values">Typing values</h3>
-<p>In the rows of the Operating point, Plots and Matching tabs, and in their
-VDS and VSB fields, a value is in SI units with an optional SPICE suffix (a,
-f, p, n, u, m, k, Meg, G, T), so a length of 1 µm is <code>1u</code>, a
-current of 100 µA is <code>100u</code> and 1.5 MΩ is
-<code>1.5Meg</code>. As in SPICE, m and M are both milli, so a million is
-Meg, and nothing may follow the suffix, so <code>10uA</code> is refused. A
-comma list (<code>0.5u, 1u, 2u</code>) gives one column per value, or one
-curve per length on Plots, and <code>low:high</code> is a sweep, which only
-Plots draws. A field of a block form is a plain number in the unit beside
-its name (µA, µm, pF or V), apart from an inversion field, which
-takes g<sub>m</sub>/I<sub>D</sub>, or V* with a suffix when its chooser is
-set to V*. A value that can't be what was meant, such as a width of
-<code>2</code>, which is 2 m, is refused under its field with the same
-digits at the scale that would make sense.</p>
+<p>A value is a number with an optional prefix and an optional unit, so a
+length of 1 µm is <code>1u</code> or <code>1um</code> and a current of
+100 µA is <code>100u</code> or <code>100uA</code>, where M is milli as m
+is and a million is Meg, as in SPICE, and the line under each field says
+how what is typed was read. A comma list (<code>0.5u, 1u, 2u</code>)
+gives one column per value, or one curve per length on Plots, and
+<code>low:high</code> is a sweep, which only Plots draws. A field of a
+block form with a unit beside its name (µA, µm, pF or V) takes a plain
+number in that unit, and an inversion field takes
+g<sub>m</sub>/I<sub>D</sub>, or V* when its chooser is set to V*. A value
+that can't be what was meant, such as a width of <code>2</code>, which is
+2 m, is refused under its field with the same digits at the scale that
+would make sense, and a unit of the wrong kind is refused as well.
+{_guide("units", "Numbers, units and prefixes")} gives the prefixes and
+the units in full.</p>
 <h3 id="guide-start-help">Help on the page</h3>
 <p>Each field has a small <span class="info" aria-hidden="true">i</span>
 beside its name, which opens a short note on what the field is, its unit,
@@ -1569,7 +1603,9 @@ voltages and f<sub>T</sub> are the same at any width.</li>
 <li>One row, or VDS or VSB, may hold a comma list, which gives one column
 per value.</li>
 <li>Also report takes expressions in the quantities, separated by commas,
-which are worked out at the result and only reported, so a quantity to hold
+which are worked out at the result and only reported (without a unit, as
+the value is in the SI units of its quantities combined, so gm/cgd_tot is in
+S/F, which is 1/s), so a quantity to hold
 is chosen in a row instead (2*ID/gm is V*). They may use sqrt, log10, log,
 exp and abs, and as there is no π, f<sub>T</sub> by hand is
 <code>gm/(6.2832*cgg_tot)</code>.</li>
@@ -1628,7 +1664,8 @@ is refused with the span that it does reach.</p>
 value at the characterised width)<sup>1/p</sup>, and every quantity that
 scales with the width is multiplied by r<sup>p</sup>, so W<sub>eff</sub> =
 r W<sub>eff,char</sub>, the drawn W = W<sub>eff</sub> + ΔW (where
-ΔW is the drawn less the effective width in the footer) and the area is
+ΔW is the drawn less the effective width at the corner in use, which the
+footer gives at the nominal corner) and the area is
 W L. A row of the result is tagged given when it was typed and solved when
 it is VGS, L or W and was worked out, and everything else is read off the
 solved point, which the name of each row says when it is pointed at.</p>
@@ -1655,17 +1692,26 @@ the g<sub>m</sub>/I<sub>D</sub> method.</p>
 <li>Topology chooses the block, and each has a form of its own beneath,
 with defaults that follow the tables, as each voltage is a fraction of VDD
 and each length a multiple of the shortest one.</li>
-<li>A number field is a plain number in the unit beside its name, µA for
-currents, µm for lengths, pF for the load capacitance and V for
-voltages, without a suffix.</li>
+<li>A number field takes a plain number in the unit beside its name, µA
+for currents, µm for lengths, pF for the load capacitance and V for
+voltages, or a number with a prefix or the SI unit after it, which is read
+in SI units, so <code>40</code>, <code>40u</code>, <code>40uA</code> and
+<code>0.04mA</code> are all 40 µA in Tail current, and the line under the
+field says how it was read.</li>
 <li>An inversion field takes g<sub>m</sub>/I<sub>D</sub> in 1/V, or with its
-chooser set to V*, V* = 2/(g<sub>m</sub>/I<sub>D</sub>) as a voltage with a
-suffix, such as <code>150m</code>.</li>
+chooser set to V*, V* = 2/(g<sub>m</sub>/I<sub>D</sub>) as a voltage, such
+as <code>150m</code> or <code>150mV</code>, and it starts empty when its
+chooser is changed, as the number it held was for the other.</li>
+<li>The common-source stage hides the fields its load doesn't use, the
+load's inversion and length with a resistor and the output DC with a
+diode, which sets the output itself.</li>
 <li>A field left blank takes the block's own default where it has one,
 such as the diode drop for the output VDS of the current mirror, while a
-field the block can't do without (a current, a length or an inversion
-level) is refused under it, as is a number field holding a suffix, which
-the browser can't read as a number.</li>
+field the block can't do without (a current, a length, an inversion level,
+the load capacitance, a VDS the block doesn't work out itself, or a field
+of the load that the chosen load needs) is refused under it, as is a
+number that can't be read, a unit of the wrong kind and a V* the tables
+don't reach.</li>
 <li>Analyse gives the gain, the frequency response, the bias, the headroom,
 the current and power, the capacitances, the geometry and the mismatch and
 noise, then each device's operating point under Devices, and last the
@@ -1732,7 +1778,8 @@ held.</li>
 an axis when they share a unit and take the right-hand axis otherwise, and
 its button under Traces on this chart takes it off again.
 Y-Expr draws an expression in the quantities, + adds a chart beneath with
-this one's settings, and Columns lays the charts side by side.</li>
+this one's rows and without its traces (a chart left without a trace is
+left out of Draw, which says so), and Columns lays the charts side by side.</li>
 <li>With no row holding a range, Draw gives the values at that point, as
 Operating point does.</li>
 <li>On the figure, pointing reads off the values, dragging zooms in, a
@@ -1972,8 +2019,140 @@ gm over ID, and its case doesn't matter.</p>
 <div data-glossary></div>
 """
 
+# ----------------------------------------------------------------------
+# Numbers, units and prefixes
+#
+# The tables of this section are made from moslut.scales, which the
+# server and the page read every number with, and its examples are read
+# by it as the section is made, so it can't say other than they do.
+# ----------------------------------------------------------------------
+
+# Values as a field reads them, as (typed, the quantity or field, its
+# unit), for the examples.
+_NUMBER_EXAMPLES = (
+    ("100u", "ID", "A"),
+    ("100uA", "ID", "A"),
+    ("0.1mA", "ID", "A"),
+    ("100", "ID", "A"),
+    ("2A", "ID", "A"),
+    ("2a", "ID", "A"),
+    ("2", "W", "m"),
+    ("2m", "W", "m"),
+    ("2um", "W", "m"),
+    ("2e-6", "W", "m"),
+    ("500n", "L", "m"),
+    ("150mV", "V*", "V"),
+    ("1M", "VDS", "V"),
+    ("100f", "cgg_tot", "F"),
+    ("5F", "cgg_tot", "F"),
+    ("1.5Meg", "ft", "Hz"),
+    ("1MHz", "ft", "Hz"),
+    ("10kohm", "ro", "Ω"),
+    ("15", "gm/ID", "1/V"),
+    ("1k", "gm_gds", ""),
+)
+
+# Refusals as the parser gives them, as (typed, quantity, unit).
+_NUMBER_REFUSALS = (
+    ("100mV", "ID", "A"),
+    ("1uA", "L", "m"),
+    ("50V", "gm_gds", ""),
+    ("2x", "W", "m"),
+)
+
+
+def _numbers_html():
+    prefixes = "".join(
+        f"<tr><td><code>{html.escape(suffix)}</code></td><td>{prefix}</td>"
+        f"<td>{name}</td><td>{factor:g}</td></tr>"
+        for suffix, prefix, name, factor in scales.prefix_table()
+    )
+
+    units = "".join(
+        f"<tr><td>{kind[0].upper() + kind[1:]}</td>"
+        f"<td>{html.escape(unit) if unit else 'none'}</td>"
+        f"<td>{', '.join(f'<code>{html.escape(one)}</code>' for one in spellings) or '-'}</td>"
+        f"<td><code>{html.escape(scales.example(unit))}</code></td></tr>"
+        for unit, (kind, spellings, _) in scales.UNITS.items()
+    )
+
+    def read(typed, unit, name):
+        value = scales.read(typed, unit, name)
+
+        return scales.read_as([value], unit)
+
+    examples = "".join(
+        f"<tr><td><code>{html.escape(typed)}</code></td><td>{html.escape(name)}</td>"
+        f"<td>{html.escape(read(typed, unit, name))}</td></tr>"
+        for typed, name, unit in _NUMBER_EXAMPLES
+    )
+
+    refusals = []
+
+    for typed, name, unit in _NUMBER_REFUSALS:
+        try:
+            scales.read(typed, unit, name)
+
+        except ValueError as error:
+            refusals.append(
+                f"<li><code>{html.escape(typed)}</code> as {html.escape(name)}: "
+                f"{html.escape(str(error))}</li>"
+            )
+
+    return f"""
+<p>Every number on the page is typed as digits with an optional prefix,
+which scales it, and an optional unit after the prefix, which has to be the
+unit of what the field holds. A current of 100 µA is therefore
+<code>100u</code> or <code>100uA</code>, and as it is typed, the line
+under the field says how it was read ("read as 100 µA"), so a reading
+that wasn't meant is seen before anything is calculated. A number with
+neither a prefix nor a unit is in SI units, so a width of <code>2</code>
+is 2 m, which is refused with the same digits at the scale that would
+make sense ("Did you mean 2u (2 µm)?"). The one exception is a field of a
+block form with a unit of its own beside its name (µA, µm or pF), where a
+plain number is in that unit, so <code>40</code> in Tail current is
+40 µA, while <code>40u</code>, <code>40uA</code> and <code>0.04mA</code>
+are read in SI units and are 40 µA as well.</p>
+<h3 id="guide-units-prefixes">Prefixes</h3>
+<p>These are the prefixes of SPICE, which are read in any case, so M is
+milli as m is, and a million is <code>Meg</code> (in any case as well),
+which means that <code>1M</code> is 1 m and <code>1MHz</code> is 1 mHz
+rather than 1 MHz. The two exceptions are A and F alone after a number,
+which are the units ampere and farad, so <code>2A</code> is 2 A and
+<code>5F</code> is 5 F, while <code>2a</code> and <code>5f</code> are
+2 aA and 5 fF in a field of a current and of a capacitance. m alone is
+always milli, so a length of 2 mm is <code>2m</code> or
+<code>2mm</code>. µ may be typed as <code>u</code> or as µ, and an
+exponent works too, as <code>2e-6</code> is 2 µ and <code>2e3u</code> is
+2 m.</p>
+<table class="gloss"><tr><th>typed</th><th>prefix</th><th>name</th><th>factor</th></tr>
+{prefixes}</table>
+<h3 id="guide-units-units">Units</h3>
+<p>The unit of each quantity is the one the glossary gives, and it may be
+typed after the prefix in any of the spellings below (in any case after a
+prefix, so <code>100ua</code> is 100 µA), or left out. A unit of another
+kind is refused, as below, and a ratio (gm_gds, say) takes none.
+On Plots, a row that puts a quantity on the x axis takes that quantity's
+unit, and the mismatch budget of Matching is in %, with or without the %
+after it.</p>
+<table class="gloss"><tr><th>a value that is</th><th>unit</th><th>typed as</th><th>example</th></tr>
+{units}</table>
+<h3 id="guide-units-examples">Examples</h3>
+<p>Each of these is read as the line under the field says, and each
+number of a comma list (<code>0.5u, 1u, 2u</code>) or of a range
+(<code>100mV:400mV</code>) is read in the same way.</p>
+<table class="gloss"><tr><th>typed</th><th>in a row of</th><th>read as</th></tr>
+{examples}</table>
+<p>These are refused under the field, in these words:</p>
+<ul>{''.join(refusals)}</ul>
+"""
+
+
+_NUMBERS = _numbers_html()
+
 GUIDE = (
     ("start", "Getting started", _START),
+    ("units", "Numbers, units and prefixes", _NUMBERS),
     ("op", "Operating point", _OP),
     ("block", "Circuit blocks", _BLOCK),
     ("plot", "Plots", _PLOT),
@@ -2161,9 +2340,11 @@ MESSAGES = (
         ),
         "where": "In the line under the rows, and in place of the result.",
         "do": (
-            "Make one of the rows it names spare, or change it to a quantity "
-            "that sets what is still free, such as gm/ID to gm_gds, which "
-            "then solves the length."
+            "Make one of the rows it names spare, as the other rows already "
+            "set the gate and the length. Where the two both fix gm/ID "
+            "(gm/ID and V*, say) and no row sets the length, one of them can "
+            "instead be changed to a quantity that doesn't depend on the "
+            "width, such as gm_gds, which then solves the length."
         ),
     },
     {
@@ -2194,50 +2375,55 @@ MESSAGES = (
         "id": "scale",
         "title": "A value in the wrong scale",
         "said": (
-            "W = 2 is 2 m, as values are in SI units, and a suffix such as "
-            "u, n or m gives the scale. Did you mean 2u (2 µm)?"
-        ),
-        "where": "Under the row or the field.",
-        "do": "Type the suffix it offers, such as <code>2u</code> for 2 µm.",
-    },
-    {
-        "id": "unit",
-        "title": "A unit after the number",
-        "said": (
-            "'1um' is not a number, as nothing may follow the suffix. Did "
-            "you mean 1u?"
+            "W = 2 is 2 m, as a value without a prefix is in m, and a "
+            "prefix such as u (micro) scales it. Did you mean 2u (2 µm)?"
         ),
         "where": "Under the row or the field.",
         "do": (
-            "Leave the unit out, as values are in SI units and the suffix "
-            "alone gives the scale, so 1 µm is <code>1u</code>."
+            "Type the prefix it offers, such as <code>2u</code> or "
+            "<code>2um</code> for 2 µm, and check the line under the field, "
+            "which says how the value was read."
+        ),
+    },
+    {
+        "id": "unit",
+        "title": "A unit of the wrong kind",
+        "said": "L is a length, so its unit is m, not A.",
+        "where": "Under the row or the field.",
+        "do": (
+            "Type the quantity's own unit after the prefix, or leave the unit "
+            "out, so 1 µm is <code>1um</code> or <code>1u</code>. A row "
+            "whose quantity was meant to be another (a current typed in the "
+            "row of L) needs its quantity changed in the dropdown."
         ),
     },
     {
         "id": "plain",
-        "title": "A suffix in a block form",
+        "title": "A number a block form can't read",
         "said": (
-            "Tail current is a plain number in µA, such as 20, without a "
-            "suffix or a unit."
+            "'40x' is not a number. Tail current is a number in µA, such as "
+            "20, or one with a prefix or the unit A, such as 20uA."
         ),
         "where": "Under the field, and in place of the result.",
         "do": (
             "Type the number in the unit beside the field's name, so 40 µA "
-            "is <code>40</code> in a field in µA, as only an inversion field "
-            "takes a suffix."
+            "is <code>40</code> in a field in µA, or with a prefix or the SI "
+            "unit, such as <code>40u</code> or <code>40uA</code>."
         ),
     },
     {
         "id": "unreached",
         "title": "A target the device doesn't reach",
         "said": (
-            "gm_gds = 50 is not reached with gm/ID = 15 at any characterised "
-            "length, as the table spans 74.6 to 1140 there."
+            "gm_gds = 5000 is not reached with gm/ID = 15 at any "
+            "characterised length, as the table spans 74.6 to 1140 there."
         ),
         "where": "In place of the result.",
         "do": (
             "Choose a target inside the span it gives, or change the other "
-            "facts, as a lower gm/ID or another VDS moves the span."
+            "facts, as a lower gm/ID or another VDS moves the span. The span "
+            "quoted is that of the demonstration tables, and other tables "
+            "give spans of their own."
         ),
     },
     {
@@ -2337,7 +2523,7 @@ MESSAGES = (
     {
         "id": "no-tables",
         "title": "No tables found",
-        "said": "No database pairs found in",
+        "said": "No pair of tables found in",
         "where": "In place of the header.",
         "do": (
             "Start moslut ui with --data pointing at the folder that holds "

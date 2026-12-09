@@ -63,7 +63,22 @@ from .ui_page import PAGE
 # control without hard-coding the library's parameters in JavaScript.
 # ----------------------------------------------------------------------
 
+# The SI unit of each unit a block field is written in, and the factor
+# from that unit to it.
+FIELD_SI = {
+    "uA": ("A", 1e-6),
+    "um": ("m", 1e-6),
+    "pF": ("F", 1e-12),
+    "fF": ("F", 1e-15),
+    "kohm": ("\u03a9", 1e3),
+    "V": ("V", 1.0),
+    None: ("", 1.0),
+}
+
+
 def _number(name, label, default, unit=None, step=None, hint=None):
+    si_unit, si_scale = FIELD_SI[unit]
+
     return {
         "name": name,
         "label": label,
@@ -72,6 +87,11 @@ def _number(name, label, default, unit=None, step=None, hint=None):
         "unit": unit,
         # The unit as the page writes it, µA for uA, say.
         "unit_label": ui_help.FIELD_UNITS.get(unit, unit),
+        # The SI unit a value typed with a prefix or a unit is in, and
+        # what a plain number in the field's own unit is in it, so 40 in
+        # a field in µA is 40e-6 A, as is 40u or 40uA.
+        "si_unit": si_unit,
+        "si_scale": si_scale,
         "step": step,
         "hint": hint,
     }
@@ -99,14 +119,34 @@ def _inversion(name, label, default):
     }
 
 
-def _choice(name, label, options, default=None):
-    return {
+def _choice(name, label, options, default=None, labels=None):
+    """
+    A dropdown, where `labels` gives the words the page shows for an
+    option whose value is a name of the library's (current source for
+    current_source), and an option not in it is shown as it is.
+    """
+
+    field = {
         "name": name,
         "label": label,
         "type": "choice",
         "options": options,
         "default": default if default is not None else options[0],
     }
+
+    if labels:
+        field["labels"] = labels
+
+    return field
+
+
+# What the page calls each load of the common-source stage, in the form
+# and in the Configuration of its result.
+LOAD_LABELS = {
+    "current_source": "current source",
+    "resistive": "resistor",
+    "diode": "diode",
+}
 
 
 def _volts(name, label, fraction, hint=None, headroom=None):
@@ -141,6 +181,16 @@ def _length(name, label, multiple):
     return field
 
 
+def _with_load(field, loads):
+    """
+    A field of the common-source stage that only the loads in `loads`
+    use, which the page hides for the others and which those loads
+    can't do without.
+    """
+
+    return {**field, "when": {"load": list(loads)}}
+
+
 DEVICE_FIELD = _choice("device", "Device", ["nfet", "pfet"])
 
 BLOCK_FORMS = {
@@ -162,14 +212,24 @@ BLOCK_FORMS = {
     ],
     "common_source": [
         DEVICE_FIELD,
-        _choice("load", "Load", ["current_source", "resistive", "diode"]),
+        _choice("load", "Load", ["current_source", "resistive", "diode"],
+                labels=LOAD_LABELS),
         _number("ID", "Current", 50.0, "uA"),
         _inversion("gm_id", "Inversion", 12.0),
         _length("L", "Length", 3.5),
         _number("CL", "Load capacitance", 1.0, "pF"),
-        _volts("V_out_dc", "Output DC", 0.5),
-        _inversion("gm_id_load", "Load inversion", 10.0),
-        _length("L_load", "Load length", 7.0),
+        _with_load(
+            _volts("V_out_dc", "Output DC", 0.5),
+            ("current_source", "resistive"),
+        ),
+        _with_load(
+            _inversion("gm_id_load", "Load inversion", 10.0),
+            ("current_source", "diode"),
+        ),
+        _with_load(
+            _length("L_load", "Load length", 7.0),
+            ("current_source", "diode"),
+        ),
         _volts("VSB", "Body bias", 0.0),
     ],
     "source_follower": [
@@ -258,17 +318,31 @@ def _refuse_blanks(block, values):
     required = _required(block)
 
     for field in BLOCK_FORMS[block]:
-        if field["name"] not in required or values.get(field["name"]) is not None:
+        # A field that only some loads use is needed by those, except
+        # the output of a current-source load, which defaults to VDD/2.
+        when = field.get("when", {})
+        needed = field["name"] in required or any(
+            values.get(choice) in chosen
+            and not (field["name"] == "V_out_dc"
+                     and values.get(choice) == "current_source")
+            for choice, chosen in when.items()
+        )
+
+        if not needed or values.get(field["name"]) is not None:
             continue
 
         unit = field.get("unit_label")
 
         if field["type"] == "number":
-            how = f", a plain number in {unit}" if unit else ", a plain number"
+            how = f", a number in {unit}" if unit else ", a number"
         else:
             how = ""
 
-        raise ValueError(f"{field['label']} needs a value{how}.")
+        error = ValueError(f"{field['label']} needs a value{how}.")
+        # The page puts the message under the field it names.
+        error.field = field["name"]
+
+        raise error
 
 
 # The voltage defaults are rounded to this, in V.
@@ -456,7 +530,7 @@ class Session:
                     raise
 
                 raise ValueError(
-                    f"No database pairs found in {self.data_dir}. A pair "
+                    f"No pair of tables found in {self.data_dir}. A pair "
                     f"is an nfet and a pfet table of the same technology "
                     f"and corner. Build them with moslut characterise "
                     f"(see docs/ngspice.md), start moslut-ui with --data "
@@ -657,6 +731,8 @@ class Session:
             "block_forms": block_forms(VDD, lengths),
             "plot_kinds": PLOT_KINDS,
             "slot_variables": list(SLOT_VARIABLES),
+            # The page reads every number with the server's own table.
+            "numbers": scales.table(),
             # The kit takes these from its tables, which may not carry
             # them, and the page then says there is no mismatch data.
             "constants": {
@@ -1360,6 +1436,20 @@ RESULT_GROUPS = (
 )
 
 
+# The rows of a block whose W and L are its input device's alone, which
+# are shown as W_in and L_in, as the other blocks name them, so they are
+# not read as the block's while the area beside them is of every device.
+_INPUT_GEOMETRY = {"common_source": {"W": "W_in", "L": "L_in"}}
+
+
+def _named_rows(block, rows):
+    """{key: value} of a block's result with its input geometry renamed."""
+
+    names = _INPUT_GEOMETRY.get(block, {})
+
+    return {names.get(key, key): value for key, value in rows.items()}
+
+
 def classify(keys):
     """
     Split result keys into ordered groups.
@@ -1490,12 +1580,89 @@ def _field_refusal(field, raw, number, kit):
     if low <= value <= high:
         return None
 
-    shown = f"{str(raw).strip()} {scales.prefix(suffix)}{unit}"
+    # A number typed with a prefix or a unit is quoted as it was typed.
+    typed = str(raw).strip()
+    shown = (
+        f"{typed} {scales.prefix(suffix)}{unit}" if _plain_number(typed)
+        else typed
+    )
 
     return (
         f"{field['label']} = {shown} is outside {what} the tables hold, "
         f"{scales.span_in(low, high, suffix, unit)}."
     )
+
+
+def _plain_number(text):
+    """Whether `text` is a number with neither a prefix nor a unit."""
+
+    parts = scales.split(text)
+
+    return parts is not None and parts[2] == "" and parts[3] is None
+
+
+def _field_number(field, raw):
+    """
+    A block field's value in the field's own unit (40 for 40 µA), where
+    a number with neither a prefix nor a unit is in that unit, as the
+    form has always taken it, and one with a prefix or a unit is read
+    in SI units, so 40u, 40uA and 0.04mA are all 40 µA.
+    """
+
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        return float(raw)
+
+    text = str(raw).strip()
+    si_unit, scale = FIELD_SI.get(field.get("unit"), ("", 1.0))
+    value = scales.read(text, si_unit, field["label"])
+
+    return value if _plain_number(text) else value / scale
+
+
+def _field_value(field, raw, payload, kit):
+    """The SI value of one filled-in field of a block form."""
+
+    if field["type"] == "slot":
+        by_vstar = payload.get(field["chooser"]) == "V*"
+
+        try:
+            number = scales.read(
+                raw, "V" if by_vstar else "1/V",
+                "V*" if by_vstar else "gm/ID",
+            )
+
+        except ValueError as error:
+            # The field is named, as a value out of range names it,
+            # since the form has several inversion fields.
+            raise ValueError(f"{field['label']}: {error}") from None
+
+        if by_vstar:
+            low, high = _inversion_bounds(kit)
+
+            if not low <= number <= high:
+                text = str(raw)
+
+                raise OutOfRange(
+                    f"{field['label']}: " + _scale_message(
+                        "V*", [text], [number], (low, high),
+                        _rescaled("V*", [text], [number], (low, high)),
+                        "the V* the tables reach", "V",
+                    )
+                )
+
+            number = 2.0 / number
+
+        return number
+
+    number = _field_number(field, raw)
+    refused = _field_refusal(field, raw, number, kit)
+
+    if refused:
+        raise OutOfRange(refused)
+
+    scale = UNIT_SCALE.get(field.get("unit"))
+
+    return number * scale if scale else number
 
 
 def _to_si(fields, payload, kit=None):
@@ -1518,7 +1685,7 @@ def _to_si(fields, payload, kit=None):
 
         raw = payload[name]
 
-        if raw is None or raw == "":
+        if raw is None or str(raw).strip() == "":
             values[name] = None
             continue
 
@@ -1530,58 +1697,13 @@ def _to_si(fields, payload, kit=None):
 
             continue
 
-        if field["type"] == "slot":
-            try:
-                number = (
-                    float(raw) if isinstance(raw, (int, float))
-                    else parse_eng(raw)
-                )
-
-            except ValueError as error:
-                # The field is named, as a value out of range names it,
-                # since the form has several inversion fields.
-                raise ValueError(f"{field['label']}: {error}") from None
-
-            if payload.get(field["chooser"]) == "V*":
-                low, high = _inversion_bounds(kit)
-
-                if not low <= number <= high:
-                    text = str(raw)
-
-                    raise OutOfRange(
-                        f"{field['label']}: " + _scale_message(
-                            "V*", [text], [number], (low, high),
-                            _rescaled("V*", [text], [number], (low, high)),
-                            "the V* the tables reach", "V",
-                        )
-                    )
-
-                number = 2.0 / number
-
-            values[name] = number
-            continue
-
         try:
-            number = float(raw)
+            values[name] = _field_value(field, raw, payload, kit)
 
-        except (TypeError, ValueError):
-            # The page sends a number field as the browser read it, so
-            # this is a caller of the API that typed a suffix or a unit.
-            unit = field.get("unit_label")
-            raise ValueError(
-                f"{field['label']}: '{raw}' is not a plain number"
-                + (f" in {unit}" if unit else "")
-                + ", as this field takes no suffix."
-            ) from None
-
-        refused = _field_refusal(field, raw, number, kit)
-
-        if refused:
-            raise OutOfRange(refused)
-
-        scale = UNIT_SCALE.get(field.get("unit"))
-
-        values[name] = number * scale if scale else number
+        except ValueError as error:
+            # The page puts the message under the field it names.
+            error.field = name
+            raise
 
     return values
 
@@ -2312,68 +2434,39 @@ def _bound(value):
 # which draws one curve per length.
 # ----------------------------------------------------------------------
 
-_ENG_SUFFIX = {
-    "t": 1e12, "g": 1e9, "meg": 1e6, "k": 1e3,
-    "m": 1e-3, "u": 1e-6, "µ": 1e-6, "n": 1e-9,
-    "p": 1e-12, "f": 1e-15, "a": 1e-18,
-}
-
-_ENG_PATTERN = re.compile(
-    r"^\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)\s*"
-    r"(meg|[tgkmunµpfa])?\s*$",
-    re.IGNORECASE,
-)
-
-# A number written with its unit, such as 1um, 100uA or 133mV, which is
-# refused, as nothing may follow the suffix, but with the number as it
-# should have been typed.
-_UNIT_PATTERN = re.compile(
-    r"^\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)\s*"
-    r"(meg|[tgkmunµpfa])?\s*[a-zΩ]+\s*$",
-    re.IGNORECASE,
-)
-
-
-def parse_eng(text):
+def parse_eng(text, unit=None, name=None):
     """
-    A number with an optional SPICE suffix: 10u, 817m, 1.5Meg, 2k.
+    A number with an optional SPICE prefix and an optional unit, as
+    10u, 817m, 1.5Meg, 100uA or 2mm, in SI units (see scales.read).
 
-    The suffix is case-insensitive except that "Meg" is a million and
-    "m" a thousandth, as in SPICE, and "M" alone is read as milli.
+    The prefix is case-insensitive except that "Meg" is a million and
+    "m" or "M" a thousandth, as in SPICE. A unit, when typed, has to be
+    `unit`, the unit of `name`, and None takes any.
     """
 
-    if isinstance(text, (int, float)):
-        return float(text)
-
-    match = _ENG_PATTERN.match(str(text))
-
-    if match is None:
-        with_unit = _UNIT_PATTERN.match(str(text))
-
-        if with_unit is not None:
-            number, suffix = with_unit.groups()
-            after = "the suffix" if suffix else "the number"
-
-            raise ValueError(
-                f"'{text}' is not a number, as nothing may follow {after}. "
-                f"Did you mean {number}{suffix or ''}?"
-            )
-
-        raise ValueError(f"'{text}' is not a number.")
-
-    number, suffix = match.groups()
-    scale = _ENG_SUFFIX[suffix.lower()] if suffix else 1.0
-
-    return float(number) * scale
+    return scales.read(text, unit, name)
 
 
-def parse_slot(text):
+def row_unit(name):
+    """
+    The unit a row of `name` takes, from what the quantity is (A for ID,
+    "" for gm_gds), or None for a name that is no quantity, which takes
+    any unit as it is refused for itself.
+    """
+
+    found = ui_help.describe(str(name or "").strip())
+
+    return None if found is None else found["unit"]
+
+
+def parse_slot(text, unit=None, name=None):
     """
     One slot's contents, classified.
 
     Returns ("number", value), ("list", [values]) or
     ("range", (low, high)). A range is written low:high and a list is
-    comma-separated, while a blank is ("empty", None).
+    comma-separated, while a blank is ("empty", None). Each number may
+    carry a prefix and `unit`, the unit of `name` (see parse_eng).
     """
 
     if text is None:
@@ -2403,7 +2496,7 @@ def parse_slot(text):
                 f"number on each side of the colon."
             )
 
-        low, high = (parse_eng(part) for part in parts)
+        low, high = (parse_eng(part, unit, name) for part in parts)
 
         if high < low:
             raise ValueError(
@@ -2422,7 +2515,7 @@ def parse_slot(text):
 
     if "," in raw or ";" in raw:
         values = [
-            parse_eng(part)
+            parse_eng(part, unit, name)
             for part in re.split(r"[,;]+", raw)
             if part.strip()
         ]
@@ -2432,7 +2525,7 @@ def parse_slot(text):
 
         return ("list", values) if len(values) > 1 else ("number", values[0])
 
-    return "number", parse_eng(raw)
+    return "number", parse_eng(raw, unit, name)
 
 
 # What a row of the operating-point table may pin.
@@ -2805,13 +2898,15 @@ def _scale_message(name, texts, values, refused, options, what, unit):
     head = f"{name} = {':'.join(str(text).strip() for text in texts)}"
     where = f"{what}, {scales.span(low, high, suffix)}"
     size = max(abs(value) for value in values)
-    far = size > high * 1e3 or (bool(low) and size < low / 1e3)
+    # No prefix brings a zero inside, so it is only said to be outside.
+    far = size > high * 1e3 or (bool(low) and 0 < size < low / 1e3)
 
     if bare and (options or far):
         meaning = " to ".join(scales.spoken(value, unit) for value in values)
         reading = (
-            f"{head} is {meaning}, as values are in SI units, and a "
-            f"suffix such as u, n or m gives the scale"
+            f"{head} is {meaning}, as a value without a prefix is in "
+            f"{unit or 'SI units'}, and a prefix such as "
+            f"{_prefixes_named(options, unit)} scales it"
         )
 
         if not options:
@@ -2825,6 +2920,29 @@ def _scale_message(name, texts, values, refused, options, what, unit):
         message += f" Did you mean {_offered(options, unit)}?"
 
     return message
+
+
+def _prefixes_named(options, unit):
+    """
+    The prefixes a scale message names, with what each is, as "u (micro)
+    or n (nano)", which are those of the options offered, or the scales
+    the unit is usually written in when there are none.
+    """
+
+    found = []
+
+    for option in options:
+        parts = scales.typed(option.split(":")[0])
+
+        if parts is not None and parts[1] and parts[1] not in found:
+            found.append(parts[1])
+
+    if not found:
+        found = [one for one in _USUAL_SCALES.get(unit, ("u", "n", "m")) if one]
+
+    named = [f"{one} ({scales.NAMES[one]})" for one in found[:3]]
+
+    return " or ".join([", ".join(named[:-1]), named[-1]] if len(named) > 1 else named)
 
 
 def _offered(options, unit):
@@ -2908,7 +3026,9 @@ def _slots_from_rows(rows, tables=()):
 
     for row in rows or []:
         variable = (row.get("var") or "").strip()
-        kind, value = parse_slot(row.get("value"))
+        kind, value = parse_slot(
+            row.get("value"), row_unit(variable), variable or None,
+        )
 
         if not variable or kind == "empty":
             continue
@@ -3519,7 +3639,9 @@ def _read_rows(rows, lut):
         variable = (row.get("var") or "").strip()
 
         try:
-            kind, value = parse_slot(row.get("value"))
+            kind, value = parse_slot(
+                row.get("value"), row_unit(variable), variable or None,
+            )
 
         except ValueError as error:
             if not variable:
@@ -4956,6 +5078,8 @@ class Api:
             and not isinstance(value, bool)
         }
 
+        scalars = _named_rows(name, scalars)
+
         def explain(key):
             return ui_help.block_row(name, key)
 
@@ -4974,7 +5098,7 @@ class Api:
         # Anything non-numeric the block reported, such as the load
         # type, would be dropped by the grouping otherwise.
         labels = {
-            key: value
+            key: LOAD_LABELS.get(value, value) if key == "load" else value
             for key, value in result.items()
             if isinstance(value, str) and key != "topology"
         }
@@ -5027,15 +5151,20 @@ class Api:
 
         if typed is None or str(typed).strip() == "":
             raise ValueError(
-                "Mismatch budget needs a value, a plain number in %, "
+                "Mismatch budget needs a value, a number in %, "
                 "such as 2."
             )
 
         try:
-            target = parse_eng(typed) / 100.0
+            target = parse_eng(typed, "%", "Mismatch budget") / 100.0
 
         except ValueError as error:
-            raise ValueError(f"Mismatch budget: {error}") from None
+            said = str(error)
+
+            raise ValueError(
+                said if said.startswith("Mismatch budget")
+                else f"Mismatch budget: {said}"
+            ) from None
 
         if not target > 0:
             raise ValueError("The mismatch budget must be positive.")
@@ -5221,7 +5350,7 @@ class Api:
             corner_set,
         )
 
-        envelope = summary["envelope"]
+        envelope = _named_rows(name, summary["envelope"])
 
         def row_for(key):
             entry = envelope[key]
@@ -5332,6 +5461,11 @@ class Api:
         notes = []
         contour = None
 
+        # A chart with no trace yet (as + leaves a new chart) is left
+        # out with a note, so the charts that have traces are still
+        # drawn.
+        left_out = []
+
         # Every chart carries its whole operating point, so one can
         # sweep V* while another sweeps the gate voltage.
         for number, chart in enumerate(charts, start=1):
@@ -5340,10 +5474,8 @@ class Api:
             ]
 
             if not quantities:
-                raise ValueError(
-                    f"Chart {number} has no trace. Press Plot beside a "
-                    f"quantity, or type an expression."
-                )
+                left_out.append(number)
+                continue
 
             # A row may put on the x axis whatever the chart's own
             # devices carry, rather than what the NFET carries.
@@ -5378,8 +5510,14 @@ class Api:
                 "sweep": plan["sweep"],
             })
 
+        if not specs and contour is None:
+            raise ValueError(
+                f"Chart {left_out[0]} has no trace. Press Plot beside a "
+                f"quantity, or type an expression."
+            )
+
         if contour is not None:
-            if len(charts) != 1:
+            if len(charts) - len(left_out) != 1:
                 raise ValueError(
                     "A gm/ID-by-length map is a figure of its own, so "
                     "draw it as the only chart."
@@ -5472,10 +5610,17 @@ class Api:
             for panel, note in zip(chart["panels"], notes):
                 panel["note"] = note
 
+        empty = [
+            f"Chart {number} has no trace, so it is left out. Press Plot "
+            f"beside a quantity, or type an expression, to draw it."
+            for number in left_out
+        ]
+
         return {
             "png": _figure_to_png(fig),
             "chart": chart,
             "notes": [note for note in notes if note],
+            "left_out": empty,
         }
 
 
@@ -5525,12 +5670,13 @@ class Handler(BaseHTTPRequestHandler):
 
         self.wfile.write(payload)
 
-    def _send_error(self, status, message):
-        self._send(
-            status,
-            json.dumps({"error": message}),
-            "application/json",
-        )
+    def _send_error(self, status, message, field=None):
+        body = {"error": message}
+
+        if field:
+            body["field"] = field
+
+        self._send(status, json.dumps(body), "application/json")
 
     def _is_local(self):
         """
@@ -5637,8 +5783,9 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as error:
             # The library raises ValueError for anything a designer can
             # actually fix (an unreachable gm/ID, or a bias outside the
-            # characterised range), so we pass the message on verbatim.
-            self._send_error(400, str(error))
+            # characterised range), so we pass the message on verbatim,
+            # with the field of a form it belongs to when it names one.
+            self._send_error(400, str(error), getattr(error, "field", None))
 
         except Exception as error:  # noqa: BLE001
             # This is a fault in the program rather than in the

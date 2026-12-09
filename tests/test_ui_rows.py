@@ -526,10 +526,13 @@ def test_matching_says_a_length_or_a_list_is_not_its_to_take(api):
 # Values that can't be what was meant
 # ----------------------------------------------------------------------
 
-_SI = (
-    "as values are in SI units, and a suffix such as u, n or m gives the "
-    "scale."
-)
+def _si(unit, prefixes="u (micro)"):
+    """How a scale message says a value without a prefix is read."""
+
+    return (
+        f"as a value without a prefix is in {unit}, and a prefix such as "
+        f"{prefixes} scales it."
+    )
 
 
 @pytest.mark.parametrize(
@@ -537,12 +540,12 @@ _SI = (
     [
         # The user's case, where the natural suggestion is the digits
         # typed, in micrometres.
-        (("W", "2"), f"W = 2 is 2 m, {_SI} Did you mean 2u (2 µm)?"),
+        (("W", "2"), f"W = 2 is 2 m, {_si('m')} Did you mean 2u (2 µm)?"),
         (("ID", "100"),
-         f"ID = 100 is 100 A, {_SI} Did you mean 100u (100 µA)?"),
-        (("L", "500"), f"L = 500 is 500 m, {_SI} Did you mean 500n (500 nm)?"),
+         f"ID = 100 is 100 A, {_si('A')} Did you mean 100u (100 µA)?"),
+        (("L", "500"), f"L = 500 is 500 m, {_si('m', 'n (nano)')} Did you mean 500n (500 nm)?"),
         (("cgg_tot", "100"),
-         f"cgg_tot = 100 is 100 F, {_SI} Did you mean 100f (100 fF)?"),
+         f"cgg_tot = 100 is 100 F, {_si('F', 'f (femto)')} Did you mean 100f (100 fF)?"),
         # A suffix that is wrong is changed for the one that isn't.
         (("W", "2n"),
          "W = 2n is outside the widths that make sense for the table, 150n "
@@ -555,7 +558,7 @@ _SI = (
          "L = 2000n is outside the lengths the table holds, 300n to 1740n."),
         # No scale puts 50 inside the lengths, so the range is named.
         (("L", "50"),
-         f"L = 50 is 50 m, {_SI[:-1]}, which puts it outside the lengths the "
+         f"L = 50 is 50 m, {_si('m', 'u (micro), n (nano) or m (milli)')[:-1]}, which puts it outside the lengths the "
          f"table holds, 300n to 1.74u."),
     ],
 )
@@ -594,7 +597,7 @@ def test_the_old_fixed_example_and_its_jargon_are_gone(api):
 
     assert "10u" not in message
     assert "Slots" not in message and "SPICE" not in message
-    assert "W = 2 is 2 m, as values are in SI units" in message
+    assert "W = 2 is 2 m, as a value without a prefix is in m" in message
 
 
 def test_a_bias_is_held_to_the_table_as_typed(api):
@@ -604,7 +607,7 @@ def test_a_bias_is_held_to_the_table_as_typed(api):
     # Twelve hundred volts is a slip for millivolts, while 3.5 V is just
     # past the table, and the VDS field is the first row sent.
     for VDS, message in (
-        ("1200", f"VDS = 1200 is 1.2 kV, {_SI} Did you mean 1200m (1.2 V)?"),
+        ("1200", f"VDS = 1200 is 1.2 kV, {_si('V', 'm (milli)')} Did you mean 1200m (1.2 V)?"),
         ("3.5", "VDS = 3.5 is outside the VDS the table holds, 0.2 to 3."),
         ("3500m",
          "VDS = 3500m is outside the VDS the table holds, 200m to 3000m."),
@@ -653,7 +656,7 @@ def test_a_current_is_held_to_what_a_sensible_width_carries_there(api):
     payload = {"rows": _rows(lut, ("gm/ID", "15"), ("L", L), ("ID", "1"))}
 
     assert api.plan(payload)["problems"][0]["message"] == (
-        f"ID = 1 is 1 A, {_SI} Did you mean 1u (1 µA) or 1m (1 mA)?"
+        f"ID = 1 is 1 A, {_si('A', 'u (micro) or m (milli)')} Did you mean 1u (1 µA) or 1m (1 mA)?"
     )
 
     # A current that fits is taken as it is.
@@ -671,7 +674,7 @@ def test_v_star_is_held_to_what_the_table_reaches(api):
                                       ("ID", "100u"))})
 
     assert planned["problems"][0]["message"] == (
-        f"V* = 150 is 150 V, {_SI} Did you mean 150m (150 mV)?"
+        f"V* = 150 is 150 V, {_si('V', 'm (milli)')} Did you mean 150m (150 mV)?"
     )
 
     planned = api.plan({"rows": _rows(lut, ("V*", "150m"), ("L", L),
@@ -754,7 +757,7 @@ def test_a_range_in_a_chart_is_offered_at_one_scale(api):
         ]})
 
     assert str(caught.value) == (
-        f"W = 1:100 is 1 m to 100 m, {_SI} Did you mean 1u:100u (1 µm to "
+        f"W = 1:100 is 1 m to 100 m, {_si('m')} Did you mean 1u:100u (1 µm to "
         f"100 µm)?"
     )
 

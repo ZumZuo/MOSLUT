@@ -36,13 +36,239 @@ SUFFIXES = (
 _FACTOR = {suffix: factor for suffix, factor, _ in SUFFIXES}
 _PREFIX = {suffix: prefix for suffix, _, prefix in SUFFIXES}
 
-# One number as a form takes it, where the exponent and the suffix are
-# the scale and the rest are the digits we keep.
-_TYPED = re.compile(
-    r"^\s*\+?(-?(?:\d+\.?\d*|\.\d+))(?:[eE]([-+]?\d+))?\s*"
-    r"(meg|[tgkmunµpfa])?\s*$",
-    re.IGNORECASE,
+# What each suffix is called, for the Guide and the messages.
+NAMES = {
+    "T": "tera", "G": "giga", "Meg": "mega", "k": "kilo", "m": "milli",
+    "u": "micro", "n": "nano", "p": "pico", "f": "femto", "a": "atto",
+}
+
+# The units a value may be typed with, by the unit of its quantity as
+# moslut.database and the lut module give it: what a value in that unit
+# is, the spellings it may be typed in and an example with a prefix. A
+# quantity with no unit (a ratio) takes none. The interface reads its
+# numbers with this table, and the page reads them with the same one,
+# which the server sends it, so the two can't differ in what they take.
+UNITS = {
+    "A": ("a current", ("A",), "100u"),
+    "V": ("a voltage", ("V",), "150m"),
+    "m": ("a length", ("m",), "1u"),
+    "F": ("a capacitance", ("F",), "100f"),
+    "S": ("a conductance", ("S",), "10u"),
+    "Hz": ("a frequency", ("Hz",), "1G"),
+    "Ω": ("a resistance", ("Ω", "ohm", "ohms"), "10k"),
+    "C": ("a charge", ("C",), "10f"),
+    "A/m": ("a current per width", ("A/m",), "10"),
+    "S/m": ("a conductance per width", ("S/m",), "100"),
+    "F/m": ("a capacitance per width", ("F/m",), "1n"),
+    "A²/Hz": ("a noise density", ("A²/Hz", "A^2/Hz"), "1e-24"),
+    "1/V": ("an inverse voltage", ("1/V", "/V"), "15"),
+    "%": ("a percentage", ("%",), "2"),
+    "": ("a ratio", (), "50"),
+}
+
+# Every spelling of a unit, in lower case, with the unit it is.
+_SPELLINGS = {
+    spelling.lower(): unit
+    for unit, (_, spellings, _) in UNITS.items()
+    for spelling in spellings
+}
+
+# The number at the start of what was typed, and what follows it.
+_NUMBER = re.compile(
+    r"^\s*\+?(-?(?:\d+\.?\d*|\.\d+))(?:[eE]([-+]?\d+))?\s*(.*?)\s*$"
 )
+
+# One-letter prefixes, by the letter in lower case, where µ and the
+# Greek mu are both micro.
+_LETTERS = {
+    "t": "T", "g": "G", "k": "k", "m": "m", "u": "u", "µ": "u",
+    "\u03bc": "u", "n": "n", "p": "p", "f": "f", "a": "a",
+}
+
+
+def _tail(tail):
+    """
+    The suffix and the unit of what follows a number, as ("u", "A") for
+    uA, ("", None) for nothing and None when it is neither.
+
+    The prefixes are read in any case, so M is milli as m is and Meg is
+    mega, while A and F alone are the units ampere and farad, and a and f
+    alone are atto and femto. A unit after a prefix is read in any case
+    too (100ua is 100 µA), and m alone is always milli, so a metre is
+    written with a prefix (2mm, 2um).
+    """
+
+    if tail == "":
+        return "", None
+
+    if tail in ("A", "F"):
+        return "", tail
+
+    low = tail.lower()
+
+    if low == "meg":
+        return "Meg", None
+
+    if len(tail) == 1 and low in _LETTERS:
+        return _LETTERS[low], None
+
+    if low in _SPELLINGS:
+        return "", _SPELLINGS[low]
+
+    if low.startswith("meg") and low[3:] in _SPELLINGS:
+        return "Meg", _SPELLINGS[low[3:]]
+
+    if low[:1] in _LETTERS and low[1:] in _SPELLINGS:
+        return _LETTERS[low[:1]], _SPELLINGS[low[1:]]
+
+    return None
+
+
+def split(text):
+    """
+    One typed number in its parts, as (digits, exponent, suffix, unit),
+    such as ("100", 0, "u", "A") for 100uA, ("2", -3, "", None) for 2e-3
+    and ("2", 0, "m", "m") for 2mm, or None when it isn't one number with
+    an optional prefix and unit.
+    """
+
+    match = _NUMBER.match(str(text))
+
+    if match is None:
+        return None
+
+    digits, exponent, tail = match.groups()
+    found = _tail(tail)
+
+    if found is None:
+        return None
+
+    if digits.endswith("."):
+        digits = digits[:-1]
+
+    return digits, int(exponent) if exponent else 0, found[0], found[1]
+
+
+def unit_name(unit):
+    """A unit as a message names it, "no unit" for a ratio."""
+
+    return unit if unit else "no unit"
+
+
+def example(unit):
+    """A value of a unit as it may be typed, with its prefix and with
+    its unit as well, such as "100u or 100uA"."""
+
+    _, spellings, typed_example = UNITS.get(unit, UNITS[""])
+
+    if not spellings or unit == "1/V":
+        return typed_example
+
+    return f"{typed_example} or {typed_example}{spellings[0]}"
+
+
+def read(text, unit=None, name=None):
+    """
+    The value of one typed number in SI units, where a prefix scales it
+    and a unit, when one is given, has to be `unit`, the unit of the
+    quantity `name` (None takes any unit). A ValueError says what is
+    wrong in the words of the page.
+    """
+
+    if isinstance(text, (int, float)) and not isinstance(text, bool):
+        return float(text)
+
+    parts = split(text)
+    what = name or "This value"
+
+    if parts is None:
+        shown = str(text).strip()
+
+        return _not_a_number(
+            shown, "100u or 100uA" if unit is None else example(unit),
+        )
+
+    digits, exponent, suffix, typed_unit = parts
+
+    if unit is not None and typed_unit is not None and typed_unit != unit:
+        kind = UNITS.get(unit, ("of its own kind",))[0]
+
+        if unit == "":
+            raise ValueError(
+                f"{what} is a ratio, so it takes no unit, not {typed_unit}."
+            )
+
+        if unit == "1/V":
+            raise ValueError(f"{what} is in 1/V, not {typed_unit}.")
+
+        raise ValueError(
+            f"{what} is {kind}, so its unit is {unit}, not {typed_unit}."
+        )
+
+    # The digits and their exponent are read as one number, which the
+    # prefix then scales, so a value comes out to the last bit as it did
+    # before a unit could be typed.
+    return float(f"{digits}e{exponent}") * _FACTOR[suffix]
+
+
+def _not_a_number(shown, examples):
+    raise ValueError(
+        f"'{shown}' is not a number. A value is digits with an optional "
+        f"prefix and unit, such as {examples}."
+    )
+
+
+def read_as(values, unit, *, joined=", "):
+    """
+    How values were read, in SI form with the prefix that suits each and
+    the unit, as "100 µA" or "100 mV to 400 mV" (with joined=" to ").
+    """
+
+    return joined.join(_read_one(value, unit) for value in values)
+
+
+def _read_one(value, unit):
+    if unit == "1/V":
+        return f"{float(value) + 0.0:.4g} V\u207b\u00b9"
+
+    if unit in ("", "%"):
+        shown = f"{float(value) + 0.0:.4g}"
+        return f"{shown} %" if unit == "%" else shown
+
+    return spoken(value, unit)
+
+
+def prefix_table():
+    """
+    The prefixes as the Guide lists them, as (suffix as typed, SI
+    prefix, name, factor), largest first.
+    """
+
+    return [
+        (suffix, prefix, NAMES[suffix], factor)
+        for suffix, factor, prefix in SUFFIXES
+        if suffix
+    ]
+
+
+def table():
+    """
+    The prefixes and the units as the page reads numbers with them, so
+    that the page takes what the server takes: "prefixes" as [suffix,
+    factor, SI prefix, name] and "units" as {unit: [what a value in it
+    is, its spellings, an example]}.
+    """
+
+    return {
+        "prefixes": [
+            [suffix, factor, prefix, name]
+            for suffix, prefix, name, factor in prefix_table()
+        ],
+        "units": {
+            unit: [kind, list(spellings), typed_example]
+            for unit, (kind, spellings, typed_example) in UNITS.items()
+        },
+    }
 
 # Where a number still reads plainly in a scale, as 0.28u does and
 # 0.00028m doesn't.
@@ -68,26 +294,25 @@ def typed(text):
     the digits.
     """
 
-    match = _TYPED.match(str(text))
+    parts = split(text)
 
-    if match is None:
+    if parts is None:
         return None
 
-    digits, exponent, suffix = match.groups()
+    digits, exponent, suffix, _ = parts
 
-    if digits.endswith("."):
-        digits = digits[:-1]
+    return digits, suffix, exponent
 
-    if suffix is None:
-        suffix = ""
-    elif suffix.lower() == "meg":
-        suffix = "Meg"
-    elif suffix == "µ":
-        suffix = "u"
-    else:
-        suffix = suffix.lower()
 
-    return digits, suffix, int(exponent) if exponent else 0
+def _typed_unit(text):
+    """The unit typed after a number, as it is written, or ""."""
+
+    parts = split(text)
+
+    if parts is None or parts[3] is None:
+        return ""
+
+    return parts[3]
 
 
 def rescaled(text, low, high, *, prefer=(), limit=2):
@@ -110,6 +335,7 @@ def rescaled(text, low, high, *, prefer=(), limit=2):
 
     digits, suffix, exponent = parts
     number = float(digits)
+    unit = _typed_unit(text)
 
     if not number > 0 or not math.isfinite(number):
         return []
@@ -126,7 +352,7 @@ def rescaled(text, low, high, *, prefer=(), limit=2):
 
         rank = prefer.index(candidate) if candidate in prefer else len(prefer)
         found.append(
-            (rank, abs(math.log10(value / middle)), digits + candidate)
+            (rank, abs(math.log10(value / middle)), digits + candidate + unit)
         )
 
     return [text for _, _, text in sorted(found)[:limit]]
@@ -140,6 +366,7 @@ def rescaled_range(low_text, high_text, low, high, *, prefer=(), limit=2):
     """
 
     ends = [typed(low_text), typed(high_text)]
+    units = [_typed_unit(low_text), _typed_unit(high_text)]
 
     if None in ends or not high > 0:
         return []
@@ -169,7 +396,8 @@ def rescaled_range(low_text, high_text, low, high, *, prefer=(), limit=2):
         found.append((
             rank,
             abs(math.log10(centre / middle)),
-            f"{ends[0][0]}{candidate}:{ends[1][0]}{candidate}",
+            f"{ends[0][0]}{candidate}{units[0]}:"
+            f"{ends[1][0]}{candidate}{units[1]}",
         ))
 
     return [text for _, _, text in sorted(found)[:limit]]

@@ -165,3 +165,147 @@ def test_a_value_given_in_si_units_is_read_at_the_scale_it_was_meant_in():
     assert scales.in_si(0.3, "u", "m") == "0.3 um is 0.3e-6"
     assert scales.in_si(180, "n", "m") == "180 nm is 180e-9"
     assert scales.in_si(3300, "m", "V") == "3300 mV is 3.3"
+
+
+# ----------------------------------------------------------------------
+# Numbers with a prefix and a unit (scales.read), which the server and
+# the page read every value with
+# ----------------------------------------------------------------------
+
+@pytest.mark.parametrize(
+    "suffix, factor",
+    [
+        ("T", 1e12), ("G", 1e9), ("Meg", 1e6), ("MEG", 1e6), ("meg", 1e6),
+        ("k", 1e3), ("K", 1e3), ("m", 1e-3), ("M", 1e-3), ("u", 1e-6),
+        ("U", 1e-6), ("µ", 1e-6), ("μ", 1e-6), ("n", 1e-9),
+        ("N", 1e-9), ("p", 1e-12), ("P", 1e-12), ("f", 1e-15),
+        ("a", 1e-18), ("t", 1e12), ("g", 1e9),
+    ],
+)
+def test_every_prefix_scales_a_number_in_any_case(suffix, factor):
+    assert scales.read(f"3{suffix}", None) == pytest.approx(3 * factor)
+
+
+@pytest.mark.parametrize(
+    "unit, typed",
+    [
+        ("A", ["100uA", "100ua", "0.1mA", "100e-6A"]),
+        ("V", ["100uV", "100uv", "0.1mV", "0.1mv"]),
+        ("m", ["100um", "0.1mm", "100000nm"]),
+        ("F", ["100uF", "100uf", "0.1mF"]),
+        ("S", ["100uS", "100us", "0.1mS"]),
+        ("Hz", ["100uHz", "0.1mHz", "100uhz"]),
+        ("Ω", ["100uohm", "100uΩ", "100uOhms", "0.1mohm"]),
+        ("C", ["100uC"]),
+        ("A/m", ["100uA/m"]),
+        ("S/m", ["100uS/m"]),
+        ("F/m", ["100uF/m"]),
+        ("A²/Hz", ["100uA²/Hz", "100uA^2/Hz"]),
+        ("1/V", ["100u/V", "100u1/V"]),
+        ("%", ["100u%"]),
+    ],
+)
+def test_every_unit_is_taken_in_its_own_field(unit, typed):
+    for text in typed:
+        assert scales.read(text, unit, "x") == pytest.approx(1e-4), text
+
+
+@pytest.mark.parametrize(
+    "text, unit, value",
+    [
+        # A and F alone are the units, a and f alone atto and femto.
+        ("2A", "A", 2.0),
+        ("2a", "A", 2e-18),
+        ("5F", "F", 5.0),
+        ("5f", "F", 5e-15),
+        # m alone is milli in any field, a length included.
+        ("2m", "m", 2e-3),
+        ("2M", "m", 2e-3),
+        ("2mm", "m", 2e-3),
+        ("1MHz", "Hz", 1e-3),
+        ("1MegHz", "Hz", 1e6),
+        # The digits and the exponent are read as one number.
+        ("2e-6", "m", 2e-6),
+        ("2E3u", "m", 2e-3),
+        (" 100 uA ", "A", 100e-6),
+        ("-0.5V", "V", -0.5),
+        (".5", "", 0.5),
+        ("1k", "", 1e3),
+    ],
+)
+def test_a_lone_a_f_and_m_read_as_spice_and_the_page_say(text, unit, value):
+    assert scales.read(text, unit, "x") == pytest.approx(value)
+
+
+def test_a_value_reads_as_it_always_has_to_the_last_bit():
+    # 100u was float("100") * 1e-6, which the golden check holds to.
+    assert scales.read("100u", "A") == float("100") * 1e-6
+    assert scales.read("2e-3", "m") == float("2e-3")
+
+
+@pytest.mark.parametrize(
+    "text, unit, name, message",
+    [
+        ("100mV", "A", "ID", "ID is a current, so its unit is A, not V."),
+        ("1uA", "m", "L", "L is a length, so its unit is m, not A."),
+        ("2A", "m", "W", "W is a length, so its unit is m, not A."),
+        ("5F", "A", "ID", "ID is a current, so its unit is A, not F."),
+        ("1pF", "S", "gm", "gm is a conductance, so its unit is S, not F."),
+        ("1GHz", "F", "cgg", "cgg is a capacitance, so its unit is F, not Hz."),
+        ("50V", "", "gm_gds", "gm_gds is a ratio, so it takes no unit, not V."),
+        ("15V", "1/V", "gm/ID", "gm/ID is in 1/V, not V."),
+        ("2V", "%", "Mismatch budget",
+         "Mismatch budget is a percentage, so its unit is %, not V."),
+    ],
+)
+def test_a_unit_of_the_wrong_kind_is_refused_plainly(text, unit, name, message):
+    with pytest.raises(ValueError) as caught:
+        scales.read(text, unit, name)
+
+    assert str(caught.value) == message
+
+
+@pytest.mark.parametrize("text", ["2x", "1e", "u", "", "2uu", "2 u A", "1:2"])
+def test_what_is_no_number_is_refused_with_examples_in_its_unit(text):
+    with pytest.raises(ValueError, match=r"is not a number\. A value is digits"):
+        scales.read(text, "A", "ID")
+
+
+def test_no_unit_given_takes_any():
+    assert scales.read("1uA", None) == pytest.approx(1e-6)
+    assert scales.read("1uV", None) == pytest.approx(1e-6)
+
+
+@pytest.mark.parametrize(
+    "values, unit, joined, said",
+    [
+        ([100e-6], "A", ", ", "100 µA"),
+        ([2e-3], "m", ", ", "2 mm"),
+        ([2.0], "m", ", ", "2 m"),
+        ([0.1, 0.4], "V", " to ", "100 mV to 400 mV"),
+        ([0.5e-6, 1e-6, 2e-6], "m", ", ", "500 nm, 1 µm, 2 µm"),
+        ([15.0], "1/V", ", ", "15 V⁻¹"),
+        ([1000.0], "", ", ", "1000"),
+        ([2.0], "%", ", ", "2 %"),
+        ([1.5e6], "Hz", ", ", "1.5 MHz"),
+    ],
+)
+def test_a_value_is_said_as_it_was_read(values, unit, joined, said):
+    assert scales.read_as(values, unit, joined=joined) == said
+
+
+def test_the_page_is_sent_the_parser_s_own_table():
+    table = scales.table()
+
+    assert [row[0] for row in table["prefixes"]] == [
+        "T", "G", "Meg", "k", "m", "u", "n", "p", "f", "a",
+    ]
+    assert table["units"]["A"][1] == ["A"]
+    assert table["units"]["Ω"][1] == ["Ω", "ohm", "ohms"]
+    assert table["units"][""][1] == []
+
+
+def test_a_suggestion_keeps_the_unit_that_was_typed():
+    assert scales.rescaled("2A", 1e-7, 1e-3, prefer=("u",)) == ["2uA"]
+    assert scales.typed("2uA") == ("2", "u", 0)
+    assert scales.typed("2mm") == ("2", "m", 0)
