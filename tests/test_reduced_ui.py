@@ -1356,6 +1356,10 @@ def test_the_corners_view_says_which_corners_a_row_is_missing_at(tmp_path):
     # there and says it is not at typical.
     assert rows["GBW"]["missing"] == ["typical"]
     assert rows["Av"]["missing"] == []
+
+    # Only ss gives GBW, so its one value is named as ss's rather than
+    # as that of all the corners.
+    assert rows["GBW"]["min_corner"] == rows["GBW"]["max_corner"] == "ss"
     assert any(text.startswith("typical: ") for text in result["warnings"])
 
 

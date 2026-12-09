@@ -1784,7 +1784,8 @@ one set of widths. Therefore G<sub>m</sub> =
 while the widths, VGS, g<sub>ds</sub>, the diode drops and the capacitances
 move. For every number the block reports, the row gives the lowest and the
 highest value over the corners with the corner of each (or "all" when
-every corner gives the same value), the value at the nominal corner and the
+every corner gives the row, and gives it the same value), the value at the
+nominal corner and the
 spread (max - min)/|nominal|, which are a plain
 minimum and maximum, so which end is the worst case depends on the metric.
 The nominal corner is typical, else tt, else one named nom, typ or TT. A

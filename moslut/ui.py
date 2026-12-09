@@ -5234,8 +5234,14 @@ class Api:
 
             # When every corner gives the same value, as shown, naming
             # one of them as the lowest or the highest would suggest a
-            # spread that isn't there.
-            tied = low == high
+            # spread that isn't there. A corner that couldn't give the
+            # row, or couldn't be biased at all, gave no value, so the
+            # corners are named then.
+            tied = (
+                low == high
+                and not entry.get("missing_corners")
+                and not summary["failures"]
+            )
 
             return {
                 "key": key,

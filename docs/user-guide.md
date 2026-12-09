@@ -449,7 +449,8 @@ With the Five-transistor OTA chosen and its form as it opens, Sweep
 corners gives Figure 5, which starts with "Five-transistor OTA across
 ff, ss, typical (nominal typical)", and each metric has its minimum and
 its maximum with the corner that gives each (or "all" when every corner
-gives the same value, as for G<sub>m</sub>), its nominal value and its
+gives the row, and gives it the same value, as for G<sub>m</sub>), its
+nominal value and its
 spread, which is (max
 − min) as a fraction of the nominal corner. As each corner sizes the
 devices again from the same g<sub>m</sub>/I<sub>D</sub>, currents and
