@@ -1082,7 +1082,8 @@ function field(f) {
 
 // What is wrong with each number field of a form, said under it, where
 // the browser hands a field it can't read as a number (40u, 2% or 1e) to
-// the page as a blank. True when there is nothing to say.
+// the page as a blank. It gives the messages, none when there is
+// nothing to say.
 function numberProblems(container) {
   const scope = el(container);
   scope.querySelectorAll('input[type="number"]').forEach(clearNumberProblem);

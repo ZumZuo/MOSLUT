@@ -1538,8 +1538,8 @@ def _to_si(fields, payload, kit=None):
                 )
 
             except ValueError as error:
-                # Named as a value out of range is, as the form has
-                # several inversion fields.
+                # The field is named, as a value out of range names it,
+                # since the form has several inversion fields.
                 raise ValueError(f"{field['label']}: {error}") from None
 
             if payload.get(field["chooser"]) == "V*":
